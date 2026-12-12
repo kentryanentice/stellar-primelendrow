@@ -29,7 +29,7 @@ export default function ImageLightbox({ detail, lightboxOpen, closeLightbox }: I
                         {detail.selfie_image_url
                             ? <img src={detail.selfie_image_url} alt='Submitted selfie, full size' />
                             : <div className='admin-lightbox-placeholder'><User aria-hidden='true' /></div>}
-                        <figcaption>{detail.liveness_passed ? 'Live selfie' : 'Selfie — liveness needs review'}</figcaption>
+                        <figcaption>{detail.liveness_passed ? 'Selfie · device reported a pass, verify manually' : 'Selfie — liveness needs review'}</figcaption>
                     </figure>
                     <figure className='admin-lightbox-figure'>
                         {detail.id_image_url

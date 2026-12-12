@@ -85,7 +85,8 @@ function KYC() {
         <main className='kyc'>
             <div className='kyc-wrap'>
                 <h1 className='kyc-title'>Identity Verification</h1>
-                <p className='kyc-lede'>Verify your identity and get started</p>
+                <p className='kyc-lede'>Drafts may include ID and selfie images on this device. Sign out to clear them.
+                    After 24 hours of inactivity, the app clears expired drafts while open or on your next visit.</p>
 
                 <div className='kyc-layout'>
                     <Stepper step={kyc.step} maxStep={kyc.maxStep} goToStep={kyc.goToStep} />

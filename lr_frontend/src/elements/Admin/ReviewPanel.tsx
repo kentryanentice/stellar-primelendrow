@@ -49,7 +49,7 @@ export default function ReviewPanel({
                                     ? <img src={detail.selfie_image_url} alt='Submitted selfie' />
                                     : <div className='admin-compare-placeholder'><User aria-hidden='true' /></div>}
                                 <span className={`admin-compare-tag${detail.liveness_passed ? ' is-live' : ''}`}>
-                                    {detail.liveness_passed ? 'LIVE SELFIE' : 'SELFIE — REVIEW'}
+                                    {detail.liveness_passed ? 'DEVICE CHECK PASSED · REVIEW SELFIE' : 'SELFIE — REVIEW'}
                                 </span>
                                 <span className='admin-compare-expand'><Maximize2 aria-hidden='true' /></span>
                                 <span className='admin-compare-caption'>Captured on device</span>
@@ -102,10 +102,11 @@ export default function ReviewPanel({
                         </div>
 
                         {/* signal tiles — only the two signals we actually compute */}
+                        <p className='lending-muted'>The applicant’s device reported these results. Compare the ID and selfie yourself before deciding.</p>
                         <div className='admin-signals'>
                             <div className='admin-signal'>
                                 <div className='admin-signal-head'>
-                                    <span>Face match</span>
+                                    <span>Device face match</span>
                                     <span className={`admin-signal-dot ${scoreVerdict(detail.face_match_score).cls}`} />
                                 </div>
                                 <p className={`admin-signal-value ${scoreVerdict(detail.face_match_score).cls}`}>
@@ -114,7 +115,7 @@ export default function ReviewPanel({
                             </div>
                             <div className='admin-signal'>
                                 <div className='admin-signal-head'>
-                                    <span>Liveness</span>
+                                    <span>Device liveness</span>
                                     <span className={`admin-signal-dot${detail.liveness_passed ? ' is-strong' : ' is-review'}`} />
                                 </div>
                                 <p className={`admin-signal-value${detail.liveness_passed ? ' is-strong' : ' is-review'}`}>

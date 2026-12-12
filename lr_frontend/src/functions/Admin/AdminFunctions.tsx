@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSession } from '../../providers/useSession'
 import { useToast } from '../../providers/useToast'
-import { ID_TYPE_LABELS, type IdType } from '../KYC/idParsing'
+
 import { apiFetch } from '../apiFetch'
 
 const API = import.meta.env.VITE_API_URL ?? ''
@@ -61,7 +61,14 @@ export type SubmissionDetail = {
     reviewed_at: number | null
 }
 
-export const idTypeLabel = (idType: string) => ID_TYPE_LABELS[idType as IdType] ?? idType
+const idLabels = new Map([
+    ['philsys', 'Philippine National ID (PhilSys)'],
+    ['drivers-license', "Driver's License"],
+    ['passport', 'Passport'],
+    ['postal', 'Postal ID'],
+    ['unknown', 'Unrecognized ID'],
+])
+export const idTypeLabel = (idType: string) => idLabels.get(idType) ?? idType
 
 // created_at/reviewed_at are unix seconds (Utc::now().timestamp() server-side)
 export const formatDate = (secs: number) =>

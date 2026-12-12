@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useToast } from './useToast'
 import { SessionContext, type SessionPayload } from './useSession'
+import { purgeExpiredDraft } from '../functions/draftCleanup'
 import { apiFetch } from '../functions/apiFetch'
 
 interface SessionProviderProps {
@@ -74,6 +75,18 @@ export const SessionProvider = ({ children }: SessionProviderProps) => {
             window.removeEventListener('session:refresh', onRefresh)
         }
     }, [toast])
+
+    useEffect(() => {
+        if (loading) return
+        const check = () => { void purgeExpiredDraft(user?.id) }
+        check()
+        const timer = window.setInterval(check, 60_000)
+        window.addEventListener('pageshow', check)
+        return () => {
+            window.clearInterval(timer)
+            window.removeEventListener('pageshow', check)
+        }
+    }, [loading, user?.id])
 
     const value = useMemo(() => ({
         loading,
