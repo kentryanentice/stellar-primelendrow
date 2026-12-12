@@ -71,7 +71,7 @@ lr_engine/       Rust engine — the primary backend
   src/api/         users/ · kyc/ · wallets/ · credit/ · lending/
   src/routes/      the HTTP surface (/api/v1)
   src/infra/       database, storage, mailer client, price oracle, crypto helpers
-  src/migrations/  the SQL schema, 001 … 025 (applied in order)
+  src/migrations/  the SQL schema, 001 … 055 (applied in order)
 lr_api/          Rust engine — MongoDB Atlas port of the auth + KYC layer
 lr_contracts/    Soroban contracts (soroban-sdk 27):
   collateral_vault    XLM collateral custody (lock / release / seize)
@@ -115,7 +115,7 @@ without stranding old clients.
 
 ## 4. Data model
 
-The schema is built up across migrations `001`–`025`. Grouped by concern:
+The private schema spans migrations `001`–`055`. The following tables cover the main components.
 
 **Identity & sessions**
 - `users` — account, role (`Pending` → `User` → admin), password hash (Argon2)
@@ -231,22 +231,24 @@ Three products, distinguished by what backs them:
 |---|---|
 | **Deposit-backed** | the borrower's own pool deposit |
 | **XLM-collateral** | the borrower's XLM, locked on-chain (§5.7) |
-| **Guarantor** | a guarantor's deposit and/or XLM (§5.6) |
+| **Guarantor** | the borrower’s deposit or XLM plus guarantors’ pledged deposits (§5.6) |
 
 `quote` returns the member's eligibility from their `credit_score` tier in the
 active `lending_policy` version — the rate and maximum loan size (from ₱5,000 at
 2%/mo for the entry tier up to ₱100,000 at 1%/mo for the top tier). `apply`
 re-validates everything server-side — role, KYC, score, limit, available
-liquidity, and collateral coverage — before a loan can be created. The frontend
-only displays these numbers; it never decides them.
+liquidity at funding, and collateral coverage. Applications include the
+accepted policy ID, monthly rate, deposit hold and XLM amount. The engine
+rejects stale terms before it creates the loan.
 
 ### 5.6 Guarantors → [Loan products](README.md#loan-products)
 
-A borrower may invite up to **two** guarantors (`024_guarantor_cap_two`). Each
-receives a request they can accept or decline; on acceptance, the guarantor's
-backing is `Locked` and stays locked until the loan closes (released) or
-defaults (liquidated). Guarantor invitations and their state live in the
-`guarantors` table.
+The active policy limits the number of guarantors. Each invitation in
+`loan_guarantors` identifies one verified member. Ambiguous handles are
+rejected. Acceptance freezes the pledged deposit. The borrower can cancel
+until the first acceptance. Before disbursement an accepting guarantor can
+withdraw their pledge to close the application and release all holds. A verified
+XLM lock remains recorded until the signed vault return is confirmed.
 
 ### 5.7 XLM collateral — the Soroban vault → [SOW deliverables](README.md#what-is-built-against-the-sow)
 
@@ -257,7 +259,9 @@ them out:**
 
 - `lock` — the borrower signs from their own wallet; funds move into the vault,
   and the position starts `Active`. The engine verifies the resulting
-  transaction on **Horizon** before the loan disburses.
+  transaction against Horizon, the configured Stellar network, the vault event
+  and the persistent lock under this loan’s UUID. Confirmed custody is saved
+  before the engine attempts to disburse.
 - `mark_repaid` / `mark_defaulted` — **admin-only**; the outcome, recorded
   on-chain as its own transaction, before any money moves.
 - `release` — **admin-only**, and refused unless the loan was recorded repaid.
@@ -320,16 +324,12 @@ picks the exact number.
 
 ### 5.8 Loan creation & repayment → [User flow](README.md#how-it-works)
 
-On approval, collateral (and any pledges) are frozen, the loan's parameters are
-pinned from the current policy version, the `loan_payments` schedule is
-generated, and the rail disburses. Repayment uses a **diminishing-balance**
-model — interest is charged on the remaining principal, so it shrinks as the
-loan is paid down (e.g. a ₱1,000 / 3-month / 2%-per-month loan pays ₱20, then
-₱13.33, then ₱6.67 in interest). Payments arrive through **PayPal**; each is
-confirmed, posted to the ledger, and the outstanding balance is updated
-immediately, split into principal and interest. On the final payment the loan
-closes, collateral and pledges release (on-chain `release` for XLM), and only
-**closed** loans are eligible for a credit-score increase.
+The loan’s interest and payment schedule are pinned at funding. Early
+installments use the same `loan_schedule` amounts. Each provider confirmation
+is claimed once and posted with its receipt. Payments on a reopened default
+settle arrears separately from scheduled installments. A completed loan
+releases deposit backing and schedules a score review. Returning XLM requires
+signed vault actions. The browser can resume confirmation from a stored hash.
 
 ### 5.9 Default handling (migration 030) → [User flow](README.md#how-it-works)
 
@@ -343,41 +343,21 @@ credit score by 25 — the mirror of the +5 a clean repayment earns, logged the
 same way — and records a `loan_defaulted` event carrying no postings, because a
 declaration is not a transfer.
 
-Recovery then runs in a fixed order and never reaches ordinary savers'
-deposits — the `lent` badge appears in none of its selectors:
-
-```
-1. borrower deposit   2. borrower XLM (seize)   3. guarantor deposit   4. guarantor XLM (seize)
-```
-
-Each step that recovers anything writes a balanced posting against
-`loans_receivable` and a `loan_recoveries` row saying whose money it was, so
-"who paid for this default, in what order" is a query rather than an
-archaeology exercise over event payloads.
-
-**It runs in two passes, and has to.** Step 2 cannot complete inside the
-request that declares the default: seizing coins is an on-chain movement the
-vault admin has to sign, and how much debt those coins cover is decided by the
-price the *contract* checks at seizure time. So `recovery::advance` takes the
-borrower's own deposits, then stops at a locked position rather than charging a
-guarantor for a debt the coins may yet cover. When the seizure confirms, the
-recorded value is applied and the waterfall resumes from step 3. A default with
-no XLM behind it runs straight through on the first pass.
+Recovery uses the borrower’s deposits first. The engine queues a vault
+seizure only if debt remains and XLM is locked. When the seizure confirms,
+the engine applies its verified value. Remaining shortfalls draw on guarantor
+pledges, then the recovery fund, then the reserve. The recovery transaction
+locks the shared pool before it allocates cash. Each step records the amount
+and source in `loan_recoveries` with balanced ledger postings.
 
 **Seized coins usually exceed the debt.** The vault demands 120% coverage and
 sends the whole position, so the surplus is the normal case. The debt takes
 what it is owed and the remainder returns to the borrower as a withdrawable
 deposit lot (`seizure_surplus_returned`) — keeping it would be the platform
 helping itself to the gap between a borrower's collateral and what they owed.
-Whatever no step covers is written off against `reserve_fund`: leaving a
-receivable standing against a settled loan would overstate the pool's assets by
-exactly the amount it just lost.
-
-**Step 4 is not implemented, and is not faked.** `xlm_collateral` is one row
-per loan owned by the borrower (`loan_id` is `UNIQUE`), so there is nowhere a
-guarantor's XLM could be recorded — guarantors back loans with pledged deposits
-only. Implementing the step means giving guarantors a collateral position of
-their own first.
+A loss beyond the reserve appears separately as an uncovered loss. A negative
+fund contributes zero to held cash and cannot raise lending capacity or
+the withdrawal ceiling.
 
 **Executing the on-chain half.** `collateral_actions` has been a queue of
 admin-only vault movements since 022 and nothing drained it, so before 030 a
@@ -391,11 +371,10 @@ price and destination back off the row, so the figure a seizure applies to a
 borrower's debt is one the engine agreed and the contract checked, never one an
 administrator typed.
 
-`mark_repaid` and `mark_defaulted` move no coins, so Horizon's JSON cannot say
-which entry point a successful invocation called — but it does not need to.
-The contract refuses `release` without a recorded repayment and `seize` without
-a recorded default, so a mark that never happened cannot be followed by a
-movement that did: the pair verifies itself.
+Before signing, the engine checks for earlier or conflicting actions.
+Confirmation checks each transaction’s vault event, loan ID and resulting
+position. Transfers must match the locked amount and the intended destination.
+A seizure must also match the prepared valuation.
 
 **The database follows the chain.** A position stays `locked` until a
 transaction hash is verified; only then does it become `released` or `seized`.
@@ -519,12 +498,15 @@ real people.
 
 ## 8. Deployment
 
+See the [integration checks and rollout notes](lr_engine/scripts/INTEGRATION.md)
+for the public preview, full private build and isolated database tests.
+
 - **Frontend** — built with Vite (`tsc -b && vite build`) and deployed to
   **Cloudflare Pages** (`primelendrow`). A `build:lan` mode exists for testing
   KYC capture on a real phone over LAN.
 - **Engine** — the Rust binary (`lr_engine`) against a **Supabase-hosted
   PostgreSQL** database; the schema is defined by the ordered migrations
-  `001`–`025` in `src/migrations/`.
+  `001`–`055` in `src/migrations/`.
 - **`lr_api`** — the same auth/KYC layer against **MongoDB Atlas**, for
   document-store deployments.
 - **Contracts** — the four Soroban contracts (`collateral_vault` and the

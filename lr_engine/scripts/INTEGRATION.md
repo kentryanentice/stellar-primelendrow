@@ -1,0 +1,51 @@
+# Lending integration checks
+
+The reference application pairs `lr_frontend` with the PostgreSQL engine in `lr_engine`. The contract interface is unchanged. The schema baseline for this check is 055. Keep the private migration set and identity verification implementation in their approved locations outside the public checkout.
+
+## Public checkout
+
+Run the following commands from `lr_frontend` with the repository's Node 26 toolchain.
+
+```sh
+npm ci
+npm run lint
+npm run build:public
+```
+
+This build mounts an unavailable screen at `/verification`. It cannot enroll members or verify identities. Keep it separate from the full release bundle. The normal `npm run build` still requires the private implementation.
+
+## Full integration
+
+Use a private working copy with the matching KYC modules, schema files and installed dependencies. Make PostgreSQL 17 command-line tools available on PATH with the `pg_stat_statements` extension installed. Run from the repository root.
+
+```sh
+cd lr_engine
+SQLX_OFFLINE=true cargo clippy --locked --all-targets -- -D warnings
+SQLX_OFFLINE=true cargo test --locked
+cd ..
+bash lr_engine/scripts/check_integration.sh
+```
+
+The script creates a temporary cluster on a private Unix socket, applies the migrations, exercises the handlers with synthetic members and payment confirmations, tests deposit lot release, then checks the full frontend. It counts reads for both loan lists over 1, 10 and 100 closed loans using `pg_stat_statements`. It shuts down the cluster and removes the temporary files on exit. The database tests deliberately create and consume test lots. Always use the isolated script for these tests. The market feed test remains optional.
+
+To run the browser checks, make Playwright and Chromium available to Node. Keep the test build outside the release directory.
+
+```sh
+work=$(mktemp -d)
+PLR_TEST_SNAPSHOT="$work/member.json" bash lr_engine/scripts/check_integration.sh
+cd lr_frontend
+VITE_STELLAR_NETWORK=testnet VITE_API_URL=/__audit VITE_PAYLOAD_PUBLIC_KEY='' VITE_PAYLOAD_TUNNEL=false npm run build -- --outDir "$work/ui"
+node tests/lendingFlows.cjs "$work/ui" "$work/member.json"
+```
+
+The browser uses a synthetic member snapshot from the engine, intercepts the API, and blocks external traffic. Discard the temporary browser build after the checks. This does not validate deployed transport or live providers.
+
+## Compatibility and rollout
+
+- Deploy the engine and frontend together. Requests to `POST /loans/apply` must include a `consent` object with `accepted: true`, the quote's `policy_id` and monthly `rate_bps`, the `deposit_hold` in centavos and `stroops` of XLM. Use zero for an unused form of backing. Older forms receive HTTP 409 and need a refresh. The application event records the policy version, rate and backing alongside the accepted request. A changed price that alters the required collateral needs another confirmation.
+- An accepted guarantor can withdraw only before funding. Send `accept: false` and `withdraw: true` with the invitation ID to `POST /guarantors/respond`. This closes the pending application and releases pledged deposits. An ordinary decline from an older tab cannot revoke an accepted pledge. Confirm this cancellation rule and proportional XLM coverage for mixed loans with the product owner before rollout.
+- Keep both application versions on the same Stellar network. The engine defaults to Testnet. Its `STELLAR_NETWORK`, Horizon, RPC, vault ID, and frontend network settings must agree. The RPC must support transaction metadata and persistent ledger entries. An unavailable or mismatched proof stops confirmation.
+- The browser keeps unresolved withdrawal request keys and XLM transaction references across reloads. Review any unresolved submission against the original provider reference before resubmitting or clearing site storage.
+- The original full `GET /loans` response remains available. `?recent=true` includes open loans, recent applications and disbursements, and all-time totals. Older loans remain available through the paginated history.
+- Before a rollout, take a restorable database backup and reconcile historical captures, incomplete refunds, missing payout IDs, ambiguous member handles, unmapped vault positions and conflicting action queues. The code leaves historical entries intact.
+- Validate provider callbacks, timeout recovery, wallet signing, RPC confirmations, KYC capture and the encrypted transport in an isolated deployed sandbox. Keep real funds disabled until the full workflow passes. Roll back the engine and frontend together if necessary. Reconcile any external movements separately. Reverting code cannot undo a payment or a signed transaction.
