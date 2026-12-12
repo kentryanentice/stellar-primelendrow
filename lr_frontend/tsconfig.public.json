@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "paths": { "#verification": ["./src/pages/VerificationUnavailable.tsx"] }
+  },
+  "exclude": [
+    "src/dev", "src/functions/ocr", "src/pages/KYC.tsx",
+    "src/elements/KYC", "src/functions/KYC"
+  ]
+}

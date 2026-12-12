@@ -15,7 +15,7 @@ import Settings from '../pages/Settings'
 import Admin from '../pages/Admin'
 
 // OCR/face-match SDKs are ~1.4MB — split out so only /kyc visitors pay for it
-const KYC = lazy(() => import('../pages/KYC'))
+const KYC = lazy(() => import('#verification'))
 // Lending pulls the PayPal bootstrap and (lazily, deeper) the Stellar SDK —
 // same treatment, only /lending visitors pay for it
 const Lending = lazy(() => import('../pages/Lending'))

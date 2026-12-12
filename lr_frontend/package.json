@@ -9,6 +9,7 @@
     "models:ocr": "node scripts/fetch-ocr-models.mjs",
     "keys:payload": "node scripts/gen-payload-keys.mjs",
     "build": "tsc -b && vite build",
+    "build:public": "tsc -p tsconfig.public.json && tsc -p tsconfig.node.json && vite build --mode public",
     "build:lan": "tsc -b && vite build --mode lan",
     "lint": "eslint .",
     "test:liveness": "node --test tests/blinkDetection.test.mjs",

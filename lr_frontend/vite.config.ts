@@ -1,9 +1,18 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import babel from '@rolldown/plugin-babel'
 
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  resolve: {
+    alias: {
+      '#verification': fileURLToPath(new URL(
+        mode === 'public' ? './src/pages/VerificationUnavailable.tsx' : './src/pages/KYC.tsx',
+        import.meta.url,
+      )),
+    },
+  },
   plugins: [
     react(),
     babel({ presets: [reactCompilerPreset()] })
@@ -34,4 +43,4 @@ export default defineConfig({
       },
     },
   },
-})
+}))
