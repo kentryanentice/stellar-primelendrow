@@ -39,6 +39,7 @@ pub struct PaymentView {
     pub loan_id: Uuid,
     pub product: String,
     pub amount_received: i64,
+    pub arrears_paid: i64,
     pub interest_paid: i64,
     pub principal_paid: i64,
     pub excess: i64,
@@ -51,6 +52,7 @@ pub struct PaymentView {
 #[derive(Serialize)]
 pub struct PaymentTotals {
     pub amount_received: i64,
+    pub arrears_paid: i64,
     pub interest_paid: i64,
     pub principal_paid: i64,
     /// All provider fees paid on top of the repayments.
@@ -85,11 +87,12 @@ pub async fn list(
 
     // All-time totals — a separate aggregate query rather than summing the
     // page in hand, since the page is only ever a slice of the full history.
-    let (amount_received, interest_paid, principal_paid, fee_paid): (i64, i64, i64, i64) = sqlx::query_as(
+    let (amount_received, interest_paid, principal_paid, fee_paid, arrears_paid): (i64, i64, i64, i64, i64) = sqlx::query_as(
         "SELECT COALESCE(SUM(amount_received), 0)::BIGINT,
                 COALESCE(SUM(interest_paid), 0)::BIGINT,
                 COALESCE(SUM(principal_paid), 0)::BIGINT,
-                COALESCE(SUM(fee_paid), 0)::BIGINT
+                COALESCE(SUM(fee_paid), 0)::BIGINT,
+                COALESCE(SUM(amount_received - interest_paid - principal_paid - excess), 0)::BIGINT
            FROM public.loan_payments
           WHERE user_id = $1",
     )
@@ -117,6 +120,7 @@ pub async fn list(
     let items = rows
         .into_iter()
         .map(|(id, loan_id, product, amount_received, interest_paid, principal_paid, excess, paid_at, fee_paid)| PaymentView {
+            arrears_paid: amount_received - interest_paid - principal_paid - excess,
             id, loan_id, product, amount_received, interest_paid, principal_paid, excess, paid_at, fee_paid,
         })
         .collect();
@@ -129,6 +133,6 @@ pub async fn list(
         page,
         page_size: PAGE_SIZE,
         total_pages,
-        totals: PaymentTotals { amount_received, interest_paid, principal_paid, fee_paid },
+        totals: PaymentTotals { arrears_paid, amount_received, interest_paid, principal_paid, fee_paid },
     }))
 }

@@ -196,7 +196,9 @@ pub async fn reserve_repay(pool: &PgPool, user_id: Uuid, rail: &str, loan_id: Uu
     // finishing that here means the member's next press of Pay either shows
     // them the payment they already made, or starts a clean one. Done before
     // the transaction opens: it talks to the payment provider.
-    recover_for_loan(pool, loan_id).await;
+    if recover_for_loan(pool, loan_id).await {
+        return Err((StatusCode::CONFLICT, "A prior payment was checked. Refresh your balance before starting another."));
+    }
 
     let mut tx = pool.begin().await.map_err(|e| db_err(e, "begin reserve repay"))?;
     let (due, installment) = amount_due(&mut tx, loan_id, user_id).await?;
@@ -471,12 +473,10 @@ const CAPTURE_SWEEP_SECS: u64 = 60;
 
 /// Recovers payments the engine was interrupted in the middle of capturing.
 ///
-/// Claiming an intent marks it `capturing`, and every path that claims one
-/// also releases it — unless the engine itself stops answering: a restart
-/// mid-payment, or the database going away between the provider's "yes" and
-/// the ledger write. The row is then stuck: it blocks the loan's next payment
-/// (one live repayment per loan), and if the provider *did* take the money,
-/// that money is in the platform's balance and in nobody's books.
+/// A lost provider response or a restart can leave a capture unresolved.
+/// Keep the original intent reserved until the provider reports its outcome.
+/// A reserved refund already has a capture reference and needs separate
+/// reconciliation. It must never be re-applied as a new payment.
 ///
 /// So, for each stuck payment, ask the provider what actually happened:
 /// - **Money was taken** — finish the payment: apply the repayment to the loan,
@@ -512,21 +512,28 @@ async fn recover_stuck_captures(pool: &PgPool) {
 /// shouldn't have to wait out a sweep to find out where their money went —
 /// pressing Pay settles it first, and then either their loan has the payment
 /// on it or they can start a new one. Called before a repayment is reserved.
-async fn recover_for_loan(pool: &PgPool, loan_id: Uuid) {
+async fn recover_for_loan(pool: &PgPool, loan_id: Uuid) -> bool {
     let stuck = stuck_rows(pool, Some(loan_id)).await;
+    if stuck.is_empty() { return false; }
     settle_stuck(pool, stuck).await;
+    true
 }
 
 async fn stuck_rows(pool: &PgPool, loan_id: Option<Uuid>) -> Vec<StuckRow> {
     let rows = sqlx::query_as(
-        "SELECT id, user_id, purpose, rail, provider_ref, loan_id, amount, applies
-           FROM public.payment_intents
-          WHERE status = 'capturing' AND provider_ref IS NOT NULL AND updated_at <= $1
-            AND ($2::UUID IS NULL OR loan_id = $2)
-          ORDER BY updated_at",
+        "WITH pending AS (
+             SELECT id FROM public.payment_intents
+              WHERE status = 'capturing' AND capture_ref IS NULL AND provider_ref IS NOT NULL
+                AND updated_at <= $1 AND ($2::UUID IS NULL OR loan_id = $2)
+              ORDER BY updated_at, id LIMIT 20 FOR UPDATE SKIP LOCKED
+         )
+         UPDATE public.payment_intents p SET updated_at = $3 FROM pending
+          WHERE p.id = pending.id
+          RETURNING p.id, user_id, purpose, rail, provider_ref, loan_id, amount, applies",
     )
     .bind(now() - STUCK_CAPTURE_SECS)
     .bind(loan_id)
+    .bind(now())
     .fetch_all(pool)
     .await;
     match rows {
@@ -547,7 +554,7 @@ async fn settle_stuck(pool: &PgPool, stuck: Vec<StuckRow>) {
             // paid one comes back, an unpaid one is "not completed".
             "stripe" => match stripe::capture_session(&provider_ref, &owner).await {
                 Ok(captured) => Ok(Some(captured)),
-                Err("Payment was not completed") => Ok(None),
+                Err("Checkout expired unpaid") => Ok(None),
                 Err(e) => Err(e),
             },
             other => {
@@ -601,7 +608,7 @@ async fn settle_stuck(pool: &PgPool, stuck: Vec<StuckRow>) {
                 let released = sqlx::query(
                     "UPDATE public.payment_intents
                         SET status = 'expired', last_error = $2, updated_at = $3
-                      WHERE id = $1 AND status = 'capturing'",
+                      WHERE id = $1 AND status = 'capturing' AND capture_ref IS NULL",
                 )
                 .bind(id)
                 .bind("the engine was interrupted mid-payment; nothing was charged")
@@ -637,6 +644,8 @@ type IntentRow = (Uuid, Uuid, String, Option<Uuid>, i64, Option<i64>, String, St
 
 /// What claiming found.
 pub enum Claim {
+    /// Return the original receipt without contacting the provider again.
+    Posted(Uuid),
     /// Capture it and apply it.
     Proceed(Claimed),
     /// A Stripe session whose intent was superseded or expired. It may still
@@ -683,8 +692,10 @@ pub async fn claim(pool: &PgPool, user_id: Uuid, payment: &PaymentRef, purpose: 
     let claimed = Claimed { id, rail, loan_id, amount, applies };
 
     match status.as_str() {
-        "consumed" => Err((StatusCode::CONFLICT, "This payment was already processed")),
-        "refunded" | "refund_failed" => Err((StatusCode::CONFLICT, "This payment was refunded")),
+        "consumed" => Ok(Claim::Posted(id)),
+        "refunded" => Err((StatusCode::CONFLICT, "This payment was refunded")),
+        "refund_failed" => Err((StatusCode::CONFLICT, "Refund needs review. Contact support before paying again.")),
+        "capturing" => Err((StatusCode::CONFLICT, "Payment verification is already in progress")),
         "reserved" => Err((StatusCode::CONFLICT, "This payment isn't ready yet")),
         "superseded" | "expired" if rail == "stripe" => Ok(Claim::Stale(claimed)),
         "superseded" | "expired" => Err((
@@ -701,7 +712,6 @@ pub async fn claim(pool: &PgPool, user_id: Uuid, payment: &PaymentRef, purpose: 
             tx.commit().await.map_err(|e| db_err(e, "commit expire"))?;
             Err((StatusCode::CONFLICT, "This payment expired — nothing was charged. Please start again"))
         }
-        // "open", or "capturing" on a retried confirmation.
         _ => {
             sqlx::query("UPDATE public.payment_intents SET status = 'capturing', updated_at = $2 WHERE id = $1")
                 .bind(id)
@@ -722,7 +732,7 @@ pub async fn claim(pool: &PgPool, user_id: Uuid, payment: &PaymentRef, purpose: 
 pub async fn release_claim(pool: &PgPool, id: Uuid) {
     let result = sqlx::query(
         "UPDATE public.payment_intents SET status = 'open', updated_at = $2
-          WHERE id = $1 AND status = 'capturing'",
+          WHERE id = $1 AND status = 'capturing' AND capture_ref IS NULL",
     )
     .bind(id)
     .bind(now())
@@ -745,7 +755,7 @@ pub async fn consume(
     let updated = sqlx::query(
         "UPDATE public.payment_intents
             SET status = 'consumed', capture_ref = $2, provider_fee = $4, updated_at = $3
-          WHERE id = $1 AND status = 'capturing'",
+          WHERE id = $1 AND status = 'capturing' AND capture_ref IS NULL",
     )
     .bind(id)
     .bind(capture_ref)
@@ -763,6 +773,18 @@ pub async fn consume(
 /// Gives back money that arrived but can't be applied, and records that it
 /// did. Returns the message to show the member.
 pub async fn refund(pool: &PgPool, claimed: &Claimed, capture_ref: &str, why: &'static str) -> E {
+    // Reserve the capture before sending any money. Consumption and refund
+    // compete for the same NULL reference. Only the winner can proceed.
+    let reserved = sqlx::query(
+        "UPDATE public.payment_intents SET capture_ref = $2, updated_at = $3,
+                last_error = 'Refund pending verification'
+          WHERE id = $1 AND capture_ref IS NULL AND status IN ('capturing','superseded','expired')",
+    ).bind(claimed.id).bind(capture_ref).bind(now()).execute(pool).await;
+    match reserved {
+        Ok(r) if r.rows_affected() == 1 => (),
+        Ok(_) => return (StatusCode::CONFLICT, "Payment already processed or refund in progress"),
+        Err(e) => return db_err(e, "reserve payment refund"),
+    }
     let key = claimed.id.to_string();
     let result = match claimed.rail {
         "paypal" => paypal::refund_capture(capture_ref, &key).await,
@@ -775,7 +797,7 @@ pub async fn refund(pool: &PgPool, claimed: &Claimed, capture_ref: &str, why: &'
     let recorded = sqlx::query(
         "UPDATE public.payment_intents
             SET status = $2, capture_ref = $3, last_error = $4, updated_at = $5
-          WHERE id = $1",
+          WHERE id = $1 AND capture_ref = $3 AND status IN ('capturing','superseded','expired')",
     )
     .bind(claimed.id)
     .bind(status)
@@ -813,16 +835,4 @@ pub async fn refund_stale(pool: &PgPool, user_id: Uuid, payment: &PaymentRef, cl
             "This payment was replaced by a newer one or expired — nothing was charged. Please start again",
         ),
     }
-}
-
-/// Whether the intent behind a provider reference is one that can no longer be
-/// applied (superseded or expired). The Stripe webhook uses it to spot a paid
-/// repayment page that needs refunding without claiming a live one.
-pub async fn is_stale(pool: &PgPool, provider_ref: &str) -> Result<bool, E> {
-    let status: Option<String> = sqlx::query_scalar("SELECT status FROM public.payment_intents WHERE provider_ref = $1")
-        .bind(provider_ref)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| db_err(e, "intent status"))?;
-    Ok(matches!(status.as_deref(), Some("superseded" | "expired")))
 }

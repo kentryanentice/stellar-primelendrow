@@ -20,23 +20,19 @@ async function fetchPayouts(signal?: AbortSignal) {
  * (POST /pool/withdraw, Lend page). They are the same transfer with different
  * reasons, so they share this hook rather than each owning half a rail.
  *
- * The engine treats a request as an intent it owns from that moment: even if
- * PayPal is unreachable, the payout row exists and a worker retries it with
- * the same idempotency key. So a failed-looking response here never means
- * "nothing happened" — it means "not sent yet", and the status in this list
- * is the truth.
+ * Once a request is sent an interrupted response can leave a committed
+ * withdrawal. Keep the original request key for a safe status lookup.
  *
  * `use`-prefixed per this repo's React Compiler requirement.
  */
 export default function usePayouts() {
-    const { csrfToken } = useSession()
+    const { csrfToken, user } = useSession()
     const toast = useToast()
 
     const [payouts, setPayouts] = useState<Payout[]>([])
     const [loading, setLoading] = useState(true)
     const [withdrawing, setWithdrawing] = useState(false)
-    /** The withdrawal attempt still waiting for an answer, and its key. */
-    const pendingWithdrawal = useRef<{ amount: number; key: string } | null>(null)
+    const inFlight = useRef(false)
 
     const refresh = useCallback(async () => {
         try {
@@ -73,31 +69,30 @@ export default function usePayouts() {
     /**
      * Takes `centavos` out of the caller's withdrawable deposit and sends it
      * to their PayPal — loan proceeds included, which land in that balance at
-     * disbursement. Once the engine
-     * answers at all, the withdrawal exists — a rejection here is the engine
-     * refusing to start one (locked funds, no connected account), never a
-     * transfer left in limbo.
+     * disbursement. Each account and amount retains its request key across
+     * reloads until the response proves the outcome of that attempt.
      */
     const requestWithdrawal = useCallback(async (centavos: number) => {
-        // One key per withdrawal attempt (engine 041). Reused only when the
-        // same amount is sent again after the request never got an answer —
-        // exactly the retry that must not become a second withdrawal. Any
-        // answer from the engine ends the attempt.
-        if (pendingWithdrawal.current?.amount !== centavos) {
-            pendingWithdrawal.current = { amount: centavos, key: crypto.randomUUID() }
-        }
-        const requestKey = pendingWithdrawal.current.key
+        if (inFlight.current || !user) return false
+        inFlight.current = true
+        const storageKey = `plr:withdraw:${user.id}:${centavos}`
         setWithdrawing(true)
         try {
+            const requestKey = localStorage.getItem(storageKey) ?? crypto.randomUUID()
+            localStorage.setItem(storageKey, requestKey)
             const res = await apiFetch(`${API}/pool/withdraw`, {
                 method: 'POST',
                 credentials: 'include',
                 headers: authHeaders(),
                 body: JSON.stringify({ amount: centavos, request_key: requestKey }),
             })
-            pendingWithdrawal.current = null
-            if (!res.ok) throw new Error(await res.text() || 'Unable to withdraw')
-            const data = await res.json() as { message: string }
+            if (!res.ok) {
+                const message = await res.text()
+                throw new Error(message || 'Unable to confirm withdrawal. Check payout history.')
+            }
+            const data = await res.json() as { message?: string; payout?: Payout }
+            if (!data.message || !data.payout?.id || data.payout.amount !== centavos) throw new Error('Withdrawal status unknown. Check payout history.')
+            localStorage.removeItem(storageKey)
             toast.success(data.message)
             await refresh()
             return true
@@ -105,9 +100,10 @@ export default function usePayouts() {
             toast.error(err instanceof Error ? err.message : 'Unable to withdraw')
             return false
         } finally {
+            inFlight.current = false
             setWithdrawing(false)
         }
-    }, [authHeaders, refresh, toast])
+    }, [authHeaders, refresh, toast, user])
 
     /** The payout for one loan, if the member has already asked for it. */
     const forLoan = useCallback(

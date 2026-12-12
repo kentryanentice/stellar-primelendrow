@@ -1,30 +1,6 @@
-//! POST /stripe/webhook — Stripe telling us something changed on its side.
-//!
-//! **This endpoint never credits money.** That is the design, not an
-//! omission. Money-in is pull-based on both rails — the engine asks the
-//! provider what was paid when the member says they paid — because a single
-//! verified read is easier to reason about than two paths that both credit and
-//! must agree. A webhook that could also credit would double the number of
-//! places the `rail_ref` rule has to hold.
-//!
-//! What it *is* for is the state Stripe changes without anyone asking:
-//!
-//!   * `account.updated` — a member's Connect account being cleared for
-//!     payouts (or losing that clearance) happens on Stripe's timetable,
-//!     sometimes days after onboarding. Polling for it would mean asking about
-//!     every connected account forever.
-//!   * `transfer.reversed` — a payout coming back. The worker also catches
-//!     this on its next sweep; the webhook just makes it prompt.
-//!
-//! Authentication is the signature and nothing else: there is no session
-//! cookie on this request, so the CSRF guard passes it through untouched (see
-//! `infra::csrf` — it only enforces on requests that carry a session). Without
-//! `STRIPE_WEBHOOK_SECRET` every post is refused rather than trusted.
-//!
-//! Always answers 200 once the signature checks out, even when the event is
-//! one we don't handle or handling failed: a non-2xx makes Stripe retry with
-//! backoff for days, and retrying won't fix an event we have no code for. The
-//! failure goes to the logs instead.
+//! Verified Stripe notifications. Claims are durable before acknowledgement.
+//! Both return and webhook use the same intent and posting transactions.
+//! Transient handling failures must stay retryable.
 
 use axum::{
     Extension,
@@ -116,14 +92,13 @@ pub async fn handle(
         Ok(event) => event,
         Err(e) => {
             tracing::error!("stripe webhook decode: {e}");
-            // Signed by us but unreadable — retrying won't help.
-            return StatusCode::OK;
+            return StatusCode::BAD_REQUEST;
         }
     };
 
     if let Err(e) = dispatch(&pool, &event).await {
-        // Logged, not retried: see the module note on why this answers 200.
         tracing::error!(event = %event.id, kind = %event.kind, "stripe webhook handling failed: {e}");
+        return StatusCode::SERVICE_UNAVAILABLE;
     }
 
     StatusCode::OK
@@ -131,92 +106,79 @@ pub async fn handle(
 
 async fn dispatch(pool: &PgPool, event: &Event) -> Result<(), sqlx::Error> {
     match event.kind.as_str() {
-        // The member paid. Normally the redirect back to the app confirms it
-        // moments later — but a member who closes the tab, loses signal, or
-        // never returns has money at Stripe and nothing in the pool, and the
-        // only way back used to be an operator pasting the session id into a
-        // URL by hand.
-        //
-        // This does not weaken the "one credit path" rule the module note
-        // describes so much as it reroutes it: both the redirect and this
-        // event land in `deposit::credit`, and both get there through
-        // `capture_session`, which re-reads the session from Stripe and
-        // re-checks paid/currency/owner. The event is a prompt to go and look,
-        // never itself the evidence. Two prompts, one verified read, and the
-        // ledger's unique rail_ref decides which one credits.
-        "checkout.session.completed" => {
-            let Some(session_id) = event.data.object.id.as_deref() else {
+        "checkout.session.completed" | "checkout.session.async_payment_succeeded" => {
+            use crate::api::lending::{
+                self,
+                intents::{self, Claim},
+            };
+            let obj = &event.data.object;
+            let Some(session) = obj.id.as_deref() else {
                 return Ok(());
             };
-            let Some(user) = event.data.object.client_reference_id.as_deref() else {
-                tracing::warn!(session_id, "stripe session completed with no member on it");
+            let Some(user) = obj.client_reference_id.as_deref() else {
                 return Ok(());
             };
-            let purpose = event.data.object.metadata.purpose.as_deref().unwrap_or("");
-            let Ok(user_id) = user.parse::<uuid::Uuid>() else {
-                tracing::warn!(session_id, user, "stripe session carries an unreadable member id");
+            let Ok(owner) = user.parse::<uuid::Uuid>() else {
                 return Ok(());
             };
-            let payment = crate::api::lending::rails_ref_for_session(session_id);
-
-            // A repayment has to be applied against a schedule, and that stays
-            // with the redirect. The one thing this event must still catch is
-            // a repayment page paid after a newer payment replaced it: nobody
-            // is coming back to claim that money, so it is refunded here.
-            if purpose != "deposit" {
-                if matches!(crate::api::lending::intents::is_stale(pool, session_id).await, Ok(true)) {
-                    if let Ok(crate::api::lending::intents::Claim::Stale(claimed)) =
-                        crate::api::lending::intents::claim(pool, user_id, &payment, purpose).await
-                    {
-                        let (_, message) =
-                            crate::api::lending::intents::refund_stale(pool, user_id, &payment, &claimed).await;
-                        tracing::warn!(session_id, purpose, message, "stale stripe payment handled from webhook");
-                    }
-                } else {
-                    tracing::info!(session_id, purpose, "stripe session not a deposit — left to the redirect");
-                }
+            let purpose = obj.metadata.purpose.as_deref().unwrap_or("");
+            if !matches!(purpose, "repay" | "deposit") {
                 return Ok(());
             }
-
-            // Same path the redirect takes (041): claim the intent, read the
-            // session, credit only an exact match. Whichever of the two gets
-            // there first consumes the intent; the other is told it was
-            // already processed.
-            let claimed = match crate::api::lending::intents::claim(pool, user_id, &payment, "deposit").await {
-                Ok(crate::api::lending::intents::Claim::Proceed(claimed)) => claimed,
-                Ok(crate::api::lending::intents::Claim::Stale(claimed)) => {
-                    let (_, message) =
-                        crate::api::lending::intents::refund_stale(pool, user_id, &payment, &claimed).await;
-                    tracing::warn!(session_id, message, "stale stripe deposit handled from webhook");
-                    return Ok(());
-                }
-                Err((status, message)) => {
-                    tracing::info!(session_id, %status, message, "webhook deposit not claimed");
+            let payment = lending::rails_ref_for_session(session);
+            let retry = |message: &'static str| sqlx::Error::Protocol(message.to_owned());
+            let claim = match intents::claim(pool, owner, &payment, purpose).await {
+                Ok(c) => c,
+                // Another handler already owns the durable intent. Recovery
+                // will check a capture left unfinished even after a crash.
+                Err((StatusCode::CONFLICT, _)) => return Ok(()),
+                Err((_, message)) => return Err(retry(message)),
+            };
+            if matches!(claim, Claim::Posted(_)) {
+                return Ok(());
+            }
+            let captured = crate::infra::stripe::capture_session(session, user)
+                .await
+                .map_err(retry)?;
+            let claimed = match claim {
+                Claim::Posted(_) => return Ok(()),
+                Claim::Proceed(claimed) => claimed,
+                Claim::Stale(stale) => {
+                    let (status, msg) = intents::refund(
+                        pool,
+                        &stale,
+                        &captured.capture_id,
+                        "stale Stripe checkout",
+                    )
+                    .await;
+                    if status.is_server_error() {
+                        return Err(retry(msg));
+                    }
                     return Ok(());
                 }
             };
-
-            match crate::infra::stripe::capture_session(session_id, user).await {
-                Ok(captured) => {
-                    let captured = crate::api::lending::Captured { rail: "stripe", payment: captured };
-                    match crate::api::lending::credit_deposit(pool, user_id, &claimed, captured).await {
-                        Ok(done) => {
-                            tracing::info!(%user_id, session_id, amount = done.amount, "deposit credited from webhook");
-                        }
-                        // The redirect got there first. That is the system
-                        // working, not a failure.
-                        Err((status, message)) if status == StatusCode::CONFLICT => {
-                            tracing::info!(session_id, message, "deposit already credited");
-                        }
-                        Err((status, message)) => {
-                            tracing::error!(session_id, %status, message, "webhook deposit credit failed");
-                        }
-                    }
-                }
-                Err(message) => {
-                    crate::api::lending::intents::release_claim(pool, claimed.id).await;
-                    tracing::error!(session_id, message, "webhook could not verify the session");
-                }
+            let result = if let Some(loan) = claimed.loan_id {
+                let rules = lending::policy::active(pool)
+                    .await
+                    .map_err(|(_, msg)| retry(msg))?;
+                lending::repay::apply_captured(
+                    pool, &rules, owner, loan, &claimed, "stripe", &captured,
+                )
+                .await
+                .map(|_| ())
+            } else {
+                let captured = lending::Captured {
+                    rail: "stripe",
+                    payment: captured,
+                };
+                lending::credit_deposit(pool, owner, &claimed, captured)
+                    .await
+                    .map(|_| ())
+            };
+            if let Err((status, message)) = result
+                && status != StatusCode::CONFLICT
+            {
+                return Err(retry(message));
             }
         }
         "account.updated" => {
@@ -276,7 +238,10 @@ async fn dispatch(pool: &PgPool, event: &Event) -> Result<(), sqlx::Error> {
             if updated.rows_affected() > 0 {
                 tracing::warn!(transfer_id, "stripe transfer reversed");
             } else {
-                tracing::warn!(transfer_id, "stripe transfer reversed after settlement — needs review");
+                tracing::warn!(
+                    transfer_id,
+                    "stripe transfer reversed after settlement — needs review"
+                );
             }
         }
         // Everything else is Stripe keeping us informed about things the

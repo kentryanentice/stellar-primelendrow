@@ -89,6 +89,17 @@ pub async fn withdraw(
         .await
         .map_err(|e| db_err(e, "pool lock"))?;
 
+    // The original request may have committed while this retry waited
+    // for the pool lock. Recheck before looking at its now-reduced balance.
+    let duplicate: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM public.payouts WHERE user_id=$1 AND request_key=$2 AND kind='deposit_withdrawal')",
+    ).bind(user_id).bind(request_key).fetch_one(&mut *tx).await.map_err(|e|db_err(e,"recheck withdrawal"))?;
+    if duplicate {
+        drop(tx);
+        return already_requested(&pool, user_id, request_key, amount).await?
+            .map(Json).ok_or((StatusCode::CONFLICT,"Withdrawal is still being confirmed"));
+    }
+
     let my_lots = lots::lock_available_for_user(&mut tx, user_id).await?;
     let withdrawable: i64 = my_lots.iter().map(|l| l.amount).sum();
     if withdrawable < amount {

@@ -7,8 +7,7 @@
 //! (platform, reserve, every depositor pro-rata to their balance, and the
 //! risk band: guarantors by their own tier, the rest to the recovery fund),
 //! 'lent' funding lots unlock as principal returns,
-//! and a fully paid loan releases its collateral/pledges and bumps the
-//! borrower's score. A duplicate capture bounces off the ledger's rail_ref.
+//! and a fully paid loan schedules a score review and any vault return. A duplicate capture bounces off the ledger's rail_ref.
 
 use axum::{Extension, Json, http::{HeaderMap, StatusCode}};
 use chrono::Utc;
@@ -49,7 +48,9 @@ pub struct RepayResponse {
     /// Anything beyond what the loan owed becomes a fresh deposit lot.
     pub excess_to_deposit: i64,
     pub principal_outstanding: i64,
-    pub loan_status: &'static str,
+    pub loan_status: String,
+    pub score_rise_at: Option<i64>,
+    pub release_pending: bool,
     pub message: &'static str,
 }
 
@@ -88,6 +89,24 @@ pub async fn repay(
     // capture: a PayPal order that doesn't qualify is refused without being
     // charged, and no newer payment can replace it mid-capture.
     let claimed = match intents::claim(&pool, user_id, &p.payment, "repay").await? {
+        Claim::Posted(id) => {
+            let receipt = sqlx::query_as::<_, (i64,i64,i64,i64,i64,i64,String,Option<i64>,bool)>(
+                "SELECT p.amount_received,p.fee_paid,p.interest_paid,p.principal_paid,p.excess,
+                        l.principal_outstanding,l.status,l.score_rise_at,
+                        EXISTS(SELECT 1 FROM public.xlm_collateral c JOIN public.collateral_actions a
+                          ON a.collateral_id=c.id WHERE c.loan_id=l.id AND a.action='release' AND a.status='queued')
+                   FROM public.payment_intents i JOIN public.loan_payments p ON p.rail_ref=i.capture_ref
+                   JOIN public.loans l ON l.id=p.loan_id
+                  WHERE i.id=$1 AND i.user_id=$2 AND p.loan_id=$3 AND i.status='consumed'",
+            ).bind(id).bind(user_id).bind(p.loan_id).fetch_optional(&pool).await
+                .map_err(|e|db_err(e,"repayment receipt"))?
+                .ok_or((StatusCode::CONFLICT, "No matching receipt for this loan"))?;
+            let (amount_received,fee_paid,interest_paid,principal_paid,excess_to_deposit,
+                principal_outstanding,loan_status,score_rise_at,release_pending) = receipt;
+            return Ok(Json(RepayResponse {amount_received,fee_paid,interest_paid,principal_paid,
+                excess_to_deposit,principal_outstanding,loan_status,score_rise_at,release_pending,
+                message:"This repayment was already recorded."}));
+        }
         Claim::Proceed(claimed) => claimed,
         Claim::Stale(claimed) => return Err(intents::refund_stale(&pool, user_id, &p.payment, &claimed).await),
     };
@@ -97,13 +116,10 @@ pub async fn repay(
     }
 
     // Verify before the transaction: no locks held across a payment provider.
-    let Captured { rail, payment: captured } = match rails::capture(&p.payment, user_id).await {
-        Ok(captured) => captured,
-        Err(e) => {
-            intents::release_claim(&pool, claimed.id).await;
-            return Err(e);
-        }
-    };
+    let Captured { rail, payment: captured } = rails::capture(&p.payment, user_id).await.map_err(|(_, message)| {
+        tracing::warn!(intent = %claimed.id, message, "capture awaiting verification");
+        (StatusCode::SERVICE_UNAVAILABLE, "Payment verification is pending. Check your account before trying again.")
+    })?;
 
     Ok(Json(apply_captured(&pool, &rules, user_id, p.loan_id, &claimed, rail, &captured).await?))
 }
@@ -166,7 +182,8 @@ pub(crate) async fn apply_captured(
     // that difference is handled at the posting step below.
     let settling = status == "reconciling";
     if status != "active" && !settling {
-        return Err((StatusCode::CONFLICT, "This loan is not active"));
+        drop(tx);
+        return Err(intents::refund(pool, claimed, &captured.capture_id, "loan no longer accepts payments").await);
     }
     // The arrears (or next installment) are re-checked below, once the rows
     // this payment touches are locked: a payment that no longer matches is
@@ -236,7 +253,9 @@ pub(crate) async fn apply_captured(
     // still paid before principal within an installment (Lesson 8). Since 041
     // the payment is exactly the next installment, so nothing is left over:
     // `excess` stays 0, and the database refuses a payment row where it isn't.
-    let mut remaining = applies;
+    // Reconciliation allocates the full amount through settle() below.
+    // Only ordinary installments can leave an unallocated schedule balance.
+    let mut remaining = if settling { 0 } else { applies };
     let mut interest_total: i64 = 0;
     let mut principal_total: i64 = 0;
     for row in &mut schedule {
@@ -425,7 +444,7 @@ pub(crate) async fn apply_captured(
                 "received": received, "applies": applies,
                 "fee_paid": fee_paid, "provider_fee": provider_fee,
                 "interest": interest_total,
-                "principal": principal_total, "excess": excess
+                "principal": principal_total, "excess": excess, "arrears_paid": if settling { applies } else { 0 }
             }),
             actor_id: Some(user_id),
         },
@@ -570,6 +589,8 @@ pub(crate) async fn apply_captured(
         && outstanding_after == 0
         && schedule.iter().all(|r| r.interest_paid >= r.interest_due);
 
+    let mut score_rise_at = None;
+    let mut release_pending = false;
     let loan_status = if fully_paid {
         sqlx::query("UPDATE public.loans SET status = 'closed', closed_at = $1, updated_at = $1 WHERE id = $2")
             .bind(now)
@@ -611,6 +632,7 @@ pub(crate) async fn apply_captured(
             .await
             .map_err(|e| db_err(e, "collateral position"))?;
             if let Some(cid) = collateral_id {
+                release_pending = true;
                 // Two steps, in this order: the contract refuses to release
                 // coins from a position with no repayment recorded against
                 // it, so the outcome goes on-chain as its own transaction
@@ -651,7 +673,7 @@ pub(crate) async fn apply_captured(
         //
         // `fully_paid` is false for a settling loan, so `schedule` is never
         // empty here and `term_end` is never NULL.
-        sqlx::query(
+        score_rise_at = sqlx::query_scalar(
             "UPDATE public.loans l
                 SET score_rise_at = GREATEST(
                         te.term_end,
@@ -661,11 +683,11 @@ pub(crate) async fn apply_captured(
                        FROM public.loan_schedule WHERE loan_id = $1) te,
                     (SELECT MAX(score_rise_at) AS max_rise
                        FROM public.loans WHERE borrower_id = $2) prev
-              WHERE l.id = $1 AND te.term_end IS NOT NULL",
+              WHERE l.id = $1 AND te.term_end IS NOT NULL RETURNING l.score_rise_at",
         )
         .bind(loan_id)
         .bind(user_id)
-        .execute(&mut *tx)
+        .fetch_one(&mut *tx)
         .await
         .map_err(|e| db_err(e, "schedule score rise"))?;
 
@@ -717,16 +739,15 @@ pub(crate) async fn apply_captured(
         fee_paid,
         interest_paid: interest_total,
         principal_paid: principal_total,
-        // On a settlement the "excess" the schedule allocation computed is not
-        // what reached the borrower — `settle` distributes to the guarantors
-        // and the reserve first, and only what survives that becomes their lot.
         excess_to_deposit: settlement.as_ref().map_or(excess, |s| s.to_borrower),
         principal_outstanding: outstanding_after,
-        loan_status,
+        loan_status: loan_status.into(),
+        score_rise_at,
+        release_pending,
         message: if loan_status == "closed" {
-            "Loan fully repaid — collateral released and your credit score just went up"
+            "Loan repaid."
         } else if settling && arrears_after == 0 {
-            "Arrears cleared — an administrator will confirm the settlement and restore your standing"
+            "Arrears cleared. Settlement is awaiting administrator confirmation."
         } else if settling {
             "Payment received and applied to your arrears"
         } else {

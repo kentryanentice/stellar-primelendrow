@@ -387,6 +387,8 @@ pub async fn create_checkout_session(
 #[derive(Deserialize)]
 struct SessionRead {
     #[serde(default)]
+    status: String,
+    #[serde(default)]
     payment_status: String,
     #[serde(default)]
     currency: Option<String>,
@@ -436,7 +438,7 @@ pub async fn capture_session(
         return Err("That payment doesn't belong to this account");
     }
     if session.payment_status != "paid" {
-        return Err("Payment was not completed");
+        return Err(if session.status == "expired" { "Checkout expired unpaid" } else { "Payment was not completed" });
     }
     if session.currency.as_deref() != Some("php") {
         return Err("Payment must be in PHP");
@@ -740,7 +742,7 @@ pub async fn create_transfer(
     // being certain costs less than paying a member twice.
     if let Some(existing) = existing_transfer(payout_id).await? {
         tracing::warn!(payout_id, transfer = %existing.id, "stripe already has this transfer");
-        return Err(SubmitError::AlreadySubmitted);
+        return Ok(existing.id);
     }
 
     let form: Form = vec![
@@ -890,6 +892,10 @@ pub fn verify_webhook(
 /// refuses everything rather than trusting unsigned posts.
 pub fn webhook_secret() -> Option<String> {
     std::env::var("STRIPE_WEBHOOK_SECRET").ok().filter(|v| !v.is_empty())
+}
+
+pub async fn transfer_reference(id: &str) -> Result<Option<String>, SubmitError> {
+    Ok(existing_transfer(id).await?.map(|transfer| transfer.id))
 }
 
 #[cfg(test)]
