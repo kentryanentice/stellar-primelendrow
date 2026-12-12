@@ -33,6 +33,7 @@ function NextPaymentCard({ loan, pendingLoan, loading, error, repaid, paymentCou
     const paidRows = loan ? loan.schedule.filter(row => row.status === 'paid').length : 0
 
     const pill = !loan ? null
+        : loan.status === 'defaulted' ? { label: 'Default', cls: 'is-warn' }
         : settling ? { label: 'Settling', cls: 'is-warn' }
         : next?.late ? { label: 'Late', cls: 'is-warn' }
         : { label: 'Active', cls: 'is-progress' }
@@ -49,6 +50,8 @@ function NextPaymentCard({ loan, pendingLoan, loading, error, repaid, paymentCou
                 <NextPaymentBodySkeleton />
             ) : error ? (
                 <p className='lending-muted'>Couldn’t load your loans. Please try again later.</p>
+            ) : loan?.status === 'defaulted' ? (
+                <p className='lending-muted'>Contact support to review the recovery and any remaining balance.</p>
             ) : !loan ? (
                 <div className='dash-due-row'>
                     <p className='lending-muted'>

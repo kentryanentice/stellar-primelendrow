@@ -8,7 +8,10 @@
 //! recorded collateral, and the unique lock_tx_hash makes a replayed
 //! confirmation bounce off the schema.
 
-use axum::{Extension, Json, http::{HeaderMap, StatusCode}};
+use axum::{
+    Extension, Json,
+    http::{HeaderMap, StatusCode},
+};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -17,7 +20,20 @@ use uuid::Uuid;
 use super::ledger::{EventDraft, commit_event};
 use super::shared::{db_err, ledger_err, try_disburse};
 use crate::api::users::shared::{E, require_verified_user};
-use crate::infra::stellar;
+use crate::infra::stellar::{self, proof};
+
+#[derive(sqlx::FromRow)]
+struct Pinned {
+    wallet_address: String,
+    required_stroops: i64,
+    status: String,
+    principal_centavos: i64,
+    priced_centavos_per_xlm: i64,
+    priced_usd_per_xlm_e8: i64,
+    priced_usd_php_centavos: i64,
+    collateral_ratio_bps: i32,
+    lock_tx_hash: Option<String>,
+}
 
 #[derive(Deserialize)]
 pub struct ConfirmInput {
@@ -46,33 +62,55 @@ pub async fn confirm(
 
     // Read the pinned expectations WITHOUT locks first: the Horizon
     // round-trip must never hold row locks open (blueprint §3.3).
-    let pinned: Option<(String, i64, String)> = sqlx::query_as(
-        "SELECT c.wallet_address, c.required_stroops, c.status
-           FROM public.xlm_collateral c
-           JOIN public.loans l ON l.id = c.loan_id
-          WHERE c.loan_id = $1 AND l.borrower_id = $2",
+    let pinned: Pinned = sqlx::query_as(
+        "SELECT c.* FROM public.xlm_collateral c JOIN public.loans l ON l.id = c.loan_id
+          WHERE c.loan_id = $1 AND l.borrower_id = $2 AND c.user_id = $2",
     )
     .bind(p.loan_id)
     .bind(user_id)
     .fetch_optional(&pool)
     .await
-    .map_err(|e| db_err(e, "collateral lookup"))?;
-    let (wallet_address, required_stroops, status) =
-        pinned.ok_or((StatusCode::NOT_FOUND, "No pending collateral loan found"))?;
-    if status != "pending" {
-        return Err((StatusCode::CONFLICT, "This loan's collateral is already settled"));
+    .map_err(|e| db_err(e, "collateral lookup"))?
+    .ok_or((StatusCode::NOT_FOUND, "No collateral loan found"))?;
+    let wallet_address = pinned.wallet_address;
+    let required_stroops = pinned.required_stroops;
+    let hash = p.tx_hash.trim().to_ascii_lowercase();
+    let retry = pinned.status == "locked"
+        && pinned
+            .lock_tx_hash
+            .as_deref()
+            .is_some_and(|v| v.eq_ignore_ascii_case(&hash));
+    if !retry && !matches!(pinned.status.as_str(), "pending" | "cancelled") {
+        return Err((
+            StatusCode::CONFLICT,
+            "Check the existing collateral record before continuing",
+        ));
     }
-
-    let locked_stroops =
-        stellar::verify_collateral_lock(p.tx_hash.trim(), &wallet_address, &contract)
-            .await
-            .map_err(|m| (StatusCode::UNPROCESSABLE_ENTITY, m))?;
+    let locked_stroops = stellar::verify_collateral_lock(&hash, &wallet_address, &contract)
+        .await
+        .map_err(|m| (StatusCode::UNPROCESSABLE_ENTITY, m))?;
     if locked_stroops < required_stroops {
         return Err((
             StatusCode::UNPROCESSABLE_ENTITY,
-            "The locked amount is below the required 120% collateral",
+            "The locked amount is below the required collateral",
         ));
     }
+    proof::verify(
+        &hash,
+        &contract,
+        p.loan_id,
+        proof::Action::Lock(proof::Position {
+            wallet: &wallet_address,
+            amount: locked_stroops,
+            principal: pinned.principal_centavos,
+            price: pinned.priced_centavos_per_xlm,
+            usd_xlm: pinned.priced_usd_per_xlm_e8,
+            php_usd: pinned.priced_usd_php_centavos,
+            ratio: pinned.collateral_ratio_bps,
+        }),
+    )
+    .await
+    .map_err(|m| (StatusCode::UNPROCESSABLE_ENTITY, m))?;
 
     let mut tx = pool.begin().await.map_err(|e| db_err(e, "begin confirm"))?;
 
@@ -88,7 +126,10 @@ pub async fn confirm(
     .map_err(|e| db_err(e, "lock loan"))?;
     let (borrower_id, principal, rate_bps, term_months, loan_status) =
         loan.ok_or((StatusCode::NOT_FOUND, "No pending collateral loan found"))?;
-    if borrower_id != user_id || loan_status != "pending" {
+    let cancelled = matches!(loan_status.as_str(), "cancelled" | "declined");
+    if borrower_id != user_id
+        || !(cancelled || loan_status == "pending" || (retry && loan_status == "active"))
+    {
         return Err((StatusCode::CONFLICT, "This loan is not awaiting collateral"));
     }
 
@@ -97,56 +138,110 @@ pub async fn confirm(
     // locked_at is written once and never moved again: `updated_at` shifts on
     // release or seizure, so without it the custody record would lose the one
     // date it exists to show (027).
-    let updated = sqlx::query(
-        "UPDATE public.xlm_collateral
+    if !retry {
+        let updated = sqlx::query(
+            "UPDATE public.xlm_collateral
             SET locked_stroops = $1, lock_tx_hash = $2, status = 'locked',
                 locked_at = $3, updated_at = $3
-          WHERE loan_id = $4 AND status = 'pending'",
-    )
-    .bind(locked_stroops)
-    .bind(p.tx_hash.trim())
-    .bind(Utc::now().timestamp())
-    .bind(p.loan_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| {
-        if e.as_database_error().is_some_and(|d| d.is_unique_violation()) {
-            return (StatusCode::CONFLICT, "That lock transaction was already used");
+          WHERE loan_id = $4 AND status IN ('pending','cancelled')",
+        )
+        .bind(locked_stroops)
+        .bind(&hash)
+        .bind(Utc::now().timestamp())
+        .bind(p.loan_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| {
+            if e.as_database_error()
+                .is_some_and(|d| d.is_unique_violation())
+            {
+                return (
+                    StatusCode::CONFLICT,
+                    "That lock transaction was already used",
+                );
+            }
+            db_err(e, "confirm collateral")
+        })?;
+        if updated.rows_affected() == 0 {
+            return Err((
+                StatusCode::CONFLICT,
+                "This loan's collateral is already settled",
+            ));
         }
-        db_err(e, "confirm collateral")
-    })?;
-    if updated.rows_affected() == 0 {
-        return Err((StatusCode::CONFLICT, "This loan's collateral is already settled"));
+
+        commit_event(
+            &mut tx,
+            EventDraft {
+                kind: "collateral_locked",
+                user_id: Some(user_id),
+                loan_id: Some(p.loan_id),
+                deposit_id: None,
+                // The chain reference is the rail_ref: on-chain money-in is
+                // idempotent by schema exactly like PayPal captures.
+                rail_ref: Some(format!("stellar:{hash}")),
+                payload: serde_json::json!({
+                    "stroops": locked_stroops, "required": required_stroops,
+                    "wallet": wallet_address
+                }),
+                actor_id: Some(user_id),
+            },
+            &[],
+        )
+        .await
+        .map_err(|e| ledger_err(e, "collateral_locked"))?;
+
+        if cancelled {
+            // A wallet submission may have won a race with cancellation.
+            sqlx::query(
+                "INSERT INTO public.collateral_actions (collateral_id, action)
+            SELECT c.id, step.action FROM public.xlm_collateral c
+            CROSS JOIN (VALUES (1,'mark_repaid'),(2,'release')) step(n, action)
+            WHERE c.loan_id=$1 ORDER BY step.n",
+            )
+            .bind(p.loan_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| db_err(e, "queue late lock return"))?;
+        }
     }
-
-    commit_event(
-        &mut tx,
-        EventDraft {
-            kind: "collateral_locked",
-            user_id: Some(user_id),
-            loan_id: Some(p.loan_id),
-            deposit_id: None,
-            // The chain reference is the rail_ref: on-chain money-in is
-            // idempotent by schema exactly like PayPal captures.
-            rail_ref: Some(format!("stellar:{}", p.tx_hash.trim())),
-            payload: serde_json::json!({
-                "stroops": locked_stroops, "required": required_stroops,
-                "wallet": wallet_address
-            }),
-            actor_id: Some(user_id),
-        },
-        &[],
-    )
-    .await
-    .map_err(|e| ledger_err(e, "collateral_locked"))?;
-
-    // The coins are in. On an xlm_collateral loan that is the only leg and the
-    // loan funds here; on a guarantor loan the borrower's coins are only part
-    // of their own half, so this funds it ONLY if the guarantors have already
-    // accepted enough to cover the rest. Whichever leg lands last disburses.
-    let funded = try_disburse(&mut tx, p.loan_id, user_id, principal, rate_bps, term_months).await?;
-
-    tx.commit().await.map_err(|e| db_err(e, "commit confirm"))?;
+    // Commit the observed chain fact even when there is no cash to fund.
+    tx.commit().await.map_err(|e| db_err(e, "commit custody"))?;
+    if cancelled {
+        return Ok(Json(ConfirmResponse {
+            loan_id: p.loan_id,
+            status: "cancelled",
+            locked_stroops,
+            message: "Application closed. A vault release is queued for administrator confirmation.",
+        }));
+    }
+    let mut tx = pool.begin().await.map_err(|e| db_err(e, "begin funding"))?;
+    let current: String =
+        sqlx::query_scalar("SELECT status FROM public.loans WHERE id=$1 FOR UPDATE")
+            .bind(p.loan_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| db_err(e, "lock funding"))?;
+    let funded = match current.as_str() {
+        "active" => true,
+        "pending" => {
+            try_disburse(
+                &mut tx,
+                p.loan_id,
+                user_id,
+                principal,
+                rate_bps,
+                term_months,
+            )
+            .await?
+        }
+        _ => {
+            return Err((
+                StatusCode::CONFLICT,
+                "Application closed. Check the collateral record.",
+            ));
+        }
+    };
+    tx.commit().await.map_err(|e| db_err(e, "commit funding"))?;
     tracing::info!(%user_id, loan_id = %p.loan_id, locked_stroops, funded, "collateral confirmed");
 
     Ok(Json(ConfirmResponse {

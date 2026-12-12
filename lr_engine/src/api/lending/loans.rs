@@ -3,10 +3,8 @@
 //! number is the engine's, including the XLM health ratio the liquidation
 //! rule watches.
 //!
-//! Two shapes over the same per-loan detail (`build_loan_view`):
-//!   list     unpaginated — Pay.tsx's "find my one open loan" (the DB's
-//!            one-open-loan-per-borrower index means this is at most 1 row
-//!            of real interest; the rest is cheap history).
+//! Two shapes over the same per-loan detail (`build_loan_views`):
+//!   list     legacy full list, or recent activity plus open loans and totals.
 //!   history  paginated — the Borrow page's "Your loans" card, since a
 //!            long-standing borrower's closed-loan history only grows.
 
@@ -25,6 +23,7 @@ use crate::api::users::shared::{E, require_verified_user};
 /// principal_centavos, locked_stroops, status, the three pinned price legs with
 /// their timestamp, and the ratio the position was struck at.
 type PositionRow = (
+    Uuid,
     String,
     i64,
     // principal_centavos — what the coins stand behind (034)
@@ -36,6 +35,7 @@ type PositionRow = (
     Option<i64>,
     Option<i64>,
     i32,
+    Option<String>,
 );
 
 #[derive(Serialize)]
@@ -51,6 +51,7 @@ pub struct ScheduleView {
 
 #[derive(Serialize)]
 pub struct CollateralView {
+    pub lock_tx_hash: Option<String>,
     pub wallet_address: String,
     pub required_stroops: i64,
     /// The principal these coins stand behind — the whole loan on an
@@ -117,155 +118,236 @@ pub struct LoanView {
 
 #[derive(Serialize)]
 pub struct LoansResponse {
+    pub repaid_count: i64,
+    pub borrowed_total: i64,
     pub loans: Vec<LoanView>,
 }
 
-type LoanRow = (Uuid, String, i64, i32, i16, String, i64, Option<i64>, Option<i64>, i64);
+type LoanRow = (
+    Uuid,
+    String,
+    i64,
+    i32,
+    i16,
+    String,
+    i64,
+    Option<i64>,
+    Option<i64>,
+    i64,
+);
 
-/// Fetches one loan's schedule/collateral/guarantors and assembles the view.
-/// Shared by `list` and `history` so the two endpoints can't drift on what a
-/// "loan" looks like.
-async fn build_loan_view(pool: &PgPool, rules: &Policy, fx: i64, row: LoanRow) -> Result<LoanView, E> {
-    let (id, product, principal, rate_bps, term_months, status, outstanding, disbursed_at, closed_at, created_at) = row;
-
-    let schedule_rows: Vec<(i16, i64, i64, i64, i64, i64, String)> = sqlx::query_as(
-        "SELECT installment, due_at, principal_due, interest_due,
-                principal_paid, interest_paid, status
-           FROM public.loan_schedule
-          WHERE loan_id = $1
-          ORDER BY installment",
-    )
-    .bind(id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| db_err(e, "schedule"))?;
-
-    // Keyed off the position rather than the product: a guarantor loan may
-    // carry part of the borrower's own half in coins since the 50% rule, and
-    // that position belongs on the loan view exactly like a pure collateral
-    // one. The query already returns None when there is no position, so the
-    // product test only ever hid rows that exist.
-    let collateral = {
-        let row: Option<PositionRow> = sqlx::query_as(
-            "SELECT wallet_address, required_stroops, principal_centavos, locked_stroops, status,
-                    priced_centavos_per_xlm, priced_at,
-                    priced_usd_per_xlm_e8, priced_usd_php_centavos, collateral_ratio_bps
-               FROM public.xlm_collateral WHERE loan_id = $1",
-        )
-        .bind(id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| db_err(e, "collateral"))?;
-        row.map(|(wallet_address, required_stroops, principal_centavos, locked_stroops, c_status, priced_centavos_per_xlm, priced_at, priced_usd_per_xlm_e8, priced_usd_php_centavos, collateral_ratio_bps)| {
-            // Health = collateral value / outstanding, at the live rate.
-            // Display + liquidation watch; the seize decision itself is an
-            // admin action against the vault, never automatic here.
-            let health_pct = if outstanding > 0 && locked_stroops > 0 {
-                Some(domain::collateral_value_centavos(locked_stroops, fx) * 100 / outstanding)
-            } else {
-                None
-            };
-            let liquidatable = c_status == "locked"
-                && health_pct.is_some_and(|h| h < rules.params.xlm_liquidation_pct);
-            CollateralView {
-                wallet_address,
-                required_stroops,
-                principal_centavos,
-                locked_stroops,
-                status: c_status,
-                health_pct,
-                liquidatable,
-                priced_centavos_per_xlm,
-                priced_at,
-                priced_usd_per_xlm_e8,
-                priced_usd_php_centavos,
-                collateral_ratio_bps: Some(collateral_ratio_bps),
+/// Four bounded round trips for all the related data, shared by both list shapes.
+async fn build_loan_views(
+    pool: &PgPool,
+    rules: &Policy,
+    rows: Vec<LoanRow>,
+) -> Result<Vec<LoanView>, E> {
+    use std::collections::HashMap;
+    if rows.is_empty() {
+        return Ok(vec![]);
+    }
+    let ids: Vec<Uuid> = rows.iter().map(|r| r.0).collect();
+    type ScheduleRow = (Uuid, i16, i64, i64, i64, i64, i64, String);
+    let schedules: Vec<ScheduleRow> = sqlx::query_as(
+        "SELECT loan_id, installment, due_at, principal_due, interest_due, principal_paid, interest_paid, status
+           FROM public.loan_schedule WHERE loan_id = ANY($1) ORDER BY loan_id, installment",
+    ).bind(&ids).fetch_all(pool).await.map_err(|e| db_err(e, "schedules"))?;
+    let now = chrono::Utc::now().timestamp();
+    let mut by_loan = HashMap::<Uuid, Vec<ScheduleView>>::new();
+    for (
+        id,
+        installment,
+        due_at,
+        principal_due,
+        interest_due,
+        principal_paid,
+        interest_paid,
+        mut status,
+    ) in schedules
+    {
+        if status == "scheduled"
+            && due_at < now
+            && (principal_due > principal_paid || interest_due > interest_paid)
+        {
+            status = "late".into();
+        }
+        by_loan.entry(id).or_default().push(ScheduleView {
+            installment,
+            due_at,
+            principal_due,
+            interest_due,
+            principal_paid,
+            interest_paid,
+            status,
+        });
+    }
+    let positions: Vec<PositionRow> = sqlx::query_as(
+        "SELECT loan_id, wallet_address, required_stroops, principal_centavos, locked_stroops, status,
+                priced_centavos_per_xlm, priced_at, priced_usd_per_xlm_e8, priced_usd_php_centavos,
+                collateral_ratio_bps, lock_tx_hash
+           FROM public.xlm_collateral WHERE loan_id = ANY($1)",
+    ).bind(&ids).fetch_all(pool).await.map_err(|e| db_err(e,"collateral"))?;
+    let fx = if positions.iter().any(|p| p.5 == "locked") {
+        pricing::for_display(pool)
+            .await
+            .ok()
+            .filter(|p| p.live)
+            .map(|p| p.centavos_per_xlm)
+    } else {
+        None
+    };
+    let mut positions: HashMap<_, _> = positions.into_iter().map(|p| (p.0, p)).collect();
+    let guarantees: Vec<(Uuid,String,i64,String)> = sqlx::query_as(
+        "SELECT g.loan_id, u.username, g.pledge_amount, g.status FROM public.loan_guarantors g
+           JOIN public.users u ON u.id = g.guarantor_id WHERE g.loan_id = ANY($1) ORDER BY g.created_at, g.id",
+    ).bind(&ids).fetch_all(pool).await.map_err(|e| db_err(e,"guarantors"))?;
+    let mut guarantors = HashMap::<Uuid, Vec<GuarantorView>>::new();
+    for (id, username, pledge_amount, status) in guarantees {
+        guarantors.entry(id).or_default().push(GuarantorView {
+            username,
+            pledge_amount,
+            status,
+        });
+    }
+    let balances: Vec<(Uuid,i64)> = sqlx::query_as(
+        "SELECT loan_id, SUM(amount-refunded)::BIGINT FROM public.loan_recoveries
+           WHERE loan_id = ANY($1) AND source IN ('guarantor_deposit','recovery_fund','reserve_fund') GROUP BY loan_id",
+    ).bind(&ids).fetch_all(pool).await.map_err(|e| db_err(e,"loan arrears"))?;
+    let arrears: HashMap<_, _> = balances.into_iter().collect();
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let (
+                id,
+                product,
+                principal,
+                rate_bps,
+                term_months,
+                status,
+                outstanding,
+                disbursed_at,
+                closed_at,
+                created_at,
+            ) = row;
+            let collateral = positions.remove(&id).map(
+                |(
+                    _,
+                    wallet_address,
+                    required_stroops,
+                    principal_centavos,
+                    locked_stroops,
+                    c_status,
+                    priced_centavos_per_xlm,
+                    priced_at,
+                    priced_usd_per_xlm_e8,
+                    priced_usd_php_centavos,
+                    collateral_ratio_bps,
+                    lock_tx_hash,
+                )| {
+                    // Health = collateral value / outstanding, at the live rate.
+                    // Display + liquidation watch; the seize decision itself is an
+                    // admin action against the vault, never automatic here.
+                    let health_pct = fx.and_then(|rate| {
+                        domain::collateral_health(
+                            locked_stroops,
+                            rate,
+                            outstanding,
+                            principal,
+                            principal_centavos,
+                        )
+                    });
+                    let liquidatable = c_status == "locked"
+                        && health_pct.is_some_and(|h| h < rules.params.xlm_liquidation_pct);
+                    CollateralView {
+                        lock_tx_hash,
+                        wallet_address,
+                        required_stroops,
+                        principal_centavos,
+                        locked_stroops,
+                        status: c_status,
+                        health_pct,
+                        liquidatable,
+                        priced_centavos_per_xlm,
+                        priced_at,
+                        priced_usd_per_xlm_e8,
+                        priced_usd_php_centavos,
+                        collateral_ratio_bps: Some(collateral_ratio_bps),
+                    }
+                },
+            );
+            LoanView {
+                id,
+                product,
+                principal,
+                rate_bps,
+                term_months,
+                arrears: if status == "reconciling" {
+                    arrears.get(&id).copied().unwrap_or(0)
+                } else {
+                    0
+                },
+                status,
+                principal_outstanding: outstanding,
+                disbursed_at,
+                closed_at,
+                created_at,
+                schedule: by_loan.remove(&id).unwrap_or_default(),
+                collateral,
+                guarantors: guarantors.remove(&id).unwrap_or_default(),
             }
         })
-    };
+        .collect())
+}
 
-    let guarantors: Vec<(String, i64, String)> = sqlx::query_as(
-        "SELECT u.username, g.pledge_amount, g.status
-           FROM public.loan_guarantors g
-           JOIN public.users u ON u.id = g.guarantor_id
-          WHERE g.loan_id = $1
-          ORDER BY g.created_at",
-    )
-    .bind(id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| db_err(e, "guarantors"))?;
-
-    // Only a loan being settled has arrears; skipping the query for every
-    // other status keeps the common list read at the number of queries it
-    // already made.
-    let arrears: i64 = if status == "reconciling" {
-        sqlx::query_scalar(
-            "SELECT COALESCE(SUM(amount - refunded), 0)::BIGINT
-               FROM public.loan_recoveries
-              WHERE loan_id = $1 AND source IN ('guarantor_deposit', 'recovery_fund', 'reserve_fund')",
-        )
-        .bind(id)
-        .fetch_one(pool)
-        .await
-        .map_err(|e| db_err(e, "loan arrears"))?
-    } else {
-        0
-    };
-
-    Ok(LoanView {
-        id,
-        product,
-        principal,
-        rate_bps,
-        term_months,
-        status,
-        principal_outstanding: outstanding,
-        arrears,
-        disbursed_at,
-        closed_at,
-        created_at,
-        schedule: schedule_rows
-            .into_iter()
-            .map(|(installment, due_at, principal_due, interest_due, principal_paid, interest_paid, status)| ScheduleView {
-                installment, due_at, principal_due, interest_due, principal_paid, interest_paid, status,
-            })
-            .collect(),
-        collateral,
-        guarantors: guarantors
-            .into_iter()
-            .map(|(username, pledge_amount, status)| GuarantorView { username, pledge_amount, status })
-            .collect(),
-    })
+#[derive(Deserialize, Default)]
+pub struct Scope {
+    #[serde(default)]
+    recent: bool,
 }
 
 pub async fn list(
     Extension(pool): Extension<PgPool>,
     headers: HeaderMap,
+    axum::extract::Query(scope): axum::extract::Query<Scope>,
 ) -> Result<Json<LoansResponse>, E> {
     let user_id = require_verified_user(&pool, &headers).await?;
 
     let rules = policy::active(&pool).await?;
-    let fx = pricing::for_display(&pool).await?.centavos_per_xlm;
 
     let loan_rows: Vec<LoanRow> = sqlx::query_as(
         "SELECT id, product, principal, rate_bps, term_months, status,
                 principal_outstanding, disbursed_at, closed_at, created_at
            FROM public.loans
-          WHERE borrower_id = $1
-          ORDER BY created_at DESC",
+          WHERE borrower_id = $1 AND (NOT $2
+            OR status IN ('active','pending','reconciling','defaulted')
+            OR id IN (SELECT id FROM public.loans WHERE borrower_id=$1
+                       ORDER BY created_at DESC, id LIMIT 6)
+            OR id IN (SELECT id FROM public.loans WHERE borrower_id=$1 AND disbursed_at IS NOT NULL
+                       ORDER BY disbursed_at DESC, id LIMIT 6))
+          ORDER BY created_at DESC, id",
     )
     .bind(user_id)
+    .bind(scope.recent)
     .fetch_all(&pool)
     .await
     .map_err(|e| db_err(e, "loans"))?;
 
-    let mut loans = Vec::with_capacity(loan_rows.len());
-    for row in loan_rows {
-        loans.push(build_loan_view(&pool, &rules, fx, row).await?);
-    }
+    let loans = build_loan_views(&pool, &rules, loan_rows).await?;
 
-    Ok(Json(LoansResponse { loans }))
+    let (repaid_count, borrowed_total) = sqlx::query_as(
+        "SELECT COUNT(*) FILTER (WHERE status='closed'),
+                COALESCE(SUM(principal) FILTER (WHERE disbursed_at IS NOT NULL),0)::BIGINT
+           FROM public.loans WHERE borrower_id=$1",
+    )
+    .bind(user_id)
+    .fetch_one(&pool)
+    .await
+    .map_err(|e| db_err(e, "lifetime totals"))?;
+    Ok(Json(LoansResponse {
+        loans,
+        repaid_count,
+        borrowed_total,
+    }))
 }
 
 // ---- history: paginated, for the Borrow page's "Your loans" card ----
@@ -299,7 +381,6 @@ pub async fn history(
     let user_id = require_verified_user(&pool, &headers).await?;
 
     let rules = policy::active(&pool).await?;
-    let fx = pricing::for_display(&pool).await?.centavos_per_xlm;
 
     let page = q.page.max(1);
     let offset = (page - 1) * PAGE_SIZE;
@@ -325,12 +406,13 @@ pub async fn history(
     .await
     .map_err(|e| db_err(e, "loans page"))?;
 
-    let mut items = Vec::with_capacity(loan_rows.len());
-    for row in loan_rows {
-        items.push(build_loan_view(&pool, &rules, fx, row).await?);
-    }
+    let items = build_loan_views(&pool, &rules, loan_rows).await?;
 
-    let total_pages = if total == 0 { 1 } else { (total + PAGE_SIZE - 1) / PAGE_SIZE };
+    let total_pages = if total == 0 {
+        1
+    } else {
+        (total + PAGE_SIZE - 1) / PAGE_SIZE
+    };
 
     Ok(Json(LoansHistoryResponse {
         items,

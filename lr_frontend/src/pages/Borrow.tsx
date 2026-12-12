@@ -76,7 +76,7 @@ function Borrow() {
     // quote request of its own.
     const form = useBorrowForm(data?.params.policy ?? FALLBACK_POLICY, handleChanged)
 
-    const openLoan = loans.loans.find(l => l.status === 'pending' || l.status === 'active') ?? null
+    const openLoan = loans.loans.find(l => ['pending', 'active', 'defaulted', 'reconciling'].includes(l.status)) ?? null
 
     // The lock prompt is drawn from the apply response held in memory, which
     // nothing else updates. Once the loan it's for shows up as no longer
@@ -86,14 +86,9 @@ function Borrow() {
     const lockEnded = form.pendingLock !== null
         && loans.loans.some(l => l.id === form.pendingLock?.loan_id && l.status !== 'pending')
 
-    // Lifetime stats: GET /loans (unlike the paginated /loans/history) has no
-    // status filter and no LIMIT — it's the caller's complete history, so
-    // these sums are correct across every loan they've ever had, not just
-    // whatever page happens to be loaded.
-    const repaidCount = loans.loans.filter(l => l.status === 'closed').length
-    // disbursed_at gates this so a 'pending'/'declined'/'cancelled' loan
-    // (money never actually moved) doesn't inflate "borrowed to date"
-    const borrowedTotal = loans.loans.filter(l => l.disbursed_at !== null).reduce((sum, l) => sum + l.principal, 0)
+    // Older engines return the complete history without aggregate fields.
+    const repaidCount = loans.repaid_count ?? loans.loans.filter(l => l.status === 'closed').length
+    const borrowedTotal = loans.borrowed_total ?? loans.loans.filter(l => l.disbursed_at !== null).reduce((sum, l) => sum + l.principal, 0)
     const hasLatePayment = loans.loans.some(l => l.schedule.some(row => row.status === 'late'))
 
     if (loading) {
@@ -136,7 +131,7 @@ function Borrow() {
                                 <span className='lending-lifetime-pill'>{repaidCount} {repaidCount === 1 ? 'loan' : 'loans'} repaid</span>
                                 <span className='lending-lifetime-pill'>{pesosCompact(borrowedTotal)} borrowed</span>
                                 <span className={`lending-lifetime-pill${hasLatePayment ? ' is-warn' : ' is-good'}`}>
-                                    {hasLatePayment ? 'Has late payments' : 'No late payments'}
+                                    {hasLatePayment ? 'Overdue installments' : 'No overdue installments'}
                                 </span>
                             </div>
                         </div>

@@ -31,6 +31,7 @@ pub struct PoolStats {
     /// has built up, and any payment-fee variance: cash the platform holds,
     /// but held rather than lent, and not in `cash_available`.
     pub pool_funds: i64,
+    pub uncovered_loss: i64,
     /// Loan proceeds in borrowers' balances, not yet withdrawn (050): held for
     /// the borrower, so in neither the pool size nor `cash_available`.
     pub proceeds_waiting: i64,
@@ -56,6 +57,8 @@ pub struct InterestCollected {
 
 #[derive(Serialize)]
 pub struct MyFunds {
+    pub deposits_total: i64,
+    pub proceeds_total: i64,
     pub available: i64,
     pub lent: i64,
     pub collateral: i64,
@@ -188,11 +191,17 @@ pub async fn summary(
     let pool_funds = retained_funds(&pool)
         .await
         .map_err(|e| db_err(e, "retained funds"))?;
+    // A loss beyond the reserve remains an explicit deficit until settlement.
+    let uncovered_loss: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(deficit),0)::BIGINT FROM (SELECT GREATEST(SUM(amount),0) AS deficit
+         FROM public.ledger_postings WHERE account IN ('reserve_fund','recovery_fund') GROUP BY account) d",
+    ).fetch_one(&pool).await.map_err(|e| db_err(e, "uncovered pool loss"))?;
     let cash_available = free_cash(&pool)
         .await
         .map_err(|e| db_err(e, "cash balance"))?
         - proceeds_waiting
         - pool_funds;
+    let cash_available = cash_available.max(0);
 
     let active_loans: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM public.loans WHERE status = 'active'")
@@ -236,9 +245,11 @@ pub async fn summary(
     .fetch_all(&pool)
     .await
     .map_err(|e| db_err(e, "my badge totals"))?;
-    let proceeds: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(amount), 0)::BIGINT FROM public.deposits
-          WHERE user_id = $1 AND badge = 'available' AND origin = 'loan_proceeds'",
+    let (proceeds, proceeds_total, deposits_total): (i64, i64, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(amount) FILTER (WHERE origin='loan_proceeds' AND badge='available'),0)::BIGINT,
+                COALESCE(SUM(amount) FILTER (WHERE origin='loan_proceeds'),0)::BIGINT,
+                COALESCE(SUM(amount) FILTER (WHERE origin<>'loan_proceeds'),0)::BIGINT
+           FROM public.deposits WHERE user_id=$1",
     )
     .bind(user_id)
     .fetch_one(&pool)
@@ -246,6 +257,7 @@ pub async fn summary(
     .map_err(|e| db_err(e, "my proceeds"))?;
 
     let mut me = MyFunds {
+        proceeds_total, deposits_total,
         available: 0,
         lent: 0,
         collateral: 0,
@@ -293,6 +305,7 @@ pub async fn summary(
             total_deposits,
             cash_available,
             pool_funds,
+            uncovered_loss,
             proceeds_waiting,
             out_on_loans,
             active_loans,

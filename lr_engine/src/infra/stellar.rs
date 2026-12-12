@@ -7,15 +7,8 @@
 //! The amount recorded is whatever the chain says moved, never what the client
 //! posted.
 //!
-//! `mark_repaid` and `mark_defaulted` move no coins, so there is no transfer to
-//! check and Horizon's plain JSON cannot tell us which contract entry point a
-//! successful `invoke_host_function` called. `verify_contract_call` therefore
-//! checks only that a contract invocation succeeded — and that is enough,
-//! because the CONTRACT enforces the ordering: `release` is refused unless the
-//! loan was recorded repaid and `seize` unless a default was recorded, both
-//! admin-only. A mark that never really happened cannot be followed by a
-//! movement that does, so the pair verifies itself and the engine does not
-//! have to take either step on trust.
+//! The confirmation handlers also check the network, contract event,
+//! loan key, terms and current lock through the RPC evidence in `proof`.
 //!
 //! Env: HORIZON_URL (default testnet), COLLATERAL_CONTRACT_ID (C... address;
 //! unset = XLM collateral loans are refused, failing closed like KYC storage).
@@ -234,6 +227,9 @@ fn native_transfer(ops: &[Operation], from: &str, to: Option<&str>) -> Result<(i
                 && change.from == from
                 && to.is_none_or(|expected| change.to == expected)
             {
+                if !destination.is_empty() && destination != change.to {
+                    return Err("Vault transfers have different destinations");
+                }
                 total = total
                     .checked_add(parse_stroops(&change.amount)?)
                     .ok_or("Invalid on-chain amount")?;
@@ -568,3 +564,5 @@ mod tests {
         assert!(parse_stroops("-1").is_err());
     }
 }
+
+pub mod proof;

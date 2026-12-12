@@ -44,7 +44,7 @@ function Overview() {
 
     // Same selection the Pay page makes: a `reconciling` loan is a reopened
     // default that pays through the ordinary repay flow, so it's the loan owed.
-    const loan = loans.loans.find(l => l.status === 'active' || l.status === 'reconciling') ?? null
+    const loan = loans.loans.find(l => l.status === 'active' || l.status === 'reconciling' || l.status === 'defaulted') ?? null
     const pendingLoan = loans.loans.find(l => l.status === 'pending') ?? null
     const standing = loans.loading || loans.error ? null : loanStanding(loans.loans)
 
@@ -93,7 +93,7 @@ function Overview() {
                 </div>
             </header>
 
-            <SummaryTiles data={data} loan={loan} pendingLoan={pendingLoan} loansLoading={loans.loading} />
+            <SummaryTiles data={data} loan={loan} pendingLoan={pendingLoan} loansLoading={loans.loading} loansError={!!loans.error} />
 
             <div className='dash-layout'>
                 <aside className='dash-rail'>

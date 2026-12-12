@@ -139,6 +139,10 @@ pub async fn verify(
     };
     let role = if token_still_valid { "User" } else { "Pending" };
 
+    if !super::shared::reserve_username(&mut tx, &vc.username).await
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Username check failed"))? {
+        return Err((StatusCode::CONFLICT, "Username unavailable. Register with another name."));
+    }
     let user_id = Uuid::new_v4();
     sqlx::query!(
         "INSERT INTO public.users (id, username, email, password_hash, role, created_at, updated_at)

@@ -85,6 +85,14 @@ export function quoteFromPinned(pinned: PinnedQuote): CollateralQuote | null {
     }
 }
 
+function pendingKey(loanId: string, contractId: string) {
+    return `plr:lock:${NETWORK_PASSPHRASE}:${contractId}:${loanId}`
+}
+
+export function savedLock(loanId: string, contractId: string) {
+    try { return localStorage.getItem(pendingKey(loanId, contractId)) } catch { return null }
+}
+
 export type LockResult = { txHash: string } | { error: string }
 
 export async function lockCollateralOnChain(opts: {
@@ -148,10 +156,13 @@ export async function lockCollateralOnChain(opts: {
             return { error: signed.error }
         }
 
-        const sendResponse = await server.sendTransaction(
-            sdk.TransactionBuilder.fromXDR(signed.signedTxXdr, NETWORK_PASSPHRASE),
-        )
+        const transaction = sdk.TransactionBuilder.fromXDR(signed.signedTxXdr, NETWORK_PASSPHRASE)
+        // Store before broadcast. A missing HTTP reply can still mean success.
+        const key = pendingKey(opts.loanId, opts.contractId)
+        localStorage.setItem(key, transaction.hash().toString('hex'))
+        const sendResponse = await server.sendTransaction(transaction)
         if (sendResponse.status === 'ERROR') {
+            localStorage.removeItem(key)
             return { error: refusalFrom(sendResponse.errorResult) ?? 'The network rejected the lock transaction' }
         }
 
@@ -162,10 +173,11 @@ export async function lockCollateralOnChain(opts: {
             const result = await server.getTransaction(sendResponse.hash)
             if (result.status === 'SUCCESS') return { txHash: sendResponse.hash }
             if (result.status === 'FAILED') {
+                localStorage.removeItem(key)
                 return { error: refusalFrom(result.resultXdr) ?? 'The lock transaction failed on-chain' }
             }
         }
-        return { error: 'Still waiting for the network — if your wallet shows the lock went through, press Confirm again' }
+        return { error: `Still waiting for the network. Resume confirmation with transaction ${sendResponse.hash}.` }
     } catch (err) {
         return {
             error: refusalFrom(err)
@@ -178,7 +190,7 @@ const API = import.meta.env.VITE_API_URL ?? ''
 
 /**
  * The full continuation for a pending XLM loan: lock on-chain, then hand the
- * tx hash to the engine, which verifies it against Horizon and disburses.
+ * tx hash to the engine for transaction and vault verification.
  * Used by both the borrow wizard (fresh application) and the loans list
  * (resuming after a reload or an interrupted lock).
  */
@@ -190,9 +202,19 @@ export async function lockAndConfirmCollateral(opts: {
     principalCentavos: number
     quote: CollateralQuote
     csrfToken: string | null
-}): Promise<{ message: string } | { error: string }> {
-    const lock = await lockCollateralOnChain(opts)
+    verifiedHash?: string | null
+    submittedHash?: string | null
+}): Promise<{ message: string } | { error: string; failedOnChain?: boolean }> {
+    // A resume button must still confirm its original hash if another tab
+    // clears storage between rendering the button and pressing it.
+    const saved = opts.verifiedHash ?? opts.submittedHash ?? savedLock(opts.loanId, opts.contractId)
+    const lock = saved ? { txHash: saved } : await lockCollateralOnChain(opts)
     if ('error' in lock) return lock
+    const clearSubmission = () => {
+        if (savedLock(opts.loanId, opts.contractId) === lock.txHash) {
+            localStorage.removeItem(pendingKey(opts.loanId, opts.contractId))
+        }
+    }
 
     try {
         const res = await apiFetch(`${API}/collateral/confirm`, {
@@ -204,10 +226,21 @@ export async function lockAndConfirmCollateral(opts: {
             },
             body: JSON.stringify({ loan_id: opts.loanId, tx_hash: lock.txHash }),
         })
-        if (!res.ok) throw new Error(await res.text() || 'Unable to confirm the collateral')
+        if (!res.ok) {
+            if (saved && !opts.verifiedHash) {
+                const sdk = await import('@stellar/stellar-sdk')
+                const result = await new sdk.rpc.Server(RPC_URL).getTransaction(saved)
+                if (result.status === 'FAILED') {
+                    clearSubmission()
+                    return { error: 'The previous lock failed on-chain. Check the application status before continuing.', failedOnChain: true }
+                }
+            }
+            throw new Error(await res.text() || 'Unable to confirm the collateral')
+        }
         const data = await res.json() as { message: string }
+        clearSubmission()
         return { message: data.message }
     } catch (err) {
-        return { error: err instanceof Error ? err.message : 'Unable to confirm the collateral' }
+        return { error: `${err instanceof Error ? err.message : 'Unable to confirm the collateral'} · Keep this transaction reference: ${lock.txHash}` }
     }
 }

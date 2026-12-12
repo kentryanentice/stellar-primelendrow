@@ -100,11 +100,8 @@ export default function useLoanHistory() {
      * Withdraws a pending application, handing the borrower back the deposit it
      * had frozen.
      *
-     * The engine refuses once a guarantor has accepted — their money is behind
-     * this loan and it isn't the borrower's to release — and once the coins are
-     * in the vault, which needs a signed on-chain release instead. Both come
-     * back as readable messages, so this hook just shows what it's told rather
-     * than trying to predict either case.
+     * Before any pledge is accepted, the engine closes unanswered invitations
+     * and queues any verified XLM for a separately signed vault return.
      */
     const cancelLoan = useCallback(async (loanId: string) => {
         setCancellingId(loanId)

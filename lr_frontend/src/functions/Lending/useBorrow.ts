@@ -25,8 +25,9 @@ export default function useBorrow(onChanged: () => void) {
     const [quoting, setQuoting] = useState(false)
     const [applying, setApplying] = useState(false)
     /** A just-applied XLM loan waiting on its on-chain lock. */
-    const [pendingLock, setPendingLock] = useState<ApplyResponse | null>(null)
+    const [pendingLock, setPendingLock] = useState<(ApplyResponse & { walletId: string }) | null>(null)
     const [locking, setLocking] = useState(false)
+    const generation = useRef(0)
     const debounceTimer = useRef<number | undefined>(undefined)
 
     const authHeaders = useCallback((): HeadersInit => ({
@@ -35,29 +36,35 @@ export default function useBorrow(onChanged: () => void) {
     }), [csrfToken])
 
     useEffect(() => () => {
+        generation.current++
         if (debounceTimer.current) window.clearTimeout(debounceTimer.current)
     }, [])
 
     /** Debounced: the engine's numbers replace whatever the screen showed. */
-    const requestQuote = useCallback((product: Product, amountCentavos: number | null, termMonths: number) => {
+    const requestQuote = useCallback((product: Product, amountCentavos: number | null, termMonths: number, xlmCover: number) => {
+        const current = ++generation.current
+        setQuote(null)
+        setQuoting(true)
         if (debounceTimer.current) window.clearTimeout(debounceTimer.current)
         debounceTimer.current = window.setTimeout(async () => {
-            setQuoting(true)
             try {
                 const params = new URLSearchParams({ product, term_months: String(termMonths) })
+                if (xlmCover > 0) params.set('xlm_cover', String(xlmCover))
                 if (amountCentavos) params.set('amount', String(amountCentavos))
                 const res = await apiFetch(`${API}/loans/quote?${params}`, { credentials: 'include' })
                 if (!res.ok) throw new Error()
-                setQuote(await res.json() as QuoteResponse)
+                const next = await res.json() as QuoteResponse
+                if (current === generation.current) setQuote(next)
             } catch {
-                setQuote(null)
+                if (current === generation.current) setQuote(null)
             } finally {
-                setQuoting(false)
+                if (current === generation.current) setQuoting(false)
             }
         }, QUOTE_DEBOUNCE_MS)
     }, [])
 
     const apply = useCallback(async (input: {
+        consent: { accepted: true; policy_id: number; rate_bps: number; deposit_hold: number; stroops: number }
         product: Product
         amount: number
         term_months: number
@@ -84,8 +91,8 @@ export default function useBorrow(onChanged: () => void) {
             // guarantor loan can carry part of the borrower's own half in
             // coins, and that leg needs the same lock step. The engine says
             // whether there is one by returning a requirement.
-            if (data.required_stroops && data.collateral_contract) {
-                setPendingLock(data)
+            if (data.required_stroops && data.collateral_contract && input.wallet_id) {
+                setPendingLock({ ...data, walletId: input.wallet_id })
             }
             onChanged()
             return data
@@ -97,8 +104,7 @@ export default function useBorrow(onChanged: () => void) {
         }
     }, [authHeaders, onChanged, toast])
 
-    /** Lock the engine-required stroops on-chain, then hand the tx hash back
-     *  for verification — the engine only believes Horizon. */
+    /** The engine verifies the vault evidence before disbursement. */
     const lockAndConfirm = useCallback(async (walletAddress: string) => {
         if (!pendingLock?.required_stroops || !pendingLock.collateral_contract) return
         // The contract will not lock against a rate it can't check, so a

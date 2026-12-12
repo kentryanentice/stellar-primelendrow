@@ -67,6 +67,24 @@ pub const SCORE_PENALTY_ON_CLAIM: i16 = 10;
 /// does not, because the claim did happen.
 pub const SCORE_RESTORE_ON_GUARANTOR_SETTLE: i16 = 5;
 
+pub fn after_claim(score: i16) -> i16 {
+    (score - SCORE_PENALTY_ON_CLAIM).max(SCORE_MIN).min(score)
+}
+
+pub fn after_restoration(score: i16, loss: i16) -> i16 {
+    let residual = SCORE_PENALTY_ON_CLAIM - SCORE_RESTORE_ON_GUARANTOR_SETTLE;
+    let credit = (loss - residual).clamp(0, SCORE_RESTORE_ON_GUARANTOR_SETTLE);
+    (score + credit).min(SCORE_MAX)
+}
+
+#[test]
+fn guarantor_claim_never_improves_standing() {
+    for (start, penalized, restored) in [(25,25,25),(45,45,45),(50,50,50),(52,50,50),(55,50,50),(60,50,55),(100,90,95)] {
+        assert_eq!(after_claim(start), penalized);
+        assert_eq!(after_restoration(penalized, start - penalized), restored);
+    }
+}
+
 /// The SOW's 50–150 band.
 pub const SCORE_MAX: i16 = 150;
 pub const SCORE_MIN: i16 = 50;
@@ -254,7 +272,7 @@ pub async fn penalise_guarantor_claim(
     let Some(old_score) = old_score else {
         return Ok(());
     };
-    let new_score = (old_score - SCORE_PENALTY_ON_CLAIM).max(SCORE_MIN);
+    let new_score = after_claim(old_score);
     if new_score == old_score {
         return Ok(());
     }
@@ -304,15 +322,15 @@ pub async fn restore_guarantor_claims(
     actor_id: Uuid,
     now: i64,
 ) -> Result<(), E> {
-    let claimed: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT DISTINCT l.user_id
+    let claimed: Vec<(Uuid, i16)> = sqlx::query_as(
+        "SELECT l.user_id, MAX(l.old_score - l.new_score)::SMALLINT
            FROM public.credit_score_log l
           WHERE l.loan_id = $1 AND l.reason_code = $2
             AND NOT EXISTS (
                 SELECT 1 FROM public.credit_score_log d
                  WHERE d.loan_id = l.loan_id AND d.user_id = l.user_id
                    AND d.reason_code = $3
-            )",
+            ) GROUP BY l.user_id",
     )
     .bind(loan_id)
     .bind(reason::GUARANTOR_CLAIMED)
@@ -321,7 +339,7 @@ pub async fn restore_guarantor_claims(
     .await
     .map_err(|e| db_err(e, "claimed guarantors"))?;
 
-    for guarantor_id in claimed {
+    for (guarantor_id, loss) in claimed {
         let old_score: Option<i16> = sqlx::query_scalar(
             "SELECT score FROM public.credit_scores WHERE user_id = $1 FOR UPDATE",
         )
@@ -331,7 +349,7 @@ pub async fn restore_guarantor_claims(
         .map_err(|e| db_err(e, "guarantor score read"))?;
 
         let Some(old_score) = old_score else { continue };
-        let new_score = (old_score + SCORE_RESTORE_ON_GUARANTOR_SETTLE).min(SCORE_MAX);
+        let new_score = after_restoration(old_score, loss);
         if new_score == old_score {
             continue;
         }

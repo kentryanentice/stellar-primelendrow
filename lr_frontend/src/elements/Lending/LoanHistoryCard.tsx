@@ -4,7 +4,7 @@ import { ClipboardList, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Alert
 import type useLoanHistory from '../../functions/Lending/useLoanHistory'
 import { useSession } from '../../providers/useSession'
 import { useToast } from '../../providers/useToast'
-import { lockAndConfirmCollateral, quoteFromPinned } from '../../functions/Lending/stellarLock'
+import { lockAndConfirmCollateral, quoteFromPinned, savedLock } from '../../functions/Lending/stellarLock'
 import { formatDate, pesos, rate, xlm } from '../../functions/Lending/money'
 import { PAYOUT_LABEL, PRODUCT_LABEL, payoutNeedsAttention, type Loan, type PoolResponse } from '../../functions/Lending/types'
 import useCollateralRecord from '../../functions/Lending/useCollateralRecord'
@@ -41,7 +41,7 @@ function LoanHistoryCard({ data, history, onChanged }: {
     const { csrfToken } = useSession()
     const toast = useToast()
     const navigate = useNavigate()
-    const [openId, setOpenId] = useState<string | null>(null)
+    const [openRow, setOpenRow] = useState<{ id: string; submitted: string | null } | null>(null)
     const [lockingId, setLockingId] = useState<string | null>(null)
     /** The application whose cancellation is being confirmed. Cancelling gives
      *  the borrower's deposit back but ends the application for good, so it
@@ -57,12 +57,13 @@ function LoanHistoryCard({ data, history, onChanged }: {
      *  The engine's own query fixed this same mistake (`loans.rs`), and the
      *  render below has always keyed off `loan.collateral`; only the fetch
      *  was still asking the wrong question. */
-    const openLoan = loans.find(l => l.id === openId)
+    const openLoan = loans.find(l => l.id === openRow?.id)
     const custody = useCollateralRecord(openLoan?.collateral ? openLoan.id : null)
     const { forLoan } = usePayouts()
 
-    const resumeLock = async (loan: Loan) => {
+    const resumeLock = async (loan: Loan, submitted: string | null) => {
         if (!loan.collateral || !data.params.collateral_contract) return
+        if (loan.status !== 'pending' && !submitted) return
         // Resuming submits the quote pinned when the loan was applied for,
         // never a fresh one — the position is priced once, at issuance. If
         // XLM has since moved outside the vault's band, the contract refuses
@@ -85,8 +86,13 @@ function LoanHistoryCard({ data, history, onChanged }: {
                 // on a guarantor one.
                 principalCentavos: loan.collateral.principal_centavos,
                 quote,
+                verifiedHash: loan.collateral.lock_tx_hash,
+                submittedHash: submitted,
                 csrfToken,
             })
+            if (!('error' in result) || result.failedOnChain) {
+                setOpenRow(row => row?.id === loan.id ? { ...row, submitted: null } : row)
+            }
             if ('error' in result) {
                 toast.error(result.error)
                 return
@@ -124,15 +130,21 @@ function LoanHistoryCard({ data, history, onChanged }: {
                 <>
                     <ul className='lending-loans'>
                         {loans.map(loan => {
-                            const open = openId === loan.id
-                            const awaitingLock = loan.status === 'pending' && loan.collateral?.status === 'pending'
+                            const open = openRow?.id === loan.id
+                            const submitted = loan.collateral?.lock_tx_hash
+                                ?? (open ? openRow.submitted : null)
+                                ?? savedLock(loan.id, data.params.collateral_contract ?? '')
+                            const awaitingLock = !!loan.collateral && (
+                                (loan.status === 'pending' && (loan.collateral.status === 'pending' || !!submitted))
+                                || (['cancelled', 'declined'].includes(loan.status) && !!submitted && !loan.collateral.lock_tx_hash)
+                            )
                             return (
                                 <li key={loan.id} className='lending-loan'>
                                     <button
                                         type='button'
                                         className='lending-loan-summary'
                                         aria-expanded={open}
-                                        onClick={() => setOpenId(open ? null : loan.id)}
+                                        onClick={() => setOpenRow(open ? null : { id: loan.id, submitted })}
                                     >
                                         <div className='lending-loan-title'>
                                             <b>{pesos(loan.principal)}</b>
@@ -211,19 +223,15 @@ function LoanHistoryCard({ data, history, onChanged }: {
                                                     type='button'
                                                     className='lending-btn-primary'
                                                     disabled={lockingId === loan.id || !data.params.collateral_contract}
-                                                    onClick={() => resumeLock(loan)}
+                                                    onClick={() => resumeLock(loan, submitted)}
                                                 >
-                                                    {lockingId === loan.id ? 'Locking on-chain…' : `Lock ${xlm(loan.collateral?.required_stroops ?? 0)} with Varial`}
+                                                    {lockingId === loan.id ? 'Checking…' : submitted ? 'Resume confirmation' : `Lock ${xlm(loan.collateral?.required_stroops ?? 0)} with Varial`}
                                                 </button>
                                             )}
 
-                                            {/* Withdrawing the application. Offered on any
-                                                pending loan; the engine decides whether it is
-                                                actually allowed — a guarantor may have accepted,
-                                                or the coins may already be in the vault — and
-                                                says which in its refusal. Predicting that here
-                                                would mean two places deciding the same rule. */}
-                                            {loan.status === 'pending' && (
+                                            {loan.status === 'pending' && (loan.guarantors.some(g => g.status === 'accepted') ? (
+                                                <p className='lending-muted'>A guarantor has accepted. They can withdraw their pledge on the Lend page before funding to close this application.</p>
+                                            ) : (
                                                 <button
                                                     type='button'
                                                     className='lending-btn'
@@ -232,7 +240,7 @@ function LoanHistoryCard({ data, history, onChanged }: {
                                                 >
                                                     {cancellingId === loan.id ? 'Cancelling…' : 'Cancel this application'}
                                                 </button>
-                                            )}
+                                            ))}
 
                                             {loan.schedule.length > 0 && (
                                                 <div className='lending-schedule-scroll'>
@@ -311,11 +319,11 @@ function LoanHistoryCard({ data, history, onChanged }: {
                         </p>
                         {confirmCancel.guarantors.length > 0 && (
                             <p className='lending-muted'>
-                                Anyone you asked to guarantee it who hasn't answered yet will stop being asked.
+                                Open invitations close. Once a guarantor accepts, only a guarantor can withdraw their pledge to close the application.
                             </p>
                         )}
                         <p className='lending-muted'>
-                            You can apply again afterwards — the new application is priced at the rate on the day,
+                            Any locked XLM requires a signed vault release. You can apply again afterwards — the new application is priced at the rate on the day,
                             not this one's.
                         </p>
                         <div className='admin-default-actions'>

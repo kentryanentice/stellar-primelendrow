@@ -57,7 +57,7 @@ function BorrowCard({ data, form, openLoan, lockEnded }: {
     // has nothing to change to before Apply will enable.
     const [chosenWallet, setChosenWallet] = useState('')
     const walletId = chosenWallet || activeWallets[0]?.id || ''
-    const lockWallet = activeWallets.find(w => w.id === walletId) ?? activeWallets[0]
+    const lockWallet = activeWallets.find(w => w.id === pendingLock?.walletId)
 
     // A fresh XLM application: the wizard's last step is the on-chain lock.
     if (pendingLock && !lockEnded) {
@@ -99,6 +99,7 @@ function BorrowCard({ data, form, openLoan, lockEnded }: {
                         gone quiet or the market has moved too far from it.
                     </p>
                 )}
+                {!lockWallet && <p className='lending-muted'>Connect the wallet used for this application to continue.</p>}
                 <button
                     type='button'
                     className='lending-btn-primary'
@@ -119,10 +120,6 @@ function BorrowCard({ data, form, openLoan, lockEnded }: {
         )
     }
 
-    // The engine's own reason ("You already have an open loan — repay it
-    // first") is generic — when the blocker IS the open loan we already have
-    // on hand (principal_outstanding), name the actual amount instead. Falls
-    // back to the engine's string for any other ineligibility reason.
     // Quick-fill shares of what can actually be borrowed right now: the
     // engine's cap for this product (credit score, and for deposit-backed the
     // withdrawable deposit), and never more than the pool's free cash, since
@@ -134,9 +131,9 @@ function BorrowCard({ data, form, openLoan, lockEnded }: {
         centavos: Math.floor((borrowable * share.pct) / 100),
     }))
 
-    const blocked = quote && !quote.eligible
+    const blocked = !!openLoan || (quote && !quote.eligible)
     const blockedReason = blocked
-        ? (openLoan ? `Open loan active — submission unlocks once ${pesos(openLoan.principal_outstanding)} is repaid.` : productQuote?.reason ?? 'You already have an open loan — repay it first.')
+        ? (openLoan ? `Your existing loan is ${openLoan.status}. Resolve it before applying again.` : productQuote?.reason ?? 'Your account is currently ineligible for a new loan.')
         : null
 
     return (
@@ -248,7 +245,7 @@ function BorrowCard({ data, form, openLoan, lockEnded }: {
                                     id='lending-borrow-wallet'
                                     className='lending-input'
                                     value={walletId}
-                                    onChange={e => setChosenWallet(e.target.value)}
+                                    onChange={e => { setChosenWallet(e.target.value); setConsented(false) }}
                                 >
                                     {activeWallets.map(w => (
                                         <option key={w.id} value={w.id}>
@@ -386,13 +383,18 @@ function BorrowCard({ data, form, openLoan, lockEnded }: {
                     <label className='lending-consent'>
                         <input
                             type='checkbox'
+                            disabled={!productQuote || quoting || !amountCentavos}
                             checked={consented}
                             onChange={e => setConsented(e.target.checked)}
                         />
                         <span>
-                            {product === 'deposit_backed' && 'I authorize PrimeLendRow to hold the loan amount from my deposit as security until repayment.'}
-                            {product === 'xlm_collateral' && 'I agree to lock my XLM in the vault contract and accept liquidation if coverage falls below the threshold.'}
-                            {product === 'guarantor' && 'I authorize PrimeLendRow to hold my own share as security, and confirm my guarantors have agreed to pledge their deposits for the rest. My own share is charged first if this loan defaults.'}
+                            {(!productQuote || quoting || !amountCentavos) ? 'Review the current quote before confirming.' : (
+                                <>
+                                    {product === 'deposit_backed' && `I authorize PrimeLendRow to hold ${pesos(productQuote.required_deposit ?? 0)} from my deposit as security until repayment.`}
+                                    {product === 'xlm_collateral' && `I agree to lock ${xlm(productQuote.required_stroops ?? 0)} in the vault and accept liquidation if coverage falls below the threshold.`}
+                                    {product === 'guarantor' && `I authorize a hold of ${pesos(form.depositCover)} from my deposit${needsWallet ? ' and ' + xlm(productQuote.required_stroops ?? 0) + ' from my wallet' : ''}. My share is charged first if I default. My guarantors have agreed to pledge their deposits for the rest.`}
+                                </>
+                            )}
                         </span>
                     </label>
 
@@ -434,7 +436,7 @@ function BorrowCard({ data, form, openLoan, lockEnded }: {
                                     <b>{pesos(productQuote.required_deposit)}</b>
                                 </div>
                             )}
-                            {product === 'xlm_collateral' && amountCentavos !== null && productQuote.required_stroops !== null && (
+                            {needsWallet && amountCentavos !== null && productQuote.required_stroops !== null && (
                                 <div className='lending-quote-row'>
                                     <span>XLM to lock ({params.policy.xlm_min_collateral_pct}%)</span>
                                     <b>{xlm(productQuote.required_stroops)}</b>

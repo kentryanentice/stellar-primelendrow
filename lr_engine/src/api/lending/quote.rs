@@ -17,6 +17,7 @@ use crate::api::users::shared::{E, require_verified_user};
 
 #[derive(Deserialize)]
 pub struct QuoteQuery {
+    xlm_cover: Option<i64>,
     /// Optional: omitted = "just show me my maxes".
     #[serde(default)]
     amount: Option<i64>,
@@ -61,6 +62,7 @@ pub struct InstallmentPreview {
 
 #[derive(Serialize)]
 pub struct QuoteResponse {
+    pub policy_id: i64,
     pub score: i16,
     pub band_cap: Option<i64>,
     pub eligible: bool,
@@ -108,7 +110,7 @@ pub async fn quote(
 
     let has_open_loan: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM public.loans
-          WHERE borrower_id = $1 AND status IN ('pending','active'))",
+          WHERE borrower_id = $1 AND status IN ('pending','active','reconciling','defaulted'))",
     )
     .bind(user_id)
     .fetch_one(&pool)
@@ -140,10 +142,13 @@ pub async fn quote(
 
         // xlm_collateral
         let contract_ready = crate::infra::stellar::contract_id().is_some();
+        let unavailable = if !contract_ready { Some("XLM collateral is not enabled on this deployment yet") }
+            else if !priced.live { Some("Live XLM pricing is unavailable. Refresh before applying.") }
+            else { None };
         products.push(ProductQuote {
             product: "xlm_collateral",
-            eligible: blocked.is_none() && contract_ready,
-            reason: blocked.or(if contract_ready { None } else { Some("XLM collateral is not enabled on this deployment yet") }),
+            eligible: blocked.is_none() && unavailable.is_none(),
+            reason: blocked.or(unavailable),
             rate_bps: domain::rate_bps("xlm_collateral", band),
             max_amount: domain::cap_for("xlm_collateral", band, params),
             required_deposit: None,
@@ -165,12 +170,13 @@ pub async fn quote(
             .map(|a| domain::required_borrower_cover(a, params.borrower_cover_min_pct));
         products.push(ProductQuote {
             product: "guarantor",
-            eligible: blocked.is_none(),
-            reason: blocked,
+            eligible: blocked.is_none() && (q.xlm_cover.unwrap_or(0) <= 0 || unavailable.is_none()),
+            reason: blocked.or(if q.xlm_cover.unwrap_or(0)>0 { unavailable } else { None }),
             rate_bps: domain::rate_bps("guarantor", band),
             max_amount: domain::cap_for("guarantor", band, params),
             required_deposit: None,
-            required_stroops: None,
+            required_stroops: q.xlm_cover.filter(|v| *v > 0 && *v <= q.amount.unwrap_or(0))
+                .map(|v| domain::required_collateral_stroops(v, params.xlm_min_collateral_pct, fx)),
             required_pledges: q.amount.zip(cover_required).map(|(a, c)| a - c),
             cover_required,
             cover_max_from_deposit: cover_required.map(|c| c.min(available)),
@@ -207,9 +213,10 @@ pub async fn quote(
     };
 
     Ok(Json(QuoteResponse {
+        policy_id: rules.id,
         score,
         band_cap: band.map(|b| b.cap),
-        eligible: band.is_some(),
+        eligible: band.is_some() && !has_open_loan,
         products,
         schedule_preview,
         total_interest,

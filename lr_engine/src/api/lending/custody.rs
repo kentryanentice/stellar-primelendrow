@@ -123,6 +123,7 @@ type ActionRow = (
 
 #[derive(sqlx::FromRow)]
 struct PositionRow {
+    principal_centavos: i64,
     id: Uuid,
     wallet_address: String,
     required_stroops: i64,
@@ -160,7 +161,7 @@ pub async fn record(
         loan.ok_or((StatusCode::NOT_FOUND, "No such loan"))?;
 
     let position: Option<PositionRow> = sqlx::query_as(
-        "SELECT id, wallet_address, required_stroops, locked_stroops, status,
+        "SELECT principal_centavos, id, wallet_address, required_stroops, locked_stroops, status,
                 lock_tx_hash, locked_at, created_at,
                 priced_centavos_per_xlm, priced_at, priced_usd_per_xlm_e8,
                 priced_usd_php_centavos, collateral_ratio_bps
@@ -202,10 +203,11 @@ pub async fn record(
     // Display numbers only, at the live rate — `for_display` degrades rather
     // than failing, because a screen is not money.
     let rules = policy::active(&pool).await?;
-    let fx = pricing::for_display(&pool).await?.centavos_per_xlm;
+    let priced = pricing::for_display(&pool).await?;
+    let fx = priced.centavos_per_xlm;
     let (value_centavos, health_pct) = if position.locked_stroops > 0 {
         let value = domain::collateral_value_centavos(position.locked_stroops, fx);
-        (Some(value), (outstanding > 0).then(|| value * 100 / outstanding))
+        (Some(value), if priced.live { domain::collateral_health(position.locked_stroops, fx, outstanding, principal, position.principal_centavos) } else { None })
     } else {
         (None, None)
     };

@@ -30,6 +30,15 @@ use super::shared::{db_err, disburse, has_unsettled_default, ledger_err, validat
 use crate::api::users::shared::{E, require_verified_user};
 use crate::infra::stellar;
 
+#[derive(Deserialize, Serialize, PartialEq)]
+struct AcceptedTerms {
+    policy_id: i64,
+    rate_bps: i32,
+    deposit_hold: i64,
+    stroops: i64,
+    accepted: bool,
+}
+
 #[derive(Deserialize)]
 pub struct GuarantorAsk {
     username: String,
@@ -39,6 +48,7 @@ pub struct GuarantorAsk {
 
 #[derive(Deserialize)]
 pub struct ApplyInput {
+    consent: Option<AcceptedTerms>,
     product: String,
     /// Whole centavos.
     amount: i64,
@@ -410,6 +420,22 @@ pub async fn apply(
     };
     let cover_total = cover.as_ref().map(|c| c.total).unwrap_or(0);
 
+    let terms = AcceptedTerms {
+        policy_id: rules.id,
+        rate_bps: rate,
+        deposit_hold: if product == "deposit_backed" {
+            domain::required_deposit_collateral(amount, params.deposit_ltv_pct)
+        } else { cover.as_ref().map_or(0, |v| v.deposit) },
+        stroops: priced.as_ref().map_or(0, |price| {
+            let leg = cover.as_ref().map_or(amount, |v| v.xlm);
+            domain::required_collateral_stroops(leg, params.xlm_min_collateral_pct, price.centavos_per_xlm)
+        }),
+        accepted: true,
+    };
+    if p.consent.as_ref() != Some(&terms) {
+        return Err((StatusCode::CONFLICT, "Review the latest quote and confirm the amounts before applying."));
+    }
+
     let loan_id: Uuid = sqlx::query_scalar(
         "INSERT INTO public.loans
             (borrower_id, product, principal, rate_bps, term_months, policy_version,
@@ -452,7 +478,9 @@ pub async fn apply(
             rail_ref: None,
             payload: serde_json::json!({
                 "product": product, "amount": amount, "term_months": p.term_months,
-                "rate_bps": rate, "score": score
+                "rate_bps": rate, "score": score, "consent": terms, "wallet_id": p.wallet_id,
+                "deposit_cover": p.deposit_cover, "xlm_cover": p.xlm_cover,
+                "pledges": p.guarantors.iter().map(|g| g.pledge_amount).collect::<Vec<_>>()
             }),
             actor_id: Some(user_id),
         },
@@ -581,18 +609,15 @@ pub async fn apply(
                 total_pledged += pledge;
                 // A guarantor must be a real, KYC-verified member — the same
                 // gate the borrower passed.
-                let gid: Option<Uuid> = sqlx::query_scalar(
-                    "SELECT id FROM public.users
-                      WHERE lower(username) = lower($1) AND role IN ('User','Admin')",
+                let matches: Vec<(Uuid, String)> = sqlx::query_as(
+                    "SELECT id, role FROM public.users WHERE lower(btrim(username)) = lower(btrim($1)) LIMIT 2",
                 )
-                .bind(ask.username.trim())
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|e| db_err(e, "guarantor lookup"))?;
-                let gid = gid.ok_or((
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "A guarantor wasn't found or isn't verified yet",
-                ))?;
+                .bind(ask.username.trim()).fetch_all(&mut *tx).await.map_err(|e| db_err(e,"guarantor lookup"))?;
+                let gid = match matches.as_slice() {
+                    [(id, role)] if matches!(role.as_str(), "User" | "Admin") => *id,
+                    _ => return Err((StatusCode::UNPROCESSABLE_ENTITY,
+                        "This username does not identify one verified guarantor. Confirm it before continuing.")),
+                };
                 if gid == user_id {
                     return Err((StatusCode::UNPROCESSABLE_ENTITY, "You can't guarantee your own loan"));
                 }

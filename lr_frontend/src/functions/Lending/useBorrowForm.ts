@@ -25,18 +25,19 @@ export default function useBorrowForm(params: PolicyParams, onChanged: () => voi
     const [amountInput, setAmountInput] = useState('')
     const [term, setTerm] = useState(params.term_months.min)
     const [guarantorRows, setGuarantorRows] = useState<GuarantorRow[]>([{ username: '', pledge: '' }])
-    const [consented, setConsented] = useState(false)
+    const [accepted, setAccepted] = useState<string | null>(null)
     /** Guarantor loans: how much of the borrower's own half each of their two
      *  legs carries. Peso text, parsed the same way the amount is. */
     const [depositCoverInput, setDepositCoverInput] = useState('')
     const [xlmCoverInput, setXlmCoverInput] = useState('')
 
+    const xlmCover = product === 'guarantor' ? parsePesoInput(xlmCoverInput) ?? 0 : 0
     const amountCentavos = parsePesoInput(amountInput)
 
     useEffect(() => {
-        borrow.requestQuote(product, amountCentavos, term)
+        borrow.requestQuote(product, amountCentavos, term, xlmCover)
         // requestQuote is stable; re-quote whenever the ask changes
-    }, [borrow.requestQuote, product, amountCentavos, term]) // eslint-disable-line react-hooks/exhaustive-deps
+    }, [borrow.requestQuote, product, amountCentavos, term, xlmCover]) // eslint-disable-line react-hooks/exhaustive-deps
 
     const productQuote = borrow.quote?.products.find(p => p.product === product) ?? null
     const overCap = amountCentavos !== null && productQuote !== null && amountCentavos > productQuote.max_amount
@@ -60,7 +61,6 @@ export default function useBorrowForm(params: PolicyParams, onChanged: () => voi
     // submit rather than by a 422. `cover_required` itself is never computed
     // here — it is the engine's number, read off the quote.
     const depositCover = parsePesoInput(depositCoverInput) ?? 0
-    const xlmCover = parsePesoInput(xlmCoverInput) ?? 0
     const coverTotal = depositCover + xlmCover
     const coverRequired = productQuote?.cover_required ?? null
 
@@ -88,8 +88,14 @@ export default function useBorrowForm(params: PolicyParams, onChanged: () => voi
      *  does. BorrowCard owns the wallet list, so it gates on this. */
     const needsWallet = product === 'xlm_collateral' || (product === 'guarantor' && xlmCover > 0)
 
+    const terms = JSON.stringify([product, amountInput, term, guarantorRows, depositCoverInput, xlmCoverInput, productQuote, borrow.quote?.policy_id])
+    const consented = !!productQuote && terms === accepted
+    const setConsented = (value: boolean) => setAccepted(value ? terms : null)
     const canSubmit =
-        !borrow.applying
+        !borrow.quoting
+        && !!borrow.quote?.policy_id
+        && (!needsWallet || (!!productQuote?.required_stroops && borrow.quote.fx.live))
+        && !borrow.applying
         && consented
         && amountCentavos !== null
         && amountCentavos >= params.min_loan
@@ -114,9 +120,16 @@ export default function useBorrowForm(params: PolicyParams, onChanged: () => voi
      * the dropdown, which with a single wallet they could never do.
      */
     const submit = async (walletId: string) => {
-        if (!canSubmit || amountCentavos === null) return
+        if (!canSubmit || amountCentavos === null || !borrow.quote || !productQuote) return
         if (needsWallet && !walletId) return
         const applied = await borrow.apply({
+            consent: {
+                accepted: true,
+                policy_id: borrow.quote.policy_id,
+                rate_bps: productQuote.rate_bps,
+                deposit_hold: product === 'guarantor' ? depositCover : (productQuote.required_deposit ?? 0),
+                stroops: productQuote.required_stroops ?? 0,
+            },
             product,
             amount: amountCentavos,
             term_months: term,
@@ -129,6 +142,10 @@ export default function useBorrowForm(params: PolicyParams, onChanged: () => voi
                 xlm_cover: xlmCover,
             } : {}),
         })
+        if (!applied) {
+            setConsented(false)
+            borrow.requestQuote(product, amountCentavos, term, xlmCover)
+        }
         if (applied) {
             setAmountInput('')
             setConsented(false)
@@ -139,15 +156,23 @@ export default function useBorrowForm(params: PolicyParams, onChanged: () => voi
         return applied
     }
 
+    // Once a field has changed, even editing it back requires a fresh review.
+    function reviewOnEdit<T>(update: (next: T) => void) {
+        return (next: T) => {
+            setAccepted(null)
+            update(next)
+        }
+    }
+
     return {
         ...borrow,
-        product, setProduct,
-        amountInput, setAmountInput,
-        term, setTerm,
-        guarantorRows, setGuarantorRows,
+        product, setProduct: reviewOnEdit(setProduct),
+        amountInput, setAmountInput: reviewOnEdit(setAmountInput),
+        term, setTerm: reviewOnEdit(setTerm),
+        guarantorRows, setGuarantorRows: reviewOnEdit(setGuarantorRows),
         consented, setConsented,
-        depositCoverInput, setDepositCoverInput,
-        xlmCoverInput, setXlmCoverInput,
+        depositCoverInput, setDepositCoverInput: reviewOnEdit(setDepositCoverInput),
+        xlmCoverInput, setXlmCoverInput: reviewOnEdit(setXlmCoverInput),
         amountCentavos,
         productQuote, overCap,
         guarantorAsks, pledgesTotal, pledgesShort, pledgeTooBig,

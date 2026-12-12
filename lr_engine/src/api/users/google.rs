@@ -266,7 +266,7 @@ async fn free_username(pool: &PgPool, name: &str, email: &str) -> Result<String,
         } else {
             format!("{base}_{}", &Uuid::new_v4().simple().to_string()[..4])
         };
-        let taken: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM public.users WHERE lower(username) = lower($1))")
+        let taken: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM public.users WHERE lower(btrim(username)) = lower(btrim($1)))")
             .bind(&candidate)
             .fetch_one(pool)
             .await?;
@@ -474,6 +474,9 @@ pub async fn callback(
         (Some(user_id), _, _) => user_id,
         (None, Some(user_id), _) => user_id,
         (None, None, Some((username, password_hash))) => {
+            if !matches!(super::shared::reserve_username(&mut tx, &username).await, Ok(true)) {
+                return fail("failed");
+            }
             let user_id = Uuid::new_v4();
             // Pending, like every new member: KYC decides the rest. The
             // credit-score row comes from the users trigger (015).

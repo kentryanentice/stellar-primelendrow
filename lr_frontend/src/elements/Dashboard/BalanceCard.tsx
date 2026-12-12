@@ -22,7 +22,7 @@ function BalanceCard({ data }: { data: PoolResponse }) {
             </div>
             <div className='dash-rows'>
                 <div><span>Locked in loans</span><b>{pesos(locked)}</b></div>
-                <div><span>In the pool</span><b>{pesos(me.available + locked)}</b></div>
+                <div><span>In the pool</span><b>{pesos(me.deposits_total ?? (me.available + locked - me.proceeds))}</b></div>
             </div>
             <div className='dash-actions'>
                 <button type='button' className='lending-btn-primary' onClick={() => navigate('/lending')}>Deposit</button>

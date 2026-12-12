@@ -371,6 +371,13 @@ pub async fn advance(
         return Err((StatusCode::CONFLICT, "This loan is not in default"));
     }
 
+    // Serialize fund decisions across different defaulted loans. Take the same
+    // lock as disbursement and withdrawal before locking any deposit lots.
+    sqlx::query("SELECT id FROM public.pool_control WHERE id = 1 FOR UPDATE")
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|e| db_err(e, "serialize default recovery"))?;
+
     // ---- step 1: the borrower's own money ---------------------------------
     // Their collateral for this loan first, then anything else of theirs
     // sitting withdrawable. Both are the defaulter's own deposit, and taking

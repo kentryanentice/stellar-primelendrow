@@ -33,6 +33,19 @@ function OpenLoanCard({ loan }: { loan: Loan | null }) {
     const [scheduleOpen, setScheduleOpen] = useState(false)
     if (!loan) return null
 
+    if (loan.status === 'defaulted' || loan.status === 'reconciling') {
+        return (
+            <div className='lending-open-loan'>
+                <b>{loan.status === 'defaulted' ? 'Loan in default' : 'Settlement in progress'}</b>
+                <p className='lending-muted'>
+                    {loan.status === 'defaulted' ? 'Contact support to review recovery and settlement.'
+                        : loan.arrears > 0 ? `${pesos(loan.arrears)} in arrears. Go to Pay to settle.`
+                        : 'Waiting for settlement confirmation.'}
+                </p>
+            </div>
+        )
+    }
+
     if (loan.status === 'pending') {
         return (
             <div className='lending-open-loan'>

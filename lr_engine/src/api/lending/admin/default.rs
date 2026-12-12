@@ -3,7 +3,7 @@
 //! Two things happen here and they are deliberately separable:
 //!
 //!   * the **declaration** — the loan's outcome, the schedule marked, the
-//!     credit consequence, and (for an XLM loan) `mark_defaulted` + `seize`
+//!     credit consequence, and (only for an uncovered debt) `mark_defaulted` + `seize`
 //!     queued for the vault admin to sign. This is the part an administrator
 //!     decides.
 //!   * the **recovery** — `recovery::advance`, which takes the borrower's own
@@ -87,7 +87,19 @@ pub async fn declare(
         ));
     }
 
+    // Lock the live intent too. A concurrent claim must either finish first
+    // or observe that the unpaid order has been retired.
+    let payment: Option<String> = sqlx::query_scalar(
+        "SELECT status FROM public.payment_intents
+          WHERE loan_id = $1 AND status IN ('capturing','reserved','open') FOR UPDATE",
+    ).bind(p.loan_id).fetch_optional(&mut *tx).await.map_err(|e| db_err(e, "check pending repayment"))?;
+    if payment.as_deref() == Some("capturing") {
+        return Err((StatusCode::CONFLICT, "A repayment is awaiting verification. Resolve it before default."));
+    }
     let now = Utc::now().timestamp();
+    sqlx::query("UPDATE public.payment_intents SET status = 'superseded', updated_at = $2
+                 WHERE loan_id = $1 AND status IN ('reserved','open')")
+        .bind(p.loan_id).bind(now).execute(&mut *tx).await.map_err(|e| db_err(e, "retire unpaid orders"))?;
     sqlx::query(
         "UPDATE public.loans
             SET status = 'defaulted', defaulted_at = $1, updated_at = $1
@@ -173,17 +185,17 @@ pub async fn declare(
         }
     }
 
-    // The on-chain half, queued in contract order: the vault refuses `seize`
-    // unless a default was recorded against the position first, so the pair
-    // goes in that way round and the queue's id order keeps it.
-    let position: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM public.xlm_collateral WHERE loan_id = $1 AND status = 'locked'",
-    )
-    .bind(p.loan_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|e| db_err(e, "collateral position"))?;
-    if let Some(collateral_id) = position {
+    let progress = recovery::advance(&mut tx, p.loan_id, admin_id).await?;
+    // Only a residual debt can justify seizure. A fully covered default
+    // leaves the position available for release at reconciliation.
+    if progress.awaiting_seizure {
+        let collateral_id: Uuid = sqlx::query_scalar(
+            "SELECT id FROM public.xlm_collateral WHERE loan_id = $1 AND status = 'locked'",
+        )
+        .bind(p.loan_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| db_err(e, "collateral position"))?;
         sqlx::query(
             "INSERT INTO public.collateral_actions (collateral_id, action, actor_id)
              VALUES ($1, 'mark_defaulted', $2), ($1, 'seize', $2)",
@@ -194,8 +206,6 @@ pub async fn declare(
         .await
         .map_err(|e| db_err(e, "queue seizure"))?;
     }
-
-    let progress = recovery::advance(&mut tx, p.loan_id, admin_id).await?;
 
     tx.commit().await.map_err(|e| db_err(e, "commit default"))?;
     tracing::info!(
