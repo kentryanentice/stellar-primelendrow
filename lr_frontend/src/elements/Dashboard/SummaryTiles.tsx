@@ -8,6 +8,7 @@ type Props = {
     loan: Loan | null
     pendingLoan: Loan | null
     loansLoading: boolean
+    loansError: boolean
 }
 
 /**
@@ -17,7 +18,7 @@ type Props = {
  * open loan's own figure — its arrears while settling a default, since a
  * settlement doesn't re-charge the whole schedule (see RepayCard).
  */
-function SummaryTiles({ data, loan, pendingLoan, loansLoading }: Props) {
+function SummaryTiles({ data, loan, pendingLoan, loansLoading, loansError }: Props) {
     const { me } = data
     const locked = me.lent + me.collateral + me.pledged
     const lockedParts = [
@@ -31,7 +32,7 @@ function SummaryTiles({ data, loan, pendingLoan, loansLoading }: Props) {
         <div className='dash-tiles'>
             <div className='dash-tile'>
                 <span className='lending-stat-label'>In the pool</span>
-                <span className='dash-tile-value'>{pesos(me.available + locked)}</span>
+                <span className='dash-tile-value'>{pesos(me.deposits_total ?? (me.available + locked - me.proceeds))}</span>
                 <span className='dash-tile-sub'>Your deposits, free or locked</span>
             </div>
             <div className='dash-tile'>
@@ -46,7 +47,11 @@ function SummaryTiles({ data, loan, pendingLoan, loansLoading }: Props) {
             </div>
             <div className='dash-tile'>
                 <span className='lending-stat-label'>You owe</span>
-                {loansLoading ? (
+                {loansError ? (
+                    <span className='dash-tile-sub' role='status'>Loan balance unavailable. Try again shortly.</span>
+                ) : loan?.status === 'defaulted' ? (
+                    <span className='dash-tile-sub'>Default under review. Contact support for the settlement amount.</span>
+                ) : loansLoading ? (
                     <>
                         <span className='dash-tile-value'><SkeletonBone width={110} height={26} /></span>
                         <span className='dash-tile-sub'><SkeletonBone width={140} height={12} /></span>

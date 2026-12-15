@@ -103,3 +103,6 @@ pub use withdraw::withdraw;
 // arrived from. It no-ops for loan proceeds, so both call sites can call it
 // unconditionally rather than each deciding what a failure means.
 pub(crate) use withdraw::refund_if_failed as refund_failed_withdrawal;
+
+#[cfg(test)]
+mod regression;

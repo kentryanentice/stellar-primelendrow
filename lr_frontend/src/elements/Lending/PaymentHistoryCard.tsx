@@ -49,8 +49,12 @@ function PaymentHistoryCard({ payments }: { payments: ReturnType<typeof usePayme
                                         <span>{formatDate(pmt.paid_at)}</span>
                                     </span>
                                     <span className='lending-payment-row-split'>
-                                        <span>{pesos(pmt.principal_paid)} principal</span>
-                                        <span className='is-interest'>{pesos(pmt.interest_paid)} interest</span>
+                                        {pmt.arrears_paid ? <span>{pesos(pmt.arrears_paid)} arrears settled</span> : (
+                                            <>
+                                                <span>{pesos(pmt.principal_paid)} principal</span>
+                                                <span className='is-interest'>{pesos(pmt.interest_paid)} interest</span>
+                                            </>
+                                        )}
                                         {/* Paid on top of the installment for the
                                             payment provider (engine 043) — not
                                             part of what reached the loan. */}

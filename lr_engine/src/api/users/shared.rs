@@ -13,6 +13,15 @@ type HmacSha256 = Hmac<Sha256>;
 
 pub type E = (StatusCode, &'static str);
 
+/// Registration paths must agree on a handle even when they race. Keep
+/// existing collisions intact and reject ambiguous invitations separately.
+pub async fn reserve_username(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, name: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended(lower(btrim($1)), 701))")
+        .bind(name).execute(&mut **tx).await?;
+    sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM public.users WHERE lower(btrim(username))=lower(btrim($1)))")
+        .bind(name).fetch_one(&mut **tx).await
+}
+
 /// Global cap on concurrent Argon2 work. Each hash/verify pins ~64MB
 /// (m=65536), and the rate limiters only bound request *rate*, not how many
 /// hashes are in flight at once — a synchronized burst across many IPs could

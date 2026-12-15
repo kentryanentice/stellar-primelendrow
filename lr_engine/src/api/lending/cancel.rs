@@ -6,31 +6,9 @@
 //! cancelling moves no money and posts no balanced pair — it hands back what
 //! the application had frozen and closes the row.
 //!
-//! What it hands back is the borrower's own deposit, held under the
-//! 'collateral' badge since they applied. Before this existed there was no way
-//! to get it: an application someone thought better of sat holding their money,
-//! and the one-open-loan rule in `apply` meant they could not apply for
-//! anything else either. The only exit was to let it be declined by somebody
-//! else, or to default a loan that had never been disbursed.
-//!
-//! **Two refusals, and they are not the same kind of refusal.**
-//!
-//! *A guarantor has already accepted.* Refused, by choice. Accepting freezes
-//! that guarantor's own deposit on the strength of this specific loan, at a
-//! moment they chose. Letting the borrower dissolve that unilaterally would
-//! make a pledge something that can be requested and dropped at will — the
-//! guarantor would watch their money move twice on somebody else's whim. The
-//! borrower's way out from there is the one that already exists: ask the
-//! guarantors to decline, and the loan closes itself (`guarantors`, the
-//! decline-all path). An 'invited' row is different — nobody has committed
-//! anything yet — so those are simply withdrawn.
-//!
-//! *The coins are already in the vault.* Refused, because it is not this
-//! endpoint's to do. Getting them out is a signed on-chain release
-//! (`mark_repaid` then `release`), and claiming a cancellation here while the
-//! coins sat in the contract would be the database asserting something the
-//! chain had not agreed to — the exact mistake migration 030 corrected
-//! elsewhere.
+//! A borrower can withdraw before the first acceptance. After that, the
+//! guarantor can withdraw an accepted pledge while the loan is unfunded.
+//! Verified XLM stays locked until a signed return has been confirmed.
 //!
 //! No credit consequence. Withdrawing an application you never received money
 //! for is not a thing to be marked down for, and the score moves on real
@@ -95,19 +73,19 @@ pub async fn cancel(
         ));
     }
 
-    // Somebody has already put their own money behind this. Not ours to undo.
-    let accepted: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM public.loan_guarantors
-          WHERE loan_id = $1 AND status = 'accepted'",
+    // Keep the rule from migration 035. Only a guarantor can revoke their pledge.
+    let accepted: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM public.loan_guarantors
+          WHERE loan_id = $1 AND status = 'accepted')",
     )
     .bind(p.loan_id)
     .fetch_one(&mut *tx)
     .await
     .map_err(|e| db_err(e, "accepted pledges"))?;
-    if accepted > 0 {
+    if accepted {
         return Err((
             StatusCode::CONFLICT,
-            "A guarantor has already backed this loan — ask them to decline it instead, and it closes itself",
+            "A guarantor has accepted. They can withdraw their pledge from Lend before funding.",
         ));
     }
 
@@ -119,13 +97,12 @@ pub async fn cancel(
     .fetch_optional(&mut *tx)
     .await
     .map_err(|e| db_err(e, "collateral position"))?;
-    if position.as_ref().is_some_and(|(_, s)| s == "locked") {
-        return Err((
-            StatusCode::CONFLICT,
-            "Your XLM is already locked in the vault — it has to be released on-chain, so this application can't just be cancelled",
-        ));
+    let returning_coins = position.as_ref().is_some_and(|(_, state)| state == "locked");
+    if let Some((id, state)) = &position && state == "locked" {
+        sqlx::query("INSERT INTO public.collateral_actions (collateral_id,action)
+                     VALUES ($1,'mark_repaid'),($1,'release')")
+            .bind(id).execute(&mut *tx).await.map_err(|e| db_err(e,"queue collateral return"))?;
     }
-
     let now = Utc::now().timestamp();
 
     // What the application was holding, measured before it is handed back so
@@ -139,9 +116,6 @@ pub async fn cancel(
     .await
     .map_err(|e| db_err(e, "frozen cover"))?;
 
-    // Only 'collateral' — the borrower's own. 'pledged' is deliberately absent:
-    // there is nothing pledged to release (no acceptance got this far), and
-    // naming it here would be code that quietly worked if that ever changed.
     lots::release_loan_lots(&mut tx, p.loan_id, &["collateral"]).await?;
 
     // Withdrawn, not declined: the borrower took the question back before it
@@ -157,9 +131,6 @@ pub async fn cancel(
     .map_err(|e| db_err(e, "withdraw invitations"))?
     .rows_affected();
 
-    // A position that was never locked did not get 'released' — nothing was
-    // ever held. Refused above if it were locked, so this only ever touches a
-    // 'pending' one.
     if let Some((collateral_id, _)) = position {
         sqlx::query(
             "UPDATE public.xlm_collateral SET status = 'cancelled', updated_at = $1
@@ -212,7 +183,9 @@ pub async fn cancel(
         loan_id: p.loan_id,
         released,
         invitations_withdrawn,
-        message: if released > 0 {
+        message: if returning_coins {
+            "Application cancelled. XLM return is awaiting vault confirmation."
+        } else if released > 0 {
             "Application cancelled — your deposit is withdrawable again"
         } else {
             "Application cancelled"

@@ -45,7 +45,7 @@ export function loanStanding(loans: Loan[]): Standing | null {
     if (active.some(l => l.schedule.some(row => row.status === 'late'))) {
         return { label: 'A payment is late', cls: 'is-warn' }
     }
-    return active.length > 0 ? { label: 'All payments on time', cls: 'is-good' } : null
+    return active.length > 0 ? { label: 'No overdue installments', cls: 'is-good' } : null
 }
 
 export type ActivitySide = 'lending' | 'borrowing'
@@ -127,7 +127,9 @@ export function recentActivity(transactions: Transaction[], payments: Payment[],
     }
 
     for (const payment of payments) {
-        const parts = [`${pesos(payment.principal_paid)} principal`, `${pesos(payment.interest_paid)} interest`]
+        const parts = payment.arrears_paid
+            ? [`${pesos(payment.arrears_paid)} arrears settled`]
+            : [`${pesos(payment.principal_paid)} principal`, `${pesos(payment.interest_paid)} interest`]
         // an overpayment becomes a fresh deposit lot, so say where it went
         if (payment.excess > 0) parts.push(`${pesos(payment.excess)} to your deposits`)
         // paid on top for the payment provider, not part of what the loan got

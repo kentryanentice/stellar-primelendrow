@@ -26,6 +26,8 @@ export default function Stepper({ step, maxStep, goToStep }: StepperProps) {
                         <button
                             key={s.key}
                             type='button'
+                            aria-label={s.label}
+                            aria-current={isActive ? 'step' : undefined}
                             disabled={!clickable}
                             onClick={() => goToStep(s.key)}
                             className={`kyc-step${isActive ? ' is-active' : ''}${isDone ? ' is-done' : ''}`}

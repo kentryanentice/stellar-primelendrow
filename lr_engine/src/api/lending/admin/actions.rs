@@ -161,30 +161,9 @@ pub async fn prepare(
     .map_err(|e| db_err(e, "action lookup"))?;
     let (action, loan_id, status, collateral_id) =
         row.ok_or((StatusCode::NOT_FOUND, "No such movement"))?;
+    validate_queue(&pool, collateral_id, p.action_id, &action).await?;
     if status != "queued" {
         return Err((StatusCode::CONFLICT, "That movement has already been executed"));
-    }
-
-    // Queue order is execution order, and the contract is the one enforcing
-    // it: `release` is refused until a repayment is recorded, `seize` until a
-    // default is. Signing out of order therefore doesn't quietly do the wrong
-    // thing — it burns a transaction on a refusal the operator then has to
-    // decode. Better to refuse before anyone signs, and say why.
-    let pending_before: Option<i64> = sqlx::query_scalar(
-        "SELECT id FROM public.collateral_actions
-          WHERE collateral_id = $1 AND status = 'queued' AND id < $2
-          ORDER BY id LIMIT 1",
-    )
-    .bind(collateral_id)
-    .bind(p.action_id)
-    .fetch_optional(&pool)
-    .await
-    .map_err(|e| db_err(e, "predecessor lookup"))?;
-    if pending_before.is_some() {
-        return Err((
-            StatusCode::CONFLICT,
-            "An earlier movement on this position hasn't been recorded on-chain yet — the vault will refuse this one until it is. Sign them in the order they're listed",
-        ));
     }
 
     if action != "seize" {
@@ -269,7 +248,7 @@ pub async fn confirm(
         StatusCode::SERVICE_UNAVAILABLE,
         "No vault contract is configured on this deployment",
     ))?;
-    let tx_hash = p.tx_hash.trim().to_string();
+    let tx_hash = p.tx_hash.trim().to_ascii_lowercase();
 
     let row: Option<(String, String, Uuid, Uuid, Uuid, Option<i64>)> = sqlx::query_as(
         "SELECT a.action, a.status, a.collateral_id, c.loan_id, c.user_id,
@@ -284,6 +263,7 @@ pub async fn confirm(
     .map_err(|e| db_err(e, "action lookup"))?;
     let (action, status, collateral_id, loan_id, borrower_id, pinned_rate) =
         row.ok_or((StatusCode::NOT_FOUND, "No such movement"))?;
+    validate_queue(&pool, collateral_id, p.action_id, &action).await?;
     if status != "queued" {
         return Err((StatusCode::CONFLICT, "That movement has already been executed"));
     }
@@ -331,6 +311,19 @@ pub async fn confirm(
         _ => None,
     };
 
+    use stellar::proof::{self, Action};
+    let (wallet, amount): (String, i64) = sqlx::query_as(
+        "SELECT wallet_address, locked_stroops FROM public.xlm_collateral WHERE id = $1 AND status = 'locked'",
+    ).bind(collateral_id).fetch_optional(&pool).await.map_err(|e| db_err(e,"verify custody"))?
+        .ok_or((StatusCode::CONFLICT, "No locked collateral for this movement"))?;
+    let expected = match &moved {
+        Some(m) if m.stroops == amount && (action == "seize" || m.to == wallet) =>
+            Action::Exit { to: &m.to, amount, seizure_price: pinned_rate.filter(|_| action == "seize") },
+        None if matches!(action.as_str(),"mark_repaid" | "mark_defaulted") =>
+            Action::Record { defaulted: action == "mark_defaulted", wallet: &wallet, amount },
+        _ => return Err((StatusCode::CONFLICT, "Movement does not match the locked collateral")),
+    };
+    proof::verify(&tx_hash, &contract_id, loan_id, expected).await.map_err(|m| (StatusCode::UNPROCESSABLE_ENTITY,m))?;
     let mut tx = pool.begin().await.map_err(|e| db_err(e, "begin confirm"))?;
     let now = Utc::now().timestamp();
 
@@ -341,13 +334,14 @@ pub async fn confirm(
         "UPDATE public.collateral_actions
             SET status = 'done', tx_hash = $1, done_at = $2,
                 moved_stroops = $3, value_centavos = $4
-          WHERE id = $5 AND status = 'queued'",
+          WHERE id = $5 AND status = 'queued' AND quote_php_per_xlm_centavos IS NOT DISTINCT FROM $6",
     )
     .bind(&tx_hash)
     .bind(now)
     .bind(stroops)
     .bind(value_centavos)
     .bind(p.action_id)
+    .bind(pinned_rate)
     .execute(&mut *tx)
     .await
     .map_err(|e| {
@@ -413,4 +407,21 @@ pub async fn confirm(
             _ => "Outcome recorded on-chain",
         },
     }))
+}
+
+// Hold legacy contradictory queues for manual reconciliation before signing.
+pub(in crate::api::lending) async fn validate_queue(pool: &PgPool, collateral: Uuid, id: i64, action: &str) -> Result<(), E> {
+    let valid: bool = sqlx::query_scalar(
+        "SELECT NOT EXISTS(SELECT 1 FROM public.collateral_actions
+          WHERE collateral_id=$1 AND ((status='queued' AND id<$2)
+            OR (action IN ('mark_defaulted','seize')) <> $3))
+         AND EXISTS (SELECT 1 FROM public.xlm_collateral c JOIN public.loans l ON l.id=c.loan_id
+            WHERE c.id=$1 AND c.status='locked' AND
+              (NOT $3 OR (l.status='defaulted' AND l.principal_outstanding>0)))",
+    ).bind(collateral).bind(id).bind(matches!(action,"seize"|"mark_defaulted"))
+        .fetch_one(pool).await.map_err(|e| db_err(e,"vault instruction sequence"))?;
+    if !valid {
+        return Err((StatusCode::CONFLICT,"Check prior actions and the remaining debt before signing this movement"));
+    }
+    Ok(())
 }

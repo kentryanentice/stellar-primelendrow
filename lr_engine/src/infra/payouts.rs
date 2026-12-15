@@ -52,12 +52,13 @@ pub fn spawn(pool: PgPool) {
     }
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(TICK);
+        let mut cursor = Uuid::nil();
         loop {
             ticker.tick().await;
             if let Err(e) = submit_pending(&pool).await {
                 tracing::error!("payout submit sweep: {e}");
             }
-            if let Err(e) = reconcile_sent(&pool).await {
+            if let Err(e) = reconcile_sent(&pool, &mut cursor).await {
                 tracing::error!("payout reconcile sweep: {e}");
             }
             if let Err(e) = refund_stranded_withdrawals(&pool).await {
@@ -70,7 +71,7 @@ pub fn spawn(pool: PgPool) {
 /// id, user_id, amount, fee, payer_id, loan_id, attempts, provider
 type PendingRow = (Uuid, Uuid, i64, i64, String, Option<Uuid>, i32, String);
 /// id, user_id, amount, fee, loan_id, batch_id, kind, provider — in SELECT order.
-type SentRow = (Uuid, Uuid, i64, i64, Option<Uuid>, String, String, String);
+type SentRow = (Uuid, Uuid, i64, i64, Option<Uuid>, Option<String>, String, String);
 
 /// The ledger event a settled payout is filed under. Both kinds pay down the
 /// same `payout_payable`, but the reason the pool owed the money is worth
@@ -223,22 +224,38 @@ async fn rail_status(provider: &str, reference: &str) -> Result<PayoutOutcome, &
     }
 }
 
-async fn reconcile_sent(pool: &PgPool) -> Result<(), sqlx::Error> {
+async fn reconcile_sent(pool: &PgPool, cursor: &mut Uuid) -> Result<(), sqlx::Error> {
     let rows: Vec<SentRow> = sqlx::query_as(
         "SELECT id, user_id, amount, fee, loan_id, batch_id, kind, provider
            FROM public.payouts
-          WHERE status IN ('sent', 'unclaimed') AND batch_id IS NOT NULL
-          ORDER BY sent_at
+          WHERE status IN ('sent', 'unclaimed')
+          ORDER BY (id <= $2), id
           LIMIT $1",
     )
     .bind(BATCH)
+    .bind(*cursor)
     .fetch_all(pool)
     .await?;
 
     for (id, user_id, amount, fee, loan_id, batch_id, kind, provider) in rows {
+        *cursor = id;
         if !rail_configured(&provider) {
             continue;
         }
+        let batch_id = match batch_id {
+            Some(id) => id,
+            None => {
+                if provider == "stripe"
+                    && let Ok(Some(reference)) = stripe::transfer_reference(&id.to_string()).await {
+                    sqlx::query("UPDATE public.payouts SET batch_id = $1, last_error = NULL
+                                 WHERE id = $2 AND batch_id IS NULL AND status IN ('sent','unclaimed')")
+                        .bind(reference).bind(id).execute(pool).await?;
+                } else {
+                    tracing::error!(%id, %provider, "Missing payout reference. Provider reconciliation required.");
+                }
+                continue;
+            }
+        };
         let outcome = match rail_status(&provider, &batch_id).await {
             Ok(outcome) => outcome,
             Err(reason) => {

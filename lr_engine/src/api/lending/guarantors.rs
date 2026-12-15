@@ -17,6 +17,7 @@ use crate::api::users::shared::{E, require_verified_user};
 
 #[derive(Serialize)]
 pub struct InviteView {
+    pub can_withdraw: bool,
     pub id: Uuid,
     pub loan_id: Uuid,
     pub borrower: String,
@@ -48,10 +49,10 @@ pub async fn invites(
 ) -> Result<Json<InvitesResponse>, E> {
     let user_id = require_verified_user(&pool, &headers).await?;
 
-    type InviteRow = (Uuid, Uuid, String, String, i64, i32, i16, i64, String, i64);
+    type InviteRow = (Uuid, Uuid, String, String, i64, i32, i16, i64, String, i64, bool);
     let rows: Vec<InviteRow> = sqlx::query_as(
         "SELECT g.id, g.loan_id, u.username, l.product, l.principal, l.rate_bps,
-                l.term_months, g.pledge_amount, s.status, g.created_at
+                l.term_months, g.pledge_amount, s.status, g.created_at, g.status = 'accepted' AND l.status = 'pending'
            FROM public.loan_guarantors g
            JOIN public.loans l ON l.id = g.loan_id
            JOIN public.users u ON u.id = l.borrower_id
@@ -70,8 +71,8 @@ pub async fn invites(
     Ok(Json(InvitesResponse {
         invites: rows
             .into_iter()
-            .map(|(id, loan_id, borrower, product, amount, rate_bps, term_months, pledge_amount, status, created_at)| InviteView {
-                id, loan_id, borrower, product, amount, rate_bps, term_months, pledge_amount, status, created_at,
+            .map(|(id, loan_id, borrower, product, amount, rate_bps, term_months, pledge_amount, status, created_at, can_withdraw)| InviteView {
+                id, loan_id, borrower, product, amount, rate_bps, term_months, pledge_amount, status, created_at, can_withdraw,
             })
             .collect(),
     }))
@@ -81,6 +82,8 @@ pub async fn invites(
 pub struct RespondInput {
     invite_id: Uuid,
     accept: bool,
+    #[serde(default)]
+    withdraw: bool,
 }
 
 #[derive(Serialize)]
@@ -99,23 +102,26 @@ pub async fn respond(
 
     let mut tx = pool.begin().await.map_err(|e| db_err(e, "begin respond"))?;
 
-    // Lock my invite row (mine alone), then the loan — every responder takes
-    // the shared loan lock last, so two concurrent responses serialize on it
-    // without deadlocking.
+    // Every responder and cancellation locks the loan before its invitations.
     let invite: Option<(Uuid, i64, String)> = sqlx::query_as(
         "SELECT g.loan_id, g.pledge_amount, g.status
-           FROM public.loan_guarantors g
+           FROM public.loan_guarantors g JOIN public.loans l ON l.id = g.loan_id
           WHERE g.id = $1 AND g.guarantor_id = $2
-          FOR UPDATE",
+          FOR UPDATE OF l",
     )
     .bind(p.invite_id)
     .bind(user_id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|e| db_err(e, "lock invite"))?;
-    let (loan_id, pledge_amount, invite_status) =
+    let (loan_id, pledge_amount, _) =
         invite.ok_or((StatusCode::NOT_FOUND, "Invitation not found"))?;
-    if invite_status != "invited" {
+    let invite_status: String = sqlx::query_scalar(
+        "SELECT status FROM public.loan_guarantors WHERE id=$1 FOR UPDATE")
+        .bind(p.invite_id).fetch_one(&mut *tx).await.map_err(|e| db_err(e,"recheck invite"))?;
+    // An old tab declining a stale invitation must never revoke a pledge.
+    let withdrawing = p.withdraw && !p.accept && invite_status == "accepted";
+    if !withdrawing && (invite_status != "invited" || p.withdraw) {
         return Err((StatusCode::CONFLICT, "You've already responded to this invitation"));
     }
 
@@ -152,9 +158,10 @@ pub async fn respond(
     let now = Utc::now().timestamp();
 
     if !p.accept {
-        sqlx::query("UPDATE public.loan_guarantors SET status = 'declined', updated_at = $1 WHERE id = $2")
+        sqlx::query("UPDATE public.loan_guarantors SET status = $3, updated_at = $1 WHERE id = $2")
             .bind(now)
             .bind(p.invite_id)
+            .bind(if withdrawing { "released" } else { "declined" })
             .execute(&mut *tx)
             .await
             .map_err(|e| db_err(e, "decline invite"))?;
@@ -172,7 +179,7 @@ pub async fn respond(
         .map_err(|e| db_err(e, "remaining pledges"))?;
 
         let mut loan_status_out = "pending".to_string();
-        if remaining < guarantor_gap {
+        if withdrawing || remaining < guarantor_gap {
             // Everything frozen for a loan that will never fund goes home:
             // the co-guarantors' pledges, and — since the 50% rule — the
             // borrower's own deposit leg, which froze at apply time. Leaving
@@ -238,7 +245,7 @@ pub async fn respond(
         commit_event(
             &mut tx,
             EventDraft {
-                kind: "guarantee_declined",
+                kind: if withdrawing { "guarantee_withdrawn" } else { "guarantee_declined" },
                 user_id: Some(user_id),
                 loan_id: Some(loan_id),
                 deposit_id: None,
@@ -253,9 +260,9 @@ pub async fn respond(
 
         tx.commit().await.map_err(|e| db_err(e, "commit respond"))?;
         return Ok(Json(RespondResponse {
-            status: "declined",
+            status: if withdrawing { "released" } else { "declined" },
             loan_status: loan_status_out,
-            message: "Invitation declined",
+            message: if withdrawing { "Pledge withdrawn. The unfunded application closed." } else { "Invitation declined" },
         }));
     }
 

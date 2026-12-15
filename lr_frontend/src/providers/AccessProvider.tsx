@@ -33,6 +33,11 @@ function AccessProvider({ children }: Props) {
         return <Navigate to='/dashboard' replace />
     }
 
+    if ((user.role === 'Pending' || user.role === 'Verifying')
+        && /^\/(lending|borrow|pay)(?:\/|$)/i.test(pathname)) {
+        return <Navigate to='/verification' replace state={{ from: location }} />
+    }
+
     if (user.role === 'User' || user.role === 'Pending' || user.role === 'Verifying') {
         if (USER_ROUTES.some(r => pathname.startsWith(r))) return <>{children}</>
         return <Navigate to='/dashboard' replace />

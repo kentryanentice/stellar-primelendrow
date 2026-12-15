@@ -92,7 +92,7 @@ function ManageFundsCard({ data, onChanged }: { data: PoolResponse; onChanged: (
     const withdrawFee = fees && withdrawCentavos && !withdrawBlocked ? payoutFee(withdrawCentavos, fees.paypal) : null
 
     const locked = me.lent + me.collateral + me.pledged
-    const totalDeposited = me.available + locked
+    const totalDeposited = me.deposits_total ?? (me.available + locked - me.proceeds)
 
     return (
         <section className='lending-card lending-card-funds'>
@@ -114,6 +114,11 @@ function ManageFundsCard({ data, onChanged }: { data: PoolResponse; onChanged: (
                     <span>{pesos(totalDeposited)}</span>
                 </div>
             </div>
+
+            {(me.proceeds_total ?? me.proceeds) > 0 && (
+                <p className='lending-muted'>Loan proceeds are separate from deposits.
+                    {' '}{pesos(me.proceeds)} is included in your withdrawable balance.</p>
+            )}
 
             {locked > 0 && (
                 <p className='lending-muted lending-locked-breakdown'>

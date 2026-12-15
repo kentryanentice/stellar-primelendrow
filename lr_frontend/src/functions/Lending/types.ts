@@ -270,6 +270,8 @@ export type PoolResponse = {
         interest: { total: number; payments: number; parts: InterestParts }
     }
     me: {
+        deposits_total?: number
+        proceeds_total?: number
         available: number
         lent: number
         collateral: number
@@ -337,6 +339,7 @@ export type ProductQuote = {
 }
 
 export type QuoteResponse = {
+    policy_id: number
     score: number
     band_cap: number | null
     eligible: boolean
@@ -502,7 +505,7 @@ export type CollateralRecord = {
     wallet_address: string
     required_stroops: number
     locked_stroops: number
-    status: 'pending' | 'locked' | 'released' | 'seized'
+    status: 'pending' | 'locked' | 'released' | 'seized' | 'cancelled'
     collateral_ratio_bps: number
     created_at: number
     /** When the lock was verified on-chain; null while still pending. */
@@ -564,9 +567,10 @@ export type Loan = {
          *  loan. Submitted to the vault instead of `loan.principal`: the
          *  contract checks its ratio against this number, so passing the full
          *  principal for a guarantor coin leg is refused every time (034). */
+        lock_tx_hash?: string | null
         principal_centavos: number
         locked_stroops: number
-        status: 'pending' | 'locked' | 'released' | 'seized'
+        status: 'pending' | 'locked' | 'released' | 'seized' | 'cancelled'
         health_pct: number | null
         liquidatable: boolean
         /** Pinned at issuance; null on positions created before the oracle. */
@@ -581,6 +585,7 @@ export type Payment = {
     loan_id: string
     product: Product
     amount_received: number
+    arrears_paid?: number
     interest_paid: number
     principal_paid: number
     excess: number
@@ -590,6 +595,7 @@ export type Payment = {
 }
 
 export type Invite = {
+    can_withdraw?: boolean
     id: string
     loan_id: string
     borrower: string
@@ -598,7 +604,7 @@ export type Invite = {
     rate_bps: number
     term_months: number
     pledge_amount: number
-    status: 'invited' | 'accepted' | 'declined' | 'released' | 'seized'
+    status: 'invited' | 'accepted' | 'declined' | 'released' | 'seized' | 'cancelled'
     created_at: number
 }
 

@@ -579,11 +579,8 @@ pub async fn mark_paid(
         }
     }
 
-    // The on-chain half. A position still `locked` means the seizure was queued
-    // but never signed, so the coins are still in the vault and can go home —
-    // `mark_repaid` then `release`, in that order, because the contract refuses
-    // to release a position with no repayment recorded against it.
-    //
+    // Return only a lock with no previous outcome. Legacy conflicts must
+    // be reconciled before signing anything.
     // A position already `seized` is a different story and is NOT faked: those
     // coins left the vault on-chain, and no row written here would bring them
     // back. The response says so rather than reporting a clean settlement.
@@ -599,6 +596,16 @@ pub async fn mark_paid(
     let mut note = None;
     match position.as_ref().map(|(id, status)| (*id, status.as_str())) {
         Some((collateral_id, "locked")) => {
+            let conflicted: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM public.collateral_actions WHERE collateral_id = $1)",
+            )
+            .bind(collateral_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| db_err(e, "existing vault instructions"))?;
+            if conflicted {
+                return Err((StatusCode::CONFLICT, "Verify the existing vault actions before releasing collateral"));
+            }
             sqlx::query(
                 "INSERT INTO public.collateral_actions (collateral_id, action, actor_id)
                  VALUES ($1, 'mark_repaid', $2), ($1, 'release', $2)",

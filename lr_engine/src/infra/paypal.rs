@@ -334,6 +334,7 @@ pub async fn capture_order(
 
     let res = http()
         .post(format!("{}/v2/checkout/orders/{order_id}/capture", api_base()))
+        .header("PayPal-Request-Id", format!("capture-{order_id}"))
         .bearer_auth(&token)
         .header("Content-Type", "application/json")
         // return=representation: the capture response carries the full
@@ -423,7 +424,13 @@ pub async fn captured_order(
         "Payment provider unreachable"
     })?;
     if order.status != "COMPLETED" {
-        return Ok(None);
+        // Never release an ambiguous charge while the provider is processing it.
+        let empty = order.purchase_units.iter().all(|unit|
+            unit.payments.as_ref().is_none_or(|payments| payments.captures.is_empty()));
+        return match order.status.as_str() {
+            "VOIDED" | "APPROVED" | "CREATED" if empty => Ok(None),
+            _ => Err("Capture status is still pending"),
+        };
     }
     completed_php_capture(order, expect_user).map(Some)
 }
@@ -799,6 +806,9 @@ pub async fn create_payout(
     let detail = res.text().await.unwrap_or_default();
     if detail.contains("BATCH_ID_ALREADY_EXISTS") || detail.contains("DUPLICATE") {
         tracing::warn!(sender_batch_id, "paypal already has this payout batch");
+        if let Some(batch) = duplicate_batch_id(&detail) {
+            return Ok(batch);
+        }
         return Err(SubmitError::AlreadySubmitted);
     }
     tracing::error!("paypal payout status {status}: {detail}");
@@ -1055,4 +1065,26 @@ mod tests {
         assert!(parse_centavos("").is_err());
         assert!(parse_centavos("1e3").is_err());
     }
+}
+
+// Only extract the provider reference. Never follow an arbitrary response URL.
+fn duplicate_batch_id(body: &str) -> Option<String> {
+    let json: serde_json::Value = serde_json::from_str(body).ok()?;
+    let details = json.get("details").and_then(|v| v.as_array()).into_iter().flatten();
+    std::iter::once(&json).chain(details)
+        .flat_map(|item| item["links"].as_array().into_iter().flatten())
+        .find_map(|link| {
+            let href = link["href"].as_str()?;
+            let (_, id) = href.split_once("/v1/payments/payouts/")?;
+            let id = id.split('?').next()?;
+            (!id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+                .then(|| id.to_owned())
+        })
+}
+
+#[test]
+fn duplicate_batch_recovers_only_a_reference() {
+    let reply = r#"{"details":[{"links":[{"href":"https://api-m.sandbox.paypal.com/v1/payments/payouts/X123?x=1"}]}]}"#;
+    assert_eq!(duplicate_batch_id(reply).as_deref(), Some("X123"));
+    assert_eq!(duplicate_batch_id(&reply.replace("X123", "bad/path")), None);
 }

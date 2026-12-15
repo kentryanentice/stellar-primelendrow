@@ -161,6 +161,25 @@ pub fn collateral_value_centavos(stroops: i64, centavos_per_xlm: i64) -> i64 {
     (stroops as i128 * centavos_per_xlm as i128 / CENTAVOS_PER_XLM_UNIT as i128) as i64
 }
 
+/// Repayments reduce the exposure of each backing leg proportionally.
+/// Round the remaining covered principal up to the next centavo.
+pub fn collateral_health(stroops: i64, rate: i64, outstanding: i64, principal: i64, covered: i64) -> Option<i64> {
+    if [stroops,rate,outstanding,principal,covered].into_iter().any(|v| v<=0) || covered>principal {
+        return None;
+    }
+    let remaining = (i128::from(outstanding)*i128::from(covered) + i128::from(principal)-1) / i128::from(principal);
+    i64::try_from(i128::from(collateral_value_centavos(stroops, rate))*100/remaining).ok()
+}
+
+#[test]
+fn health_uses_only_the_coin_leg() {
+    assert_eq!(collateral_health(100_000_000,6000,100_000,100_000,50_000),Some(120));
+    assert_eq!(collateral_health(100_000_000,6000,50_000,100_000,50_000),Some(240));
+    assert_eq!(collateral_health(100_000_000,6000,100_000,100_000,100_000),Some(60));
+    assert_eq!(collateral_health(100_000_000,0,100_000,100_000,50_000),None);
+}
+
+
 // ---- the borrower's own share of a guarantor loan (SOW §4.1) --------------
 
 /// Centavos of the principal the borrower must carry themselves before any

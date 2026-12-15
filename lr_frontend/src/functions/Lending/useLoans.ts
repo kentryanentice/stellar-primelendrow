@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSession } from '../../providers/useSession'
 import { useToast } from '../../providers/useToast'
+import { formatDate } from './money'
 import type { Loan } from './types'
 import { apiFetch } from '../apiFetch'
 
 const API = import.meta.env.VITE_API_URL ?? ''
 
 /** GET /loans — reads only; `refresh` and the first-load effect apply it. */
+type LoanOverview = { loans: Loan[]; repaid_count?: number; borrowed_total?: number }
 async function fetchLoans(signal?: AbortSignal) {
-    const res = await apiFetch(`${API}/loans`, { credentials: 'include', signal })
+    const res = await apiFetch(`${API}/loans?recent=true`, { credentials: 'include', signal })
     if (!res.ok) throw new Error()
-    const data = await res.json() as { loans: Loan[] }
-    return data.loans
+    return await res.json() as LoanOverview
 }
 
 /**
@@ -34,7 +35,7 @@ export default function useLoans(onRepaid?: () => Promise<unknown>) {
     const { csrfToken } = useSession()
     const toast = useToast()
 
-    const [loans, setLoans] = useState<Loan[]>([])
+    const [overview, setOverview] = useState<LoanOverview>({ loans: [] })
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState(false)
     const [repayingId, setRepayingId] = useState<string | null>(null)
@@ -42,7 +43,7 @@ export default function useLoans(onRepaid?: () => Promise<unknown>) {
     const refresh = useCallback(async () => {
         setError(false)
         try {
-            setLoans(await fetchLoans())
+            setOverview(await fetchLoans())
         } catch {
             setError(true)
         } finally {
@@ -57,7 +58,7 @@ export default function useLoans(onRepaid?: () => Promise<unknown>) {
         void (async () => {
             try {
                 const loans = await fetchLoans(controller.signal)
-                if (!controller.signal.aborted) setLoans(loans)
+                if (!controller.signal.aborted) setOverview(loans)
             } catch {
                 if (!controller.signal.aborted) setError(true)
             } finally {
@@ -89,8 +90,10 @@ export default function useLoans(onRepaid?: () => Promise<unknown>) {
                 body: JSON.stringify({ loan_id: loanId, ...ref }),
             })
             if (!res.ok) throw new Error(await res.text() || 'Unable to apply your payment')
-            const data = await res.json() as { message: string }
-            toast.success(data.message)
+            const data = await res.json() as { message: string; score_rise_at?: number; release_pending?: boolean }
+            const review = data.score_rise_at ? ` Score review scheduled for ${formatDate(data.score_rise_at)}.` : ''
+            const release = data.release_pending ? ' XLM release is waiting for vault confirmation.' : ''
+            toast.success(data.message + review + release)
         } catch (err) {
             toast.error(err instanceof Error ? err.message : 'Unable to apply your payment')
             setRepayingId(null)
@@ -103,5 +106,5 @@ export default function useLoans(onRepaid?: () => Promise<unknown>) {
         return true
     }, [csrfToken, onRepaid, refresh, toast])
 
-    return { loans, loading, error, refresh, repay, repayingId }
+    return { ...overview, loading, error, refresh, repay, repayingId }
 }

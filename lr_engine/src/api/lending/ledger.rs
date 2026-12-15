@@ -25,6 +25,7 @@ pub struct EventDraft {
     pub actor_id: Option<Uuid>,
 }
 
+#[derive(Debug)]
 pub enum LedgerError {
     /// The postings don't sum to zero — a logic bug, caught before the DB.
     Unbalanced(i64),
@@ -132,10 +133,15 @@ pub async fn unwithdrawn_proceeds<'e, X: PgExecutor<'e>>(executor: X) -> Result<
 /// leave nothing behind the promise. Every lending and withdrawal check nets
 /// it off `free_cash`, so it stays untouched until one of those pots is drawn
 /// on for what it is for.
+/// An uncovered loss stays visible in its ledger account. It cannot offset
+/// cash held for other purposes or increase withdrawal capacity.
 pub async fn retained_funds<'e, X: PgExecutor<'e>>(executor: X) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT COALESCE(-SUM(amount), 0)::BIGINT FROM public.ledger_postings
-          WHERE account IN ('platform_earnings', 'reserve_fund', 'recovery_fund', 'payment_fee_variance')",
+        "SELECT COALESCE(SUM(held), 0)::BIGINT FROM (
+             SELECT GREATEST(-SUM(amount), 0) AS held FROM public.ledger_postings
+              WHERE account IN ('platform_earnings', 'reserve_fund', 'recovery_fund', 'payment_fee_variance')
+              GROUP BY account
+          ) AS balances",
     )
     .fetch_one(executor)
     .await

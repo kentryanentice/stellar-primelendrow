@@ -15,7 +15,7 @@ import { CreditScoreSkeleton, IdentityTimelineSkeleton, WalletsCardSkeleton } fr
 import PaypalCard from '../elements/Settings/PaypalCard'
 import StripeCard from '../elements/Settings/StripeCard'
 import { apiFetch } from '../functions/apiFetch'
-import { clearKycDraft } from '../functions/KYC/kycDraft'
+import { clearKycDraft } from '../functions/draftCleanup'
 
 // The wallet-connect SDKs (Varial/WalletConnect) this pulls in shouldn't
 // add weight to every Settings visit — same rationale as the KYC page's own

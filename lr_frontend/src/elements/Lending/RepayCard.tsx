@@ -96,6 +96,8 @@ function RepayCard({ data, loans, loading, error, repay, repayingId }: {
                 <RepayCardBody />
             ) : error ? (
                 <p className='lending-muted'>Couldn’t load your loan. Please try again later.</p>
+            ) : !activeLoan && loans.some(l => l.status === 'defaulted') ? (
+                <p className='lending-muted'>Loan in default. Contact support to review your settlement before paying.</p>
             ) : !activeLoan ? (
                 <div className='lending-empty'>
                     <div className='lending-empty-icon'><CircleCheckBig aria-hidden='true' /></div>
@@ -128,7 +130,7 @@ function RepayCard({ data, loans, loading, error, repay, repayingId }: {
                                     deposit already covered when it defaulted isn’t charged again. It’s paid
                                     in one payment, for exactly that amount.</>
                                 : <> Nothing is outstanding; an administrator will confirm the settlement.</>}
-                            {' '}Once it’s confirmed, the credit penalty is returned and you can apply again.
+                            {' '}Once an administrator confirms settlement, part of the credit penalty may be restored. New applications are subject to eligibility.
                         </p>
                     )}
 

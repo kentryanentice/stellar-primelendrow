@@ -108,9 +108,8 @@ pub fn routes(mail_limiter: RateLimiter) -> Router {
             "/loans/apply",
             post(lending::apply).layer(DefaultBodyLimit::max(LENDING_BODY_LIMIT)),
         )
-        // The borrower withdrawing their own application (035). Refused once a
-        // guarantor has accepted, or once the coins are in the vault — see
-        // `lending::cancel` for why those two are different kinds of refusal.
+        // A borrower can cancel before the first acceptance. Verified XLM
+        // remains in custody until its signed return is confirmed.
         .route(
             "/loans/cancel",
             post(lending::loan_cancel).layer(DefaultBodyLimit::max(LENDING_BODY_LIMIT)),

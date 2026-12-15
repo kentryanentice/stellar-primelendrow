@@ -70,7 +70,7 @@ function Pay() {
             <header className='lending-head'>
                 <p className='lending-eyebrow'>Payments</p>
                 <h1>Repay your loan</h1>
-                <p>Interest is charged on the remaining balance, so paying early costs less over time.</p>
+                <p>Each installment includes its scheduled interest. Paying early does not change that amount.</p>
             </header>
 
             {poolLoading ? (

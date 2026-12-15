@@ -71,6 +71,16 @@ function GuarantorCard({ onChanged }: { onChanged: () => void }) {
                                     <p className='lending-muted'>{STATUS_LABEL[invite.status] ?? invite.status}</p>
                                 )}
                             </div>
+                            {invite.can_withdraw && (
+                                <button type='button' className='lending-btn' disabled={respondingId === invite.id}
+                                    onClick={() => {
+                                        if (window.confirm('Withdraw your pledge and close this unfunded application? All pledges will be released.')) {
+                                            void respond(invite.id, false, true)
+                                        }
+                                    }}>
+                                    Withdraw pledge
+                                </button>
+                            )}
                             {invite.status === 'invited' && (
                                 <div className='lending-invite-actions'>
                                     <button

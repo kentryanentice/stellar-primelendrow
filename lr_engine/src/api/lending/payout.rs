@@ -287,7 +287,7 @@ async fn mark(
                 sent_at = COALESCE($3, sent_at),
                 last_error = $4,
                 attempts = attempts + 1
-          WHERE id = $5",
+          WHERE id = $5 AND status = 'pending'",
     )
     .bind(status)
     .bind(batch_id)
@@ -335,6 +335,8 @@ fn note_for(status: &str, kind: &str, last_error: Option<String>) -> Option<Stri
                 .to_string(),
         }),
         "failed" => last_error,
+        "sent" if last_error.is_some() => Some("Awaiting provider confirmation. Contact support before retrying.".into()),
+        "pending" if last_error.is_some() => Some("Payout pending. Check with support if it stays pending.".into()),
         _ => None,
     }
 }

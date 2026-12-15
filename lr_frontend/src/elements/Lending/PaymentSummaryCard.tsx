@@ -31,6 +31,12 @@ function PaymentSummaryCard({ totals, count }: { totals: PaymentTotals; count: n
                 </div>
                 {/* Paid on top of the repayments for PayPal/Stripe (engine
                     043) — not part of "repaid", so it sits beside it. */}
+                {!!totals.arrears_paid && (
+                    <div className='lending-quote-row'>
+                        <span>Arrears settled</span>
+                        <b>{pesos(totals.arrears_paid)}</b>
+                    </div>
+                )}
                 {totals.fee_paid > 0 && (
                     <div className='lending-quote-row'>
                         <span>Payment fees</span>

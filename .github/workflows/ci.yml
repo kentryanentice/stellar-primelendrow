@@ -4,16 +4,8 @@ name: CI
 # component, so a reviewer can see at a glance which part of the system a
 # change touched and whether it stands up.
 #
-# The frontend job lints but does not build, and that is a deliberate limit
-# rather than an oversight. `lr_frontend/src/functions/KYC/` holds the
-# liveness, ID-parsing and face-match logic and is kept out of the public
-# repository, but tracked components import it directly — `src/pages/KYC.tsx`
-# and three files under `src/elements/KYC/` — so `tsc -b` on a clean clone
-# fails on seven missing modules that have nothing to do with any change under
-# review. ESLint is configured with `tseslint.configs.recommended`, which is
-# syntax-driven and resolves no modules, so it runs clean over all 183 tracked
-# frontend files without them. See the job for what that does and does not
-# catch.
+# Public builds explicitly disable verification. The full integration check
+# runs in a private checkout containing the approved KYC implementation and schema.
 on:
   push:
     branches: [master, primelendrow]
@@ -172,17 +164,7 @@ jobs:
       - name: Install
         run: npm ci
 
-      # What this catches: unused locals and parameters, React hook rule
-      # violations, react-refresh boundary mistakes, and TypeScript syntax
-      # errors, across every tracked .ts/.tsx file.
-      #
-      # What it does NOT catch, and what a reviewer should not read it as
-      # covering: type errors. There is no `tsc -b` and no `vite build` here,
-      # because both resolve imports and both fail on a clean clone over the
-      # unpublished KYC directory (see the note at the top of this file). A
-      # green frontend job means the code is well-formed and lint-clean, not
-      # that it type-checks or bundles. Those are verified locally until the
-      # KYC flow either ships in the repository or moves behind an interface
-      # whose implementation is allowed to be absent.
       - name: Lint
         run: npm run lint
+      - name: Type-check and bundle the public application
+        run: npm run build:public

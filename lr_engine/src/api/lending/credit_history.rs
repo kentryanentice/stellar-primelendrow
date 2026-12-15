@@ -29,7 +29,7 @@ use uuid::Uuid;
 
 use super::admin::{default::SCORE_PENALTY_ON_DEFAULT, reconcile::SCORE_RESTORE_ON_RECONCILE};
 use super::score::{
-    SCORE_BUMP_ON_CLOSE, SCORE_MAX, SCORE_MIN, SCORE_PENALTY_ON_CLAIM, SCORE_RESTORE_ON_GUARANTOR_SETTLE, reason,
+    SCORE_BUMP_ON_CLOSE, SCORE_MAX, after_claim, after_restoration, reason,
 };
 use super::shared::db_err;
 use crate::api::users::shared::{E, require_verified_user};
@@ -112,8 +112,7 @@ fn outcome(code: &'static str, score: i16) -> ScoreOutcome {
         reason::REPAID_TERM_COMPLETE => (score + SCORE_BUMP_ON_CLOSE).min(SCORE_MAX),
         reason::LOAN_DEFAULTED => (score - SCORE_PENALTY_ON_DEFAULT).max(0),
         reason::DEFAULT_SETTLED => (score + SCORE_RESTORE_ON_RECONCILE).min(SCORE_MAX),
-        reason::GUARANTOR_CLAIMED => (score - SCORE_PENALTY_ON_CLAIM).max(SCORE_MIN),
-        reason::GUARANTOR_CLAIM_SETTLED => (score + SCORE_RESTORE_ON_GUARANTOR_SETTLE).min(SCORE_MAX),
+        reason::GUARANTOR_CLAIMED => after_claim(score),
         _ => score,
     };
     ScoreOutcome { reason: code, delta: to - score, score_to: to }
@@ -127,7 +126,7 @@ type DueRow = (Uuid, i64, Option<i64>, Option<i64>);
 type BorrowedRow = (Uuid, String, Option<i64>, Option<i64>, i64);
 /// loan id, loan status, pledge status, term end, overdue since, claim charged
 /// and not yet given back
-type PledgedRow = (Uuid, String, String, Option<i64>, Option<i64>, bool);
+type PledgedRow = (Uuid, String, String, Option<i64>, Option<i64>, Option<i16>);
 
 pub async fn history(
     Extension(pool): Extension<PgPool>,
@@ -232,10 +231,10 @@ pub async fn history(
                 (SELECT MAX(s.due_at) FROM public.loan_schedule s WHERE s.loan_id = l.id),
                 (SELECT MIN(s.due_at) FROM public.loan_schedule s
                   WHERE s.loan_id = l.id AND s.status = 'scheduled' AND s.due_at < $2),
-                EXISTS(SELECT 1 FROM public.credit_score_log c
-                        WHERE c.loan_id = l.id AND c.user_id = $1 AND c.reason_code = $3)
-                AND NOT EXISTS(SELECT 1 FROM public.credit_score_log c
-                        WHERE c.loan_id = l.id AND c.user_id = $1 AND c.reason_code = $4)
+                (SELECT MAX(c.old_score - c.new_score)::SMALLINT FROM public.credit_score_log c
+                  WHERE c.loan_id = l.id AND c.user_id = $1 AND c.reason_code = $3
+                    AND NOT EXISTS(SELECT 1 FROM public.credit_score_log d
+                        WHERE d.loan_id = l.id AND d.user_id = $1 AND d.reason_code = $4))
            FROM public.loan_guarantors g
            JOIN public.loans l ON l.id = g.loan_id
           WHERE g.guarantor_id = $1 AND l.status IN ('active', 'defaulted', 'reconciling')
@@ -253,8 +252,9 @@ pub async fn history(
         if pledge == "accepted" {
             outcomes.push(outcome(reason::GUARANTOR_CLAIMED, score));
         }
-        if claimed {
-            outcomes.push(outcome(reason::GUARANTOR_CLAIM_SETTLED, score));
+        if let Some(loss) = claimed {
+            let score_to = after_restoration(score, loss);
+            outcomes.push(ScoreOutcome { reason: reason::GUARANTOR_CLAIM_SETTLED, delta: score_to - score, score_to });
         }
         if !outcomes.is_empty() {
             at_stake.push(ScoreAtStake {
@@ -282,8 +282,8 @@ mod tests {
         assert_eq!(to(reason::LOAN_DEFAULTED, 10), 0);
         assert_eq!(to(reason::DEFAULT_SETTLED, 35), 55);
         assert_eq!(to(reason::GUARANTOR_CLAIMED, 80), 70);
-        assert_eq!(to(reason::GUARANTOR_CLAIMED, 55), SCORE_MIN);
-        assert_eq!(to(reason::GUARANTOR_CLAIM_SETTLED, 70), 75);
+        assert_eq!(to(reason::GUARANTOR_CLAIMED, 55), super::super::score::SCORE_MIN);
+        assert_eq!(after_restoration(70, 10), 75);
     }
 
     /// The delta is what would really move, not the nominal amount.

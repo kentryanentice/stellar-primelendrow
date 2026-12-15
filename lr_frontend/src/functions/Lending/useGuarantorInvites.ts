@@ -57,7 +57,7 @@ export default function useGuarantorInvites(onChanged: () => void) {
         return () => controller.abort()
     }, [])
 
-    const respond = useCallback(async (inviteId: string, accept: boolean) => {
+    const respond = useCallback(async (inviteId: string, accept: boolean, withdraw = false) => {
         setRespondingId(inviteId)
         try {
             const res = await apiFetch(`${API}/guarantors/respond`, {
@@ -67,7 +67,7 @@ export default function useGuarantorInvites(onChanged: () => void) {
                     'Content-Type': 'application/json',
                     ...(csrfToken ? { 'x-csrf-token': csrfToken } : {}),
                 },
-                body: JSON.stringify({ invite_id: inviteId, accept }),
+                body: JSON.stringify({ invite_id: inviteId, accept, withdraw }),
             })
             if (!res.ok) throw new Error(await res.text() || 'Unable to respond to the invitation')
             const data = await res.json() as { message: string }

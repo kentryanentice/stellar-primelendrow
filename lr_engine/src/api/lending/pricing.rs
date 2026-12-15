@@ -316,7 +316,9 @@ pub async fn for_issuance(pool: &PgPool) -> Result<Priced, E> {
 /// agreement it returns the last rate on record, marked `live: false` so the
 /// UI can label it. Nothing that moves money may use this.
 pub async fn for_display(pool: &PgPool) -> Result<Priced, E> {
-    if let Ok(priced) = current(pool).await {
+    // A migrated integration test must not contact any external price feed.
+    if !(cfg!(test) && std::env::var_os("PLR_TEST_DATABASE_URL").is_some())
+        && let Ok(priced) = current(pool).await {
         return Ok(priced);
     }
     let (centavos_per_xlm, as_of) = policy::last_recorded_fx(pool).await?;

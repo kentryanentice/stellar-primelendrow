@@ -9,7 +9,7 @@
 //! amount collected (041). A re-sent reference is refused as already
 //! processed, and the ledger's unique rail_ref backs that up (Lesson 9).
 
-use axum::{Extension, Json, http::HeaderMap};
+use axum::{Extension, Json, http::{HeaderMap, StatusCode}};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -54,19 +54,25 @@ pub async fn deposit(
     // Claimed before capture, so a PayPal order that doesn't qualify is refused
     // without being charged.
     let claimed = match intents::claim(&pool, user_id, &p.payment, "deposit").await? {
+        Claim::Posted(id) => {
+            let (lot_id, amount, paid): (Uuid, i64, i64) = sqlx::query_as(
+                "SELECT e.deposit_id, (e.payload->>'credited')::BIGINT, i.amount
+                   FROM public.payment_intents i JOIN public.ledger_events e ON e.rail_ref=i.capture_ref
+                  WHERE i.id=$1 AND i.user_id=$2 AND e.kind='deposit_confirmed' AND i.status='consumed'",
+            ).bind(id).bind(user_id).fetch_one(&pool).await.map_err(|e|db_err(e,"deposit receipt"))?;
+            return Ok(Json(DepositResponse {lot_id,amount,paid,fee:paid-amount,
+                message:"This deposit was already credited."}));
+        }
         Claim::Proceed(claimed) => claimed,
         Claim::Stale(claimed) => return Err(intents::refund_stale(&pool, user_id, &p.payment, &claimed).await),
     };
 
     // Network call happens BEFORE the transaction — no DB locks are ever
     // held across a round-trip to a payment provider.
-    let captured = match rails::capture(&p.payment, user_id).await {
-        Ok(captured) => captured,
-        Err(e) => {
-            intents::release_claim(&pool, claimed.id).await;
-            return Err(e);
-        }
-    };
+    let captured = rails::capture(&p.payment, user_id).await.map_err(|(_, message)| {
+        tracing::warn!(intent = %claimed.id, message, "capture awaiting verification");
+        (StatusCode::SERVICE_UNAVAILABLE, "Payment verification is pending. Check your account before trying again.")
+    })?;
 
     credit(&pool, user_id, &claimed, captured).await.map(Json)
 }
