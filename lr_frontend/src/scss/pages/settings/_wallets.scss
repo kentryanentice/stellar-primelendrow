@@ -1,5 +1,6 @@
 @use '../../core/globals';
 @use '../../core/styles';
+@use '../../core/palette' as *;
 
 // A column flex container, capped, so the (active) wallet list can grow to
 // fill whatever's left after the header/add-row/etc., then scroll instead
@@ -45,9 +46,7 @@
     justify-content: space-between;
     gap: 12px;
     padding: 12px 14px;
-    border-radius: 12px;
-    background: rgba(255, 255, 255, .03);
-    border: 1px solid rgba(255, 255, 255, .07);
+    @include tile(12px);
 
     &.is-disconnected { opacity: .6; }
 }
@@ -77,7 +76,7 @@
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 13px;
     font-weight: 600;
-    color: #e6edff;
+    color: var(--plr-text);
 }
 
 .settings-wallet-meta-row {
@@ -95,16 +94,16 @@
     border-radius: 999px;
     font-size: 10.5px;
     font-weight: 700;
-    color: var(--auth-primary);
-    border: 1px solid rgba(var(--auth-primary-rgb), .35);
-    background: rgba(var(--auth-primary-rgb), .12);
+    color: var(--plr-accent);
+    border: 1px solid acc(.3);
+    background: acc(.12);
 
     svg { width: 11px; height: 11px; }
 }
 
 .settings-wallet-meta {
     font-size: 11.5px;
-    color: #7186ad;
+    color: var(--plr-faint);
 }
 
 .settings-wallet-disconnect {
@@ -112,22 +111,24 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 7px 12px;
-    border-radius: 9px;
-    border: 1px solid rgba(239, 93, 93, .3);
-    background: rgba(239, 93, 93, .08);
-    color: #f2a5a5;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: 1px solid bad(.3);
+    background: bad(.08);
+    color: var(--plr-bad);
+    font-family: inherit;
     font-size: 12px;
     font-weight: 700;
     cursor: pointer;
-    transition: background .15s ease, color .15s ease, border-color .15s ease;
+    transition: background-color var(--plr-hover) ease, color var(--plr-hover) ease, border-color var(--plr-hover) ease;
 
     svg { width: 13px; height: 13px; }
 
     &:hover:not(:disabled) {
-        background: rgba(239, 93, 93, .16);
-        color: #ffc4c4;
-        border-color: rgba(239, 93, 93, .5);
+        background: bad(.16);
+        color: var(--plr-bad-ink);
+        border-color: bad(.5);
     }
 
     &:disabled { opacity: .5; cursor: default; }
@@ -139,22 +140,24 @@
     align-items: center;
     gap: 8px;
     font-size: 12px;
-    color: #9fadc6;
+    color: var(--plr-muted);
 
     button {
-        padding: 6px 11px;
-        border-radius: 8px;
-        border: 1px solid rgba(255, 255, 255, .14);
-        background: rgba(255, 255, 255, .04);
-        color: #dbe4fa;
+        height: 30px;
+        padding: 0 11px;
+        border-radius: 999px;
+        border: 1px solid stroke(.28);
+        background: ink(.3);
+        color: var(--plr-text);
+        font-family: inherit;
         font-size: 12px;
         font-weight: 700;
         cursor: pointer;
 
         &:first-of-type {
-            border-color: rgba(239, 93, 93, .4);
-            background: rgba(239, 93, 93, .14);
-            color: #ffc4c4;
+            border-color: bad(.4);
+            background: bad(.14);
+            color: var(--plr-bad-ink);
         }
 
         &:disabled { opacity: .5; cursor: default; }
@@ -173,14 +176,22 @@
 .settings-wallet-label-input {
     flex: 1;
     min-width: 0;
-    padding: 10px 12px;
-    border-radius: 10px;
-    border: 1px solid rgba(255, 255, 255, .12);
-    background: rgba(255, 255, 255, .03);
-    color: #eef1f6;
+    padding: 10px 14px;
+    border-radius: 12px;
+    border: 1px solid stroke(.22);
+    background: deep(.35);
+    color: var(--plr-text-hi);
+    font-family: inherit;
     font-size: 13px;
+    transition: border-color .2s ease, box-shadow .2s ease;
 
-    &::placeholder { color: #5f719a; }
+    &::placeholder { color: text-a(.4); }
+
+    &:focus {
+        outline: none;
+        border-color: color-mix(in srgb, var(--plr-accent) 80%, transparent);
+        box-shadow: 0 0 0 4px color-mix(in srgb, var(--plr-accent) 18%, transparent);
+    }
     &:disabled { opacity: .5; }
 }
 
@@ -197,7 +208,7 @@
 .settings-wallet-limit {
     margin: 10px 0 0;
     font-size: 12px;
-    color: var(--auth-warn);
+    color: var(--plr-warn);
 }
 
 .settings-wallet-history {
@@ -207,7 +218,7 @@
         cursor: pointer;
         font-size: 12px;
         font-weight: 600;
-        color: #7186ad;
+        color: var(--plr-faint);
         list-style: none;
 
         &::-webkit-details-marker { display: none; }

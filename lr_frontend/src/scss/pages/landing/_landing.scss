@@ -1,5 +1,7 @@
+@use '../../core/palette' as *;
+
 html:has(.landing) {
-    background: #3b455c;
+    background: var(--plr-page);
     scroll-behavior: smooth;
     scrollbar-gutter: stable;
     scrollbar-width: none;
@@ -8,7 +10,7 @@ html:has(.landing) {
 // The reference uses content-box except where its layouts explicitly opt in.
 // Scope the reset so the application's other pages keep their own sizing.
 .landing {
-    --landing-accent: #a3b8f1;
+    --landing-accent: var(--plr-accent);
     font-weight: 400;
 
     &, *, *::before, *::after {
@@ -23,6 +25,9 @@ html:has(.landing) {
         user-select: text;
     }
 
+    // The shared theme switches are sized border-box everywhere else.
+    .theme-switch, .theme-switch *, .theme-cycle, .theme-cycle * { box-sizing: border-box; }
+
     .plr-vscene { --acc: var(--landing-accent); }
 
     *::-webkit-scrollbar { display: block; width: 6px; height: 6px; }
@@ -30,13 +35,13 @@ html:has(.landing) {
     *::-webkit-scrollbar-thumb {
         border: 0;
         border-radius: 999px;
-        background: rgba(163, 184, 241, .38);
+        background: acc(.38);
     }
-    *::-webkit-scrollbar-thumb:hover { background: rgba(163, 184, 241, .7); }
-    *::-webkit-scrollbar-thumb:active { background: #a3b8f1; }
+    *::-webkit-scrollbar-thumb:hover { background: acc(.7); }
+    *::-webkit-scrollbar-thumb:active { background: var(--plr-accent); }
 
     @supports not selector(::-webkit-scrollbar) {
-        * { scrollbar-width: thin; scrollbar-color: rgba(163, 184, 241, .45) transparent; }
+        * { scrollbar-width: thin; scrollbar-color: acc(.45) transparent; }
     }
 }
 

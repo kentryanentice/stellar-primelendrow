@@ -1,24 +1,20 @@
+@use '../../core/palette' as *;
+
 .admin-rail {
     width: 300px;
     flex: 0 0 300px;
     display: flex;
     flex-direction: column;
     min-height: 0;
-    border-radius: 20px;
-    background: rgba(255, 255, 255, .02);
-    border: 1px solid rgba(255, 255, 255, .07);
-    padding: 16px 12px;
+    @include card(16px 12px, 18px);
 }
 
 .admin-rail-head {
+    @include eyebrow;
     display: flex;
     align-items: center;
     gap: 8px;
     padding: 2px 8px 14px;
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: .04em;
-    color: var(--color-accent-400);
 
     svg { width: 15px; height: 15px; }
 }
@@ -33,19 +29,17 @@
     gap: 8px;
     padding: 2px;
 
-    /* themed scrollbar — --auth-primary-rgb tracks the Ocean/Forest accent
-       switch, same token the active-row highlight above already uses */
     scrollbar-width: thin;
-    scrollbar-color: rgba(var(--auth-primary-rgb), .45) transparent;
+    scrollbar-color: rgba(var(--plr-accent-rgb), .45) transparent;
 
     &::-webkit-scrollbar { width: 6px; }
     &::-webkit-scrollbar-track { background: transparent; }
 
     &::-webkit-scrollbar-thumb {
-        background: rgba(var(--auth-primary-rgb), .45);
+        background: rgba(var(--plr-accent-rgb), .45);
         border-radius: 999px;
 
-        &:hover { background: rgba(var(--auth-primary-rgb), .7); }
+        &:hover { background: rgba(var(--plr-accent-rgb), .7); }
     }
 }
 
@@ -55,29 +49,30 @@
     align-items: center;
     gap: 11px;
     padding: 10px 12px 10px 15px;
-    border-radius: 14px;
-    border: 1px solid rgba(255, 255, 255, .06);
-    background: rgba(255, 255, 255, .02);
+    @include tile(12px);
     color: inherit;
+    font-family: inherit;
     text-align: left;
     cursor: pointer;
-    transition: background .15s ease, border-color .15s ease;
+    transition: background-color var(--plr-hover) ease, border-color var(--plr-hover) ease;
 
-    &:hover { background: rgba(255, 255, 255, .045); }
+    &:hover { background: acc(.07); }
 
+    // the same lit pill as the sidebar's active item
     &.is-active {
-        background: rgba(var(--auth-primary-rgb), .12);
-        border-color: rgba(var(--auth-primary-rgb), .4);
+        background: linear-gradient(180deg, acc(.2) 0%, acc(.08) 100%);
+        border-color: stroke(.22);
 
         &::before {
             content: '';
             position: absolute;
-            left: 0;
+            left: -1px;
             top: 10px;
             bottom: 10px;
             width: 3px;
-            border-radius: 3px;
-            background: var(--auth-primary);
+            border-radius: 0 3px 3px 0;
+            background: var(--plr-accent);
+            box-shadow: 0 0 12px var(--plr-accent);
         }
     }
 }
@@ -89,12 +84,12 @@
     height: 40px;
     border-radius: 11px;
     overflow: hidden;
-    background: #0a1630;
+    background: deep(.5);
     display: grid;
     place-items: center;
 
     img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-    svg { width: 18px; height: 18px; color: #2c3c60; }
+    svg { width: 18px; height: 18px; color: var(--plr-faint); }
 }
 
 .admin-rail-info {
@@ -106,7 +101,7 @@
     display: block;
     font-size: 13px;
     font-weight: 600;
-    color: #eef3ff;
+    color: var(--plr-text);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -117,10 +112,11 @@
     font-family: var(--auth-font-display);
     font-weight: 700;
     font-size: 13px;
+    font-variant-numeric: tabular-nums;
 
-    &.is-strong { color: var(--auth-success); }
-    &.is-review { color: var(--auth-warn); }
-    &.is-low { color: var(--auth-danger); }
+    &.is-strong { color: var(--plr-ok); }
+    &.is-review { color: var(--plr-warn); }
+    &.is-low { color: var(--plr-bad); }
 }
 
 .admin-rail-loading-more {

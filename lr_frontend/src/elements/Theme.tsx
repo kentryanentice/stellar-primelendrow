@@ -1,10 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { Bubbles, Leaf } from 'lucide-react'
-import { useAccent } from '../providers/AccentProvider'
+import ThemeSwitcher from './ThemeSwitcher'
 
 function Header() {
-    const { accent, toggleAccent } = useAccent()
     const { pathname } = useLocation()
     const isLanding = pathname === '/'
     const [scrolled, setScrolled] = useState(false)
@@ -19,11 +17,6 @@ function Header() {
     }, [isLanding])
 
     const logoSrc = '/pictures/primelendrow.webp'
-    const accentButton = (
-        <button className="theme-icon" type="button" aria-label="Toggle accent color" aria-pressed={accent === 'green'} onClick={toggleAccent}>
-            {accent === 'blue' ? <Bubbles aria-hidden="true" /> : <Leaf aria-hidden="true" />}
-        </button>
-    )
 
     return (
         <header className={`site-header${isLanding ? ' site-header--landing' : ''}${isLanding && scrolled ? ' site-header--scrolled' : ''}`}>
@@ -34,7 +27,8 @@ function Header() {
             <nav className="site-header__actions" aria-label="Primary">
                 <Link to="/records" className="site-header__link">Loan records</Link>
                 <Link to="/auth" className="site-header__cta">Get Started</Link>
-                {accentButton}
+                <ThemeSwitcher className="site-header__theme" />
+                <ThemeSwitcher variant="cycle" className="site-header__theme-cycle" />
             </nav>
         </header>
     )

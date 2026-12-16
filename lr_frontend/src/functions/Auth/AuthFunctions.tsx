@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type UIEvent } from 'react'
 import { useToast } from '../../providers/useToast'
 import { useSession } from '../../providers/useSession'
-import { useAccent } from '../../providers/AccentProvider'
 import { loginRequest, loginCodeRequest, loginResendRequest, registerRequest, verifyRequest, resetRequest, resetConfirmRequest } from './requests'
 
 export type Screen = 'login' | 'login-code' | 'register' | 'verify' | 'forgot' | 'reset'
 export type Match = '' | 'ok' | 'bad'
 
 const RESEND_WAIT = 60
+/** Code emails keep the PrimeLendRow blue whichever screen theme is on. */
+const MAIL_THEME = 'blue'
 /** Digits in an emailed code — the engine's CODE_LEN (api::users::shared). */
 const OTP_LENGTH = 9
 const emptyOtp = () => Array<string>(OTP_LENGTH).fill('')
@@ -38,7 +39,6 @@ const pwChecksOf = (pw: string) => [pw.length >= 8, /[A-Z]/.test(pw), /[^A-Za-z0
 export default function useAuthFunctions() {
     const toast = useToast()
     const { setUser, setCsrfToken } = useSession()
-    const { accent } = useAccent()
 
     // "No account yet" from Google lands straight on sign-up.
     const [screen, setScreen] = useState<Screen>(() => (googleErrorInUrl() === 'no_account' ? 'register' : 'login'))
@@ -145,7 +145,7 @@ export default function useAuthFunctions() {
     const handleLogin = async () => {
         setBusy(true)
         try {
-            const result = await loginRequest(login.email, login.password, accent)
+            const result = await loginRequest(login.email, login.password, MAIL_THEME)
             // A browser that hasn't confirmed this account in 7 days enters an emailed code first.
             if ('challenge' in result) {
                 setChallenge(result.challenge)
@@ -192,7 +192,7 @@ export default function useAuthFunctions() {
         if (resendIn || busy || !challenge) return
         setBusy(true)
         try {
-            await loginResendRequest(challenge, accent)
+            await loginResendRequest(challenge, MAIL_THEME)
             setOtp(emptyOtp())
             setResendIn(RESEND_WAIT)
             toast.success('Code resent')
@@ -208,7 +208,7 @@ export default function useAuthFunctions() {
     const handleRegister = async () => {
         setBusy(true)
         try {
-            await registerRequest(reg.name, reg.email, reg.password, accent)
+            await registerRequest(reg.name, reg.email, reg.password, MAIL_THEME)
             setScreen('verify')
             setResendIn(RESEND_WAIT)
             setOtp(emptyOtp())
@@ -238,7 +238,7 @@ export default function useAuthFunctions() {
         if (resendIn || busy) return
         setBusy(true)
         try {
-            await registerRequest(reg.name, reg.email, reg.password, accent)
+            await registerRequest(reg.name, reg.email, reg.password, MAIL_THEME)
             setOtp(emptyOtp())
             setResendIn(RESEND_WAIT)
             toast.success('OTP resent')
@@ -252,7 +252,7 @@ export default function useAuthFunctions() {
     const handleForgot = async () => {
         setBusy(true)
         try {
-            await resetRequest(reset.email, accent)
+            await resetRequest(reset.email, MAIL_THEME)
             setScreen('reset')
             setResendIn(RESEND_WAIT)
             setOtp(emptyOtp())
@@ -283,7 +283,7 @@ export default function useAuthFunctions() {
         if (resendIn || busy) return
         setBusy(true)
         try {
-            await resetRequest(reset.email, accent)
+            await resetRequest(reset.email, MAIL_THEME)
             setOtp(emptyOtp())
             setResendIn(RESEND_WAIT)
             toast.success('Code resent')

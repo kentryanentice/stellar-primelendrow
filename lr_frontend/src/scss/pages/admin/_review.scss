@@ -1,3 +1,5 @@
+@use '../../core/palette' as *;
+
 .admin-review-layout {
     display: flex;
     gap: 20px;
@@ -13,11 +15,8 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    border-radius: 22px;
+    @include card(null, 18px);
     overflow: hidden;
-    background: linear-gradient(180deg, #101d38, #0b1630);
-    border: 1px solid rgba(255, 255, 255, .1);
-    box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .55);
 }
 
 .admin-panel-pad { padding: 20px 24px; }
@@ -25,7 +24,7 @@
 .admin-panel-head {
     position: relative;
     flex-shrink: 0;
-    padding: 20px 24px 0;
+    padding: 22px 24px 0;
 }
 
 /* leaves room on the right for the absolutely-positioned close button so a
@@ -36,11 +35,8 @@
 }
 
 .admin-panel-eyebrow {
+    @include eyebrow;
     display: block;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: .06em;
-    color: var(--color-accent-400);
 }
 
 .admin-panel-name-row {
@@ -54,20 +50,23 @@
 .admin-panel-name-row h2 {
     margin: 0;
     font-family: var(--auth-font-display);
-    font-weight: 600;
-    font-size: 21px;
-    color: #f2f6ff;
+    font-weight: 500;
+    font-size: 22px;
+    color: var(--plr-text-hi);
 }
 
 .admin-panel-type {
     flex-shrink: 0;
-    padding: 4px 12px;
+    display: inline-flex;
+    align-items: center;
+    height: 24px;
+    padding: 0 10px;
     border-radius: 999px;
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 700;
-    color: var(--color-accent-400);
-    border: 1px solid rgba(var(--auth-primary-rgb), .36);
-    background: rgba(var(--auth-primary-rgb), .16);
+    letter-spacing: .04em;
+    color: var(--plr-accent);
+    background: acc(.14);
 }
 
 .admin-panel-close {
@@ -79,22 +78,21 @@
     border-radius: 10px;
     display: grid;
     place-items: center;
-    background: rgba(255, 255, 255, .05);
-    border: 1px solid rgba(255, 255, 255, .1);
-    color: #c9d6f0;
+    background: transparent;
+    border: 1px solid stroke(.16);
+    color: var(--plr-muted);
     cursor: pointer;
-    transition: background .15s ease;
+    transition: background-color var(--plr-hover) ease, color var(--plr-hover) ease;
 
     svg { width: 18px; height: 18px; }
 
-    &:hover { background: rgba(255, 255, 255, .1); }
+    &:hover { background: acc(.1); color: var(--plr-text-hi); }
 }
 
 .admin-panel-accent-line {
-    height: 2px;
+    height: 1px;
     margin-top: 16px;
-    border-radius: 2px;
-    background: linear-gradient(90deg, var(--auth-primary), rgba(var(--auth-primary-rgb), 0));
+    background: linear-gradient(90deg, var(--plr-accent), rgba(var(--plr-accent-rgb), 0));
 }
 
 .admin-panel-scroll {
@@ -124,23 +122,24 @@
     width: 100%;
     min-height: 232px;
     padding: 0;
-    border-radius: 16px;
+    border-radius: 14px;
     overflow: hidden;
-    background: #0a1630;
-    border: 1px solid rgba(255, 255, 255, .1);
+    background: deep(.5);
+    border: 1px solid stroke(.14);
     font: inherit;
     cursor: pointer;
-    transition: border-color .15s ease;
+    transition: border-color var(--plr-hover) ease;
 
     img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
     &:hover {
-        border-color: rgba(var(--auth-primary-rgb), .5);
+        border-color: acc(.6);
         .admin-compare-expand { opacity: 1; }
     }
 }
 
-/* expand-icon affordance on the two clickable comparison photos */
+/* expand-icon affordance on the two clickable comparison photos — on the
+   photo itself, so it stays dark glass in every theme */
 .admin-compare-expand {
     position: absolute;
     right: 10px;
@@ -152,6 +151,7 @@
     place-items: center;
     border-radius: 8px;
     background: rgba(7, 13, 28, .72);
+    -webkit-backdrop-filter: blur(6px);
     backdrop-filter: blur(6px);
     color: #eaf0ff;
     opacity: .8;
@@ -166,7 +166,7 @@
     display: grid;
     place-items: center;
 
-    svg { width: 48px; height: 48px; color: #2c3c60; }
+    svg { width: 48px; height: 48px; color: var(--plr-faint); opacity: .6; }
 }
 
 .admin-compare-tag {
@@ -179,6 +179,7 @@
     padding: 5px 10px;
     border-radius: 999px;
     background: rgba(7, 13, 28, .72);
+    -webkit-backdrop-filter: blur(6px);
     backdrop-filter: blur(6px);
     font-size: 10px;
     font-weight: 700;
@@ -190,7 +191,7 @@
         width: 6px;
         height: 6px;
         border-radius: 50%;
-        background: var(--auth-danger);
+        background: #f08a8a;
     }
 }
 
@@ -219,18 +220,18 @@
     border-radius: 50%;
     display: grid;
     place-items: center;
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05);
+    box-shadow: inset 0 0 0 1px stroke(.1);
 
-    &.is-strong { --ring-color: var(--auth-success); }
-    &.is-review { --ring-color: var(--auth-warn); }
-    &.is-low { --ring-color: var(--auth-danger); }
+    &.is-strong { --ring-color: var(--plr-ok); }
+    &.is-review { --ring-color: var(--plr-warn); }
+    &.is-low { --ring-color: var(--plr-bad); }
 }
 
 .admin-compare-ring-inner {
     width: 104px;
     height: 104px;
     border-radius: 50%;
-    background: #0b1730;
+    background: var(--plr-solid);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -240,39 +241,47 @@
 
 .admin-compare-ring-value {
     font-family: var(--auth-font-display);
-    font-weight: 700;
+    font-weight: 600;
     font-size: 28px;
     line-height: 1;
-    color: #eaf0ff;
+    color: var(--plr-text-hi);
+    font-variant-numeric: tabular-nums;
 }
 
 .admin-compare-ring-label {
-    font-size: 8.5px;
-    letter-spacing: .06em;
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: .1em;
     text-transform: uppercase;
-    color: #8296bd;
+    color: var(--plr-muted);
 }
 
 .admin-verdict {
-    padding: 5px 13px;
+    display: inline-flex;
+    align-items: center;
+    height: 24px;
+    padding: 0 10px;
     border-radius: 999px;
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 700;
+    letter-spacing: .04em;
+    text-transform: uppercase;
 
-    &.is-strong { color: var(--auth-success); background: rgba(60, 196, 90, .14); }
-    &.is-review { color: var(--auth-warn); background: rgba(240, 169, 59, .15); }
-    &.is-low { color: var(--auth-danger); background: rgba(239, 93, 93, .14); }
+    &.is-strong { color: var(--plr-ok); background: ok(.12); }
+    &.is-review { color: var(--plr-warn); background: warn(.14); }
+    &.is-low { color: var(--plr-bad); background: bad(.14); }
 }
 
+/* a drawing of the submitted ID card — its own fixed colours in every theme */
 .admin-compare-id {
     position: relative;
     display: flex;
     flex-direction: column;
-    border-radius: 16px;
+    border-radius: 14px;
     overflow: hidden;
     background: linear-gradient(155deg, #12336b, #0c2149);
     border: 1px solid rgba(120, 170, 255, .28);
-    box-shadow: 0 16px 36px -12px rgba(0, 0, 0, .5);
+    box-shadow: 0 16px 36px -12px shade(.5);
 }
 
 .admin-compare-id-tag {
@@ -285,7 +294,7 @@
     font-size: 9px;
     font-weight: 700;
     letter-spacing: .04em;
-    color: var(--color-accent-400);
+    color: #a3b8f1;
 }
 
 .admin-compare-id-head {
@@ -301,7 +310,7 @@
     height: 26px;
     border-radius: 50%;
     flex-shrink: 0;
-    background: linear-gradient(135deg, var(--auth-warn), #e88b2f);
+    background: linear-gradient(135deg, #e9c27a, #e88b2f);
 }
 
 .admin-compare-id-eyebrow {
@@ -344,7 +353,7 @@
     transition: border-color .15s ease;
 
     &:hover {
-        border-color: rgba(var(--auth-primary-rgb), .6);
+        border-color: rgba(163, 184, 241, .6);
         .admin-compare-expand { opacity: 1; }
     }
 
@@ -393,10 +402,8 @@
 }
 
 .admin-signal {
-    padding: 12px 13px;
-    border-radius: 13px;
-    background: rgba(255, 255, 255, .03);
-    border: 1px solid rgba(255, 255, 255, .07);
+    padding: 12px 14px;
+    @include tile(12px);
 }
 
 .admin-signal-head {
@@ -404,7 +411,7 @@
     align-items: center;
     justify-content: space-between;
 
-    span { font-size: 11px; color: #8296bd; }
+    span { font-size: 12px; color: var(--plr-muted); }
 }
 
 .admin-signal-dot {
@@ -412,20 +419,20 @@
     height: 8px;
     border-radius: 50%;
 
-    &.is-strong { background: var(--auth-success); }
-    &.is-review { background: var(--auth-warn); }
-    &.is-low { background: var(--auth-danger); }
+    &.is-strong { background: var(--plr-ok); box-shadow: 0 0 8px var(--plr-ok); }
+    &.is-review { background: var(--plr-warn); box-shadow: 0 0 8px var(--plr-warn); }
+    &.is-low { background: var(--plr-bad); box-shadow: 0 0 8px var(--plr-bad); }
 }
 
 .admin-signal-value {
     margin: 7px 0 0;
     font-family: var(--auth-font-display);
-    font-weight: 700;
+    font-weight: 600;
     font-size: 16px;
 
-    &.is-strong { color: var(--auth-success); }
-    &.is-review { color: var(--auth-warn); }
-    &.is-low { color: var(--auth-danger); }
+    &.is-strong { color: var(--plr-ok); }
+    &.is-review { color: var(--plr-warn); }
+    &.is-low { color: var(--plr-bad); }
 }
 
 /* ---- details grid ---- */
@@ -433,24 +440,20 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 1px;
-    background: rgba(255, 255, 255, .06);
-    border-radius: 14px;
+    background: stroke(.12);
+    border: 1px solid stroke(.12);
+    border-radius: 12px;
     overflow: hidden;
 
-    > div { padding: 12px 15px; background: #0b1428; }
+    > div { padding: 12px 15px; background: var(--plr-solid); }
 
-    dt {
-        font-size: 10.5px;
-        letter-spacing: .03em;
-        text-transform: uppercase;
-        color: #6a7ca6;
-    }
+    dt { @include label; font-size: 11px; }
 
     dd {
         margin: 5px 0 0;
-        font-size: 13.5px;
+        font-size: 14px;
         font-weight: 500;
-        color: #e6edff;
+        color: var(--plr-text);
         overflow-wrap: anywhere;
     }
 }
@@ -459,8 +462,8 @@
 .admin-panel-actions {
     flex-shrink: 0;
     padding: 16px 24px;
-    border-top: 1px solid rgba(255, 255, 255, .08);
-    background: rgba(7, 13, 28, .5);
+    border-top: 1px solid stroke(.12);
+    background: deep(.24);
 }
 
 .admin-actions-row {
@@ -477,13 +480,15 @@
     align-items: center;
     justify-content: center;
     gap: 9px;
-    padding: 14px;
+    height: 46px;
+    padding: 0 22px;
     border: 0;
-    border-radius: 13px;
-    font-size: 14.5px;
+    border-radius: 999px;
+    font-family: inherit;
+    font-size: 15px;
     font-weight: 700;
     cursor: pointer;
-    transition: transform .15s ease, box-shadow .15s ease, background .15s ease, opacity .15s ease;
+    transition: transform var(--plr-hover) var(--plr-ease), box-shadow var(--plr-hover) ease, background-color var(--plr-hover) ease, opacity var(--plr-hover) ease;
 
     svg { width: 17px; height: 17px; }
 
@@ -491,40 +496,35 @@
 
     /* the approve/reject choice is grouped on the right, sized to its
        content rather than stretched to fill the row */
-    .is-decide & { flex: 0 0 auto; padding: 12px 22px; }
+    .is-decide & { flex: 0 0 auto; height: 44px; padding: 0 22px; }
 }
 
 .admin-btn-approve {
-    background: linear-gradient(135deg, #39c96a, #22a352);
+    background: linear-gradient(180deg, #3fbf80, #24a065);
     color: #fff;
+    box-shadow: 0 8px 20px -6px rgba(36, 160, 101, .5);
 
     &:hover:not(:disabled) {
         transform: translateY(-1px);
-        box-shadow: 0 12px 24px -10px rgba(34, 163, 82, .5);
+        box-shadow: 0 12px 24px -8px rgba(36, 160, 101, .6);
     }
 }
 
 .admin-btn-reject {
-    background: rgba(239, 93, 93, .1);
-    border: 1px solid rgba(239, 93, 93, .4);
-    color: #ff8791;
+    background: bad(.1);
+    border: 1px solid bad(.4);
+    color: var(--plr-bad);
 
-    &:hover:not(:disabled) { background: rgba(239, 93, 93, .18); }
+    &:hover:not(:disabled) { background: bad(.18); }
 }
 
 .admin-btn-ghost {
     flex: 0 0 auto;
-    padding: 12px 20px;
-    border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, .12);
-    background: rgba(255, 255, 255, .05);
-    color: #dbe4fa;
+    @include btn-ghost(44px);
+    padding: 0 20px;
     font-size: 14px;
     font-weight: 600;
-    cursor: pointer;
-    transition: background .15s ease;
 
-    &:hover:not(:disabled) { background: rgba(255, 255, 255, .09); }
     &:disabled { opacity: .55; cursor: default; }
 }
 
@@ -541,22 +541,24 @@
 }
 
 .admin-reject-preset {
-    padding: 8px 13px;
+    height: 34px;
+    padding: 0 14px;
     border-radius: 999px;
+    font-family: inherit;
     font-size: 12.5px;
     font-weight: 600;
     cursor: pointer;
-    background: rgba(255, 255, 255, .04);
-    border: 1px solid rgba(255, 255, 255, .1);
-    color: #b9c6e4;
-    transition: background .15s ease, border-color .15s ease, color .15s ease;
+    background: deep(.24);
+    border: 1px solid stroke(.16);
+    color: var(--plr-text-3);
+    transition: background-color .15s ease, border-color .15s ease, color .15s ease;
 
-    &:hover { background: rgba(255, 255, 255, .07); }
+    &:hover { background: acc(.07); color: var(--plr-text); }
 
     &.is-active {
-        background: rgba(239, 93, 93, .16);
-        border-color: rgba(239, 93, 93, .5);
-        color: #ff8791;
+        background: bad(.14);
+        border-color: bad(.5);
+        color: var(--plr-bad);
     }
 }
 
@@ -566,15 +568,21 @@
     resize: vertical;
     padding: 12px 14px;
     border-radius: 12px;
-    background: rgba(255, 255, 255, .04);
-    border: 1px solid rgba(255, 255, 255, .12);
-    color: #eaf0ff;
-    font-size: 13.5px;
+    background: deep(.35);
+    border: 1px solid stroke(.22);
+    color: var(--plr-text-hi);
+    font-size: 14px;
     line-height: 1.5;
     font-family: inherit;
+    transition: border-color .2s ease, box-shadow .2s ease;
 
-    &::placeholder { color: #5f719a; }
-    &:focus { outline: none; border-color: var(--auth-primary); }
+    &::placeholder { color: text-a(.4); }
+
+    &:focus {
+        outline: none;
+        border-color: color-mix(in srgb, var(--plr-accent) 80%, transparent);
+        box-shadow: 0 0 0 4px color-mix(in srgb, var(--plr-accent) 18%, transparent);
+    }
 }
 
 /* ---------------- approve/reject confirmation modal ---------------- */
@@ -598,7 +606,8 @@
     align-items: center;
     justify-content: center;
     padding: 20px;
-    background: rgba(4, 8, 20, .8);
+    background: var(--plr-dialog-scrim);
+    -webkit-backdrop-filter: blur(6px);
     backdrop-filter: blur(6px);
     animation: admin-confirm-overlay-in .2s ease both;
 }
@@ -608,16 +617,16 @@
     max-width: 420px;
     padding: 24px;
     border-radius: 18px;
-    background: #0b1329;
-    border: 1px solid rgba(255, 255, 255, .1);
-    box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .6);
-    animation: admin-confirm-in .22s cubic-bezier(.2, .7, .2, 1) both;
+    background: var(--plr-pop);
+    border: 1px solid edge(.16);
+    box-shadow: 0 30px 80px -30px shade(.8), inset 0 1px 0 var(--plr-highlight);
+    animation: admin-confirm-in .22s var(--plr-spring) both;
 
     h3 {
         margin: 0 0 8px;
         font-size: 17px;
-        font-weight: 700;
-        color: #eaf0ff;
+        font-weight: 600;
+        color: var(--plr-text-hi);
     }
 
     > p.admin-muted { margin: 0 0 18px; }
@@ -644,6 +653,7 @@
     to   { opacity: 1; transform: scale(1); }
 }
 
+// photos read best on near-black, whichever theme is on
 .admin-lightbox-overlay {
     position: fixed;
     inset: 0;
@@ -652,7 +662,8 @@
     align-items: center;
     justify-content: center;
     padding: 40px;
-    background: rgba(4, 8, 20, .8);
+    background: rgba(4, 8, 20, .82);
+    -webkit-backdrop-filter: blur(6px);
     backdrop-filter: blur(6px);
     animation: admin-lightbox-overlay-in .2s ease both;
 }
@@ -661,7 +672,7 @@
     position: relative;
     width: 100%;
     max-width: 1000px;
-    animation: admin-lightbox-in .25s cubic-bezier(.2, .7, .2, 1) both;
+    animation: admin-lightbox-in .25s var(--plr-spring) both;
 }
 
 .admin-lightbox-close {
@@ -677,7 +688,7 @@
     border: 1px solid rgba(255, 255, 255, .16);
     color: #eaf0ff;
     cursor: pointer;
-    transition: background .15s ease;
+    transition: background-color .15s ease;
 
     svg { width: 18px; height: 18px; }
 

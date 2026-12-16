@@ -83,7 +83,6 @@ function Records() {
 
     return (
         <div className='records'>
-            <img className='records-bg' src='/pictures/hero-bg.png' alt='' />
             <Theme />
             <main className='lending-page'>
                 <header className='lending-head'>

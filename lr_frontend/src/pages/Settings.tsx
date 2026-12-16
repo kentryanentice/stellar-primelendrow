@@ -1,13 +1,13 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-    ShieldCheck, ShieldQuestion, LogOut, Bubbles, Leaf, Monitor,
+    ShieldCheck, ShieldQuestion, LogOut, SunMedium, Monitor,
     BadgeCheck, CircleAlert, Gauge, Hourglass, Check, Clock, X, type LucideIcon,
 } from 'lucide-react'
 
 import { useSession } from '../providers/useSession'
 import { useToast } from '../providers/useToast'
-import { useAccent } from '../providers/AccentProvider'
+import { THEMES, useTheme } from '../providers/useTheme'
 import { useCreditScore, CREDIT_SCORE_MAX } from '../functions/useCreditScore'
 import { CreditScoreSkeleton, IdentityTimelineSkeleton, WalletsCardSkeleton } from '../elements/Settings/Skeleton'
 // Not lazy like WalletsCard: there's no SDK behind either of them, just a
@@ -116,15 +116,9 @@ const verifySteps = (kyc: KycStatus): TimelineStep[] => {
     ]
 }
 
-type AccentKey = 'blue' | 'green'
-const ACCENT_OPTIONS: { key: AccentKey; label: string; icon: LucideIcon }[] = [
-    { key: 'blue', label: 'Ocean', icon: Bubbles },
-    { key: 'green', label: 'Forest', icon: Leaf },
-]
-
 function Settings() {
     const { user, setUser, csrfToken } = useSession()
-    const { accent, setAccent } = useAccent()
+    const { theme, setTheme } = useTheme()
     const { score: creditScore, loading: creditLoading, error: creditError } = useCreditScore()
     const toast = useToast()
     const navigate = useNavigate()
@@ -185,11 +179,6 @@ function Settings() {
         }
     }, [csrfToken, setUser, toast])
 
-    const handleSetAccent = useCallback((key: AccentKey) => {
-        if (key === accent) return
-        setAccent(key)
-    }, [accent, setAccent])
-
     const roleLabel = user ? (ROLE_LABEL[user.role] ?? user.role) : ''
     const avatarBadge = user ? AVATAR_BADGE[user.role] : undefined
     const scoreEligible = user?.role !== 'Pending' && user?.role !== 'Verifying'
@@ -246,29 +235,28 @@ function Settings() {
                     </div>
                 </div>
 
-                {(() => {
-                    const current = ACCENT_OPTIONS.find(opt => opt.key === accent) ?? ACCENT_OPTIONS[0]
-                    const other = ACCENT_OPTIONS.find(opt => opt.key !== accent) ?? ACCENT_OPTIONS[1]
-                    return (
+            </section>
+
+            <section className='settings-card settings-card-appearance'>
+                <div className='settings-card-head'>
+                    <span className='settings-card-icon is-accent'><SunMedium /></span>
+                    <h2>Appearance</h2>
+                </div>
+                <div className='settings-theme-grid' role='radiogroup' aria-label='Theme'>
+                    {THEMES.map(opt => (
                         <button
+                            key={opt.key}
                             type='button'
-                            className={`settings-hero-accent-toggle is-${current.key}`}
-                            role='switch'
-                            aria-checked={current.key === 'green'}
-                            aria-label={`Workspace accent: ${current.label}. Switch to ${other.label}.`}
-                            onClick={() => handleSetAccent(other.key)}
+                            role='radio'
+                            className={`settings-theme-opt${theme === opt.key ? ' is-on' : ''}`}
+                            aria-checked={theme === opt.key}
+                            onClick={() => setTheme(opt.key)}
                         >
-                            {ACCENT_OPTIONS.map(opt => (
-                                <span key={opt.key} className={`settings-hero-accent-label is-${opt.key === ACCENT_OPTIONS[0].key ? 'left' : 'right'}`}>
-                                    {opt.label}
-                                </span>
-                            ))}
-                            <span className='settings-hero-accent-thumb'>
-                                <current.icon aria-hidden='true' />
-                            </span>
+                            <span className={`settings-theme-prev is-${opt.key}`} aria-hidden='true'><i /><b /></span>
+                            <span className='settings-theme-name'>{opt.label}</span>
                         </button>
-                    )
-                })()}
+                    ))}
+                </div>
             </section>
 
             {/*

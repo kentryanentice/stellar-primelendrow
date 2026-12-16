@@ -1,24 +1,11 @@
+@use '../../core/palette' as *;
+
+// sits inside the app shell, so the shell's hex backdrop shows through
 .kyc {
     position: relative;
     min-height: 100vh;
-    padding: 30px 48px 80px;
-    color: #cfd7e6;
-
-    /* fixed instead of sized to .kyc's own box so the sidebar's collapse/expand
-       transition — which resizes this column every frame — never has to
-       repaint this (expensive, multi-layer) background along with it */
-    &::before {
-        content: '';
-        position: fixed;
-        inset: 0;
-        z-index: -1;
-        background:
-            radial-gradient(900px 500px at 15% -10%, rgba(var(--auth-glow-rgb), .16), transparent 60%),
-            repeating-linear-gradient(0deg, rgba(255, 255, 255, .025) 0 1px, transparent 1px 42px),
-            repeating-linear-gradient(60deg, rgba(255, 255, 255, .025) 0 1px, transparent 1px 42px),
-            repeating-linear-gradient(120deg, rgba(255, 255, 255, .025) 0 1px, transparent 1px 42px),
-            var(--auth-brand-grad);
-    }
+    padding: 32px 48px 80px;
+    color: var(--plr-text-2);
 }
 
 .kyc-wrap {
@@ -29,15 +16,17 @@
 .kyc-title {
     margin: 0 0 6px;
     font-family: var(--auth-font-display);
-    font-size: 24px;
-    font-weight: 600;
-    color: #f4f7fb;
+    font-size: 32px;
+    line-height: 40px;
+    font-weight: 500;
+    color: var(--plr-text);
 }
 
 .kyc-lede {
     margin: 0;
-    font-size: 14px;
-    color: #8b98b3;
+    font-size: 15px;
+    line-height: 22px;
+    color: var(--plr-muted);
 }
 
 .kyc-layout {
@@ -54,40 +43,34 @@
 }
 
 .kyc-step-count {
+    @include eyebrow;
     display: flex;
     justify-content: space-between;
     margin: 0 0 10px;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--color-accent-400);
-    letter-spacing: .02em;
 }
 
 .kyc-time-left {
     font-variant-numeric: tabular-nums;
-    color: #cfd7e6;
+    color: var(--plr-text-2);
 }
 
 .kyc-step-title {
     margin: 0 0 18px;
     font-family: var(--auth-font-display);
-    font-size: 25px;
-    font-weight: 600;
-    color: #f4f7fb;
+    font-size: 24px;
+    font-weight: 500;
+    color: var(--plr-text);
 }
 
 .kyc-step-subtitle {
     margin: -10px 0 18px;
     font-size: 14px;
-    color: #8b98b3;
+    color: var(--plr-muted);
     max-width: 520px;
 }
 
 .kyc-card {
-    background: var(--auth-panel-bg);
-    border: 1px solid rgba(255, 255, 255, .08);
-    border-radius: 16px;
-    padding: 28px;
+    @include card(28px, 18px);
 }
 
 .kyc-actions {

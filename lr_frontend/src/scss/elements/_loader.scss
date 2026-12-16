@@ -7,16 +7,16 @@
 	align-items: center;
 	justify-content: center;
 	min-height: 100vh;
-	background: var(--color-bg);
-	transition: background var(--duration-slow) var(--ease-default);
+	background: var(--plr-page);
+	transition: background-color var(--duration-slow) var(--ease-default);
 
 	&::after {
 		content: '';
 		width: 38px;
 		height: 38px;
 		border-radius: 50%;
-		border: 3px solid color-mix(in srgb, var(--color-accent-600), transparent 75%);
-		border-top-color: var(--color-accent-600);
+		border: 3px solid rgba(var(--plr-accent-rgb), .22);
+		border-top-color: var(--plr-accent);
 		animation: loader-spin 0.8s linear infinite;
 	}
 }

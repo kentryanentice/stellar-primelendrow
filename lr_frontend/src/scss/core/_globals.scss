@@ -1,16 +1,19 @@
-/* Registered so the primary gradient's color stops can interpolate on accent
+@use 'tokens';
+@use 'palette' as *;
+
+/* Registered so the primary gradient's color stops can interpolate on a theme
    change — background-image itself is not animatable, so swapping the whole
    gradient snaps. Browsers without @property support fall back to the snap. */
 @property --auth-primary-grad-1 {
 	syntax: '<color>';
 	inherits: true;
-	initial-value: #2f74f5;
+	initial-value: #3f6fea;
 }
 
 @property --auth-primary-grad-2 {
 	syntax: '<color>';
 	inherits: true;
-	initial-value: #1d51d8;
+	initial-value: #2d52d2;
 }
 
 :root {
@@ -55,37 +58,39 @@
 	--font-weight-800: 800;
 	--font-weight-900: 900;
 
-	--color-bg: var(--auth-page-bg);
-	--color-text: #ebf9ff;
+	--color-bg: var(--plr-page);
+	--color-text: var(--plr-text);
 
-	--color-accent-100: #e9fbff;
-	--color-accent-200: #d4f7ff;
-	--color-accent-300: #b8f0fb;
-	--color-accent-400: #9eb9f6;
-	--color-accent-500: #68d9ef;
-	--color-accent-600: #2f74f5;
-	--color-accent-700: #2563eb;
-	--color-accent-800: #1d51d8;
-	--color-accent-900: #0a66a0;
-	--color-accent-1000: #06457b;
-	--color-accent: var(--color-accent-1000);
+	/* Legacy names, now pointing at the theme tokens (core/_tokens.scss) so
+	   anything still reading them follows Blue / Light / Dark. */
+	--color-accent-100: var(--plr-text);
+	--color-accent-200: var(--plr-text);
+	--color-accent-300: var(--plr-accent);
+	--color-accent-400: var(--plr-accent);
+	--color-accent-500: var(--plr-accent);
+	--color-accent-600: var(--plr-primary-1);
+	--color-accent-700: var(--plr-primary-1);
+	--color-accent-800: var(--plr-primary-2);
+	--color-accent-900: var(--plr-primary-2);
+	--color-accent-1000: var(--plr-primary-2);
+	--color-accent: var(--plr-accent);
 
-	--color-highlight: #91e6f5;
-	--color-success: #10b981;
-	--color-danger: #ef4444;
-	--surface-glass: rgba(2, 33, 49, 0.42);
-	--surface-glass-strong: rgba(2, 33, 49, 0.56);
-	--surface-inset: rgba(2, 18, 40, 0.38);
-	--surface-border: rgba(104, 217, 239, 0.16);
-	--surface-border-soft: rgba(104, 217, 239, 0.1);
-	--shadow-raised: 10px 10px 24px rgba(0, 5, 16, 0.72), -8px -8px 20px rgba(104, 217, 239, 0.08);
-	--shadow-soft: 6px 6px 16px rgba(0, 5, 16, 0.64), -5px -5px 14px rgba(104, 217, 239, 0.07);
-	--shadow-pressed: inset 5px 5px 12px rgba(0, 5, 16, 0.76), inset -4px -4px 10px rgba(104, 217, 239, 0.08);
-	--button-shadow-default: 6px 6px 14px rgba(0, 5, 16, 0.7), -4px -4px 12px rgba(104, 217, 239, 0.09), 0 0 0 1px rgba(104, 217, 239, 0.08);
-	--button-shadow-hover: 9px 9px 20px rgba(0, 5, 16, 0.82), -6px -6px 16px rgba(104, 217, 239, 0.13), 0 0 0 1px rgba(104, 217, 239, 0.14);
-	--button-shadow-active: inset 5px 5px 12px rgba(0, 5, 16, 0.8), inset -4px -4px 10px rgba(104, 217, 239, 0.1), 0 0 0 1px rgba(104, 217, 239, 0.1);
-	--text-shadow-light: 0px 2px 6px rgba(255,255,255,0.15);
-	--box-shadow-light: 0px 1px 1px rgba(255,255,255,0.15);
+	--color-highlight: var(--plr-accent);
+	--color-success: var(--plr-ok);
+	--color-danger: var(--plr-bad);
+	--surface-glass: #{glass(.5)};
+	--surface-glass-strong: var(--plr-pop);
+	--surface-inset: #{deep(.35)};
+	--surface-border: #{edge(.16)};
+	--surface-border-soft: #{stroke(.1)};
+	--shadow-raised: var(--plr-card-shadow);
+	--shadow-soft: 0 8px 18px -10px #{shade(.6)};
+	--shadow-pressed: inset 0 1px 2px #{shade(.4)};
+	--button-shadow-default: 0 8px 20px -6px var(--plr-primary-glow);
+	--button-shadow-hover: 0 10px 24px -6px var(--plr-primary-glow);
+	--button-shadow-active: 0 4px 10px -4px var(--plr-primary-glow);
+	--text-shadow-light: none;
+	--box-shadow-light: inset 0 1px 0 var(--plr-highlight);
     /* `all` never matches custom properties, so the gradient stops are listed explicitly */
     --transition: all .3s ease-in-out, --auth-primary-grad-1 .3s ease-in-out, --auth-primary-grad-2 .3s ease-in-out;
 	--animation: all .3s ease-in-out forwards;
@@ -94,108 +99,63 @@
 	--auth-font-display: 'Quicksand', sans-serif;
 	--auth-font-body: 'Quicksand', sans-serif;
 
-	--auth-glow-rgb: 63, 111, 238;
-	--auth-page-bg:
-		radial-gradient(900px 600px at 80% -10%, rgba(var(--auth-glow-rgb), .16), transparent 60%),
-		repeating-linear-gradient(0deg, rgba(255, 255, 255, .025) 0 1px, transparent 1px 42px),
-		repeating-linear-gradient(60deg, rgba(255, 255, 255, .025) 0 1px, transparent 1px 42px),
-		repeating-linear-gradient(120deg, rgba(255, 255, 255, .025) 0 1px, transparent 1px 42px),
-		radial-gradient(120% 90% at 80% 10%, #112c54 0%, #0a1830 45%, #07101f 100%);
-	--auth-brand-grad: linear-gradient(150deg, #0c2148 0%, #0a1730 55%, #081226 100%);
-	--auth-brand-grad-rgb-1: 12, 33, 72;
-	--auth-brand-grad-rgb-2: 10, 23, 48;
-	--auth-brand-grad-rgb-3: 8, 18, 38;
-	--auth-surface-bg: #0c1830;
-	--auth-panel-bg: #111f3a;
-	--auth-card-bg: #ffffff;
+	--auth-glow-rgb: var(--plr-accent-rgb);
+	--auth-page-bg: var(--plr-page);
+	--auth-brand-grad: #{glass(.5)};
+	--auth-brand-grad-rgb-1: var(--plr-glass-rgb);
+	--auth-brand-grad-rgb-2: var(--plr-glass-rgb);
+	--auth-brand-grad-rgb-3: var(--plr-glass-rgb);
+	--auth-surface-bg: var(--plr-solid);
+	--auth-panel-bg: var(--plr-solid);
+	--auth-card-bg: var(--plr-paper);
 
-	--auth-ink: #0a1b36;
-	--auth-ink-strong: #0a1730;
-	--auth-label: #222a3b;
-	--auth-muted: #444e5c;
-	--auth-muted-soft: #38404f;
-	--auth-muted-faint: #606875;
-	--auth-placeholder: #6e7784;
+	/* the sign-in card's form side is paper (white in Blue and Light) */
+	--auth-ink: var(--plr-paper-ink);
+	--auth-ink-strong: var(--plr-paper-ink);
+	--auth-label: var(--plr-paper-ink);
+	--auth-muted: var(--plr-paper-muted);
+	--auth-muted-soft: var(--plr-paper-muted);
+	--auth-muted-faint: var(--plr-paper-muted);
+	--auth-placeholder: var(--plr-paper-muted);
 
-	--auth-field-bg: #fbfcfe;
-	--auth-field-border: #e3e8f0;
-	--auth-line: #eef1f6;
-	--auth-divider: #e7ecf3;
+	--auth-field-bg: var(--plr-paper-field);
+	--auth-field-border: var(--plr-paper-line);
+	--auth-line: var(--plr-paper-line);
+	--auth-divider: var(--plr-paper-line);
 
-	--auth-primary: #2563eb;
-	--auth-primary-rgb: 37, 99, 235;
-	--auth-primary-dark-rgb: 29, 81, 216;
-	--auth-primary-grad-1: #2f74f5;
-	--auth-primary-grad-2: #1d51d8;
+	/* The app-wide accent: periwinkle text/icons and their tints. The sign-in
+	   card re-points these at --plr-paper-link inside its paper side. */
+	--auth-primary: var(--plr-accent);
+	--auth-primary-rgb: var(--plr-accent-rgb);
+	--auth-primary-dark-rgb: 45, 82, 210;
+	--auth-primary-grad-1: var(--plr-primary-1);
+	--auth-primary-grad-2: var(--plr-primary-2);
 	--auth-primary-grad: linear-gradient(180deg, var(--auth-primary-grad-1), var(--auth-primary-grad-2));
-	--auth-primary-ring: 0 0 0 4px rgba(var(--auth-primary-rgb), 0.13);
-	--auth-primary-shadow: 0 12px 26px -10px rgba(var(--auth-primary-dark-rgb), 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-	--auth-primary-shadow-hover: 0 18px 34px -10px rgba(var(--auth-primary-dark-rgb), 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.3);
-	--auth-badge-grad: linear-gradient(180deg, #eef4ff, #dfeaff);
-	--auth-badge-border: #d3e1fb;
-	--auth-primary-tint: #eef3fd;
+	--auth-primary-ring: 0 0 0 4px color-mix(in srgb, var(--plr-accent) 18%, transparent);
+	--auth-primary-shadow: 0 8px 20px -6px var(--plr-primary-glow), inset 0 1px 0 rgba(255, 255, 255, .16);
+	--auth-primary-shadow-hover: 0 10px 24px -6px var(--plr-primary-glow), inset 0 1px 0 rgba(255, 255, 255, .22);
+	--auth-badge-grad: linear-gradient(180deg, var(--plr-paper-2), var(--plr-paper-2));
+	--auth-badge-border: var(--plr-paper-line);
+	--auth-primary-tint: var(--plr-paper-2);
 	--auth-disabled: #aebbcf;
 
 	--auth-pill-bg: #f1f5fc;
 	--auth-pill-border: #e4ebf6;
 	--auth-pill-ink: #1b3a6b;
 
-	/* Reference links — explorer hashes, contract ids, PayPal references — sit
-	   in muted prose on a dark panel, where the raw accent (#2563eb here)
-	   lands around 3.3:1 against a card: technically a link, practically a
-	   smudge, and short of the 4.5:1 these need at 11-13px. Mixing the accent
-	   toward white takes the same hue to roughly 6.4:1 and follows whichever
-	   accent is active, since it resolves against --auth-primary on whatever
-	   element declares it. Global rather than per-page: the lending pages and
-	   the admin loan book both render these, and two different blues for the
-	   same affordance would be worse than one imperfect one. */
-	--lending-link: color-mix(in srgb, var(--auth-primary) 62%, #fff);
-	--lending-link-hover: #eef1f6;
+	/* Reference links — explorer hashes, contract ids, PayPal references —
+	   take the accent, which each theme already tunes to read as text on its
+	   own cards (periwinkle on Blue/Dark, a deep blue on Light). */
+	--lending-link: var(--plr-accent);
+	--lending-link-hover: var(--plr-text-hi);
 
 	--auth-star: #ffc857;
-	--auth-success: #3cc45a;
-	--auth-danger: #ef5d5d;
-	--auth-warn: #f0a93b;
-	--auth-info: #2f74f5;
+	--auth-success: var(--plr-ok);
+	--auth-danger: var(--plr-bad);
+	--auth-warn: var(--plr-warn);
+	--auth-info: var(--plr-accent);
 
-	--auth-radius-card: 28px;
-	--auth-radius-field: 13px;
+	--auth-radius-card: 18px;
+	--auth-radius-field: 12px;
 	--auth-radius-pill: 999px;
-}
-
-/* Alternate accent palette, layered on top of the base dark look, toggled via AccentProvider */
-[data-accent='green'] {
-	--color-accent-100: #e9ffef;
-	--color-accent-200: #d4ffd9;
-	--color-accent-300: #b8fbc8;
-	--color-accent-400: #91f5ab;
-	--color-accent-500: #68ef85;
-	--color-accent-600: #39e96a;
-	--color-accent-700: #20d160;
-	--color-accent-800: #0fc257;
-	--color-accent-900: #0aa04a;
-	--color-accent-1000: #067b3a;
-	--color-accent: var(--color-accent-1000);
-
-	--auth-primary: #20d160;
-	--auth-primary-rgb: 32, 209, 96;
-	--auth-primary-dark-rgb: 15, 194, 87;
-	--auth-primary-grad-1: #39e96a;
-	--auth-primary-grad-2: #0fc257;
-	--auth-badge-grad: linear-gradient(180deg, #eafcf0, #d7f5e0);
-	--auth-badge-border: #c3ecd2;
-	--auth-primary-tint: #e8faee;
-	// --auth-glow-rgb: 57, 233, 106;
-	// --auth-page-bg:
-	// 	radial-gradient(900px 600px at 80% -10%, rgba(var(--auth-glow-rgb), .16), transparent 60%),
-	// 	repeating-linear-gradient(0deg, rgba(255, 255, 255, .025) 0 1px, transparent 1px 42px),
-	// 	repeating-linear-gradient(60deg, rgba(255, 255, 255, .025) 0 1px, transparent 1px 42px),
-	// 	repeating-linear-gradient(120deg, rgba(255, 255, 255, .025) 0 1px, transparent 1px 42px),
-	// 	radial-gradient(120% 90% at 80% 10%, #0f3d28 0%, #0a1f14 45%, #070f0a 100%);
-	// --auth-brand-grad: linear-gradient(150deg, #0c3524 0%, #0a1f14 55%, #08150e 100%);
-	// --auth-brand-grad-rgb-1: 12, 53, 36;
-	// --auth-brand-grad-rgb-2: 10, 31, 20;
-	// --auth-brand-grad-rgb-3: 8, 21, 14;
-	--auth-surface-bg: #0c2418;
-	// --auth-panel-bg: #123522;
 }

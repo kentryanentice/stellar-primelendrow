@@ -1,0 +1,227 @@
+@use 'sass:string';
+
+/* Sass helpers over core/_tokens.scss.
+
+   Each function takes the alpha the design uses in the Blue theme and returns
+   a colour that follows the active theme, e.g. `stroke(.14)` is
+   rgba(190,207,245,.14) in Blue, rgba(41,50,72,.105) in Light and
+   rgba(204,207,213,.119) in Dark — exactly the design's own maps.
+
+   Use with `@use '../../core/palette' as *;` */
+
+@function _family($name, $alpha, $k: $name) {
+	@return string.unquote('rgba(var(--plr-#{$name}-rgb), calc(#{$alpha} * var(--plr-#{$k}-k)))');
+}
+
+/* glass card fill (16,36,52) */
+@function glass($a: .5) { @return _family(glass, $a); }
+/* card edge (110,180,215) */
+@function edge($a: .16) { @return _family(edge, $a); }
+/* hairlines, borders, tracks (190,207,245) */
+@function stroke($a: .14) { @return _family(stroke, $a); }
+/* inner tiles and rows (120,145,215) */
+@function tint($a: .09) { @return _family(tint, $a); }
+/* accent tints (163,184,241) */
+@function acc($a: .16) { @return _family(accent, $a); }
+/* ghost-button and inset fills (20,28,53) */
+@function ink($a: .3) { @return _family(ink, $a); }
+/* inputs and segmented-control wells (10,20,40) */
+@function deep($a: .35) { @return _family(deep, $a); }
+/* shadows (5,9,24) */
+@function shade($a: .4) { @return _family(shade, $a); }
+/* white washes on glass (255,255,255; a soft grey in Light) */
+@function veil($a: .06) { @return _family(veil, $a); }
+/* the page colour at an alpha, for fades into the backdrop */
+@function page($a: .6) { @return _family(page, $a); }
+/* text at an alpha (placeholders, disabled) */
+@function text-a($a: .4) { @return string.unquote('rgba(var(--plr-text-rgb), #{$a})'); }
+/* status tints */
+@function ok($a: .12) { @return _family(ok, $a, status); }
+@function warn($a: .14) { @return _family(warn, $a, status); }
+@function bad($a: .14) { @return _family(bad, $a, status); }
+
+/* ---------- shared pieces ---------- */
+
+/* the glass card every app view is built from */
+@mixin card($pad: 22px, $radius: 18px) {
+	box-sizing: border-box;
+	border-radius: $radius;
+	border: 1px solid edge(.16);
+	background: glass(.5);
+	background-clip: padding-box;
+	-webkit-backdrop-filter: blur(4px) saturate(120%);
+	backdrop-filter: blur(4px) saturate(120%);
+	box-shadow: var(--plr-card-shadow);
+	@if $pad != null { padding: $pad; }
+}
+
+/* a row or tile inside a card */
+@mixin tile($radius: 12px) {
+	border-radius: $radius;
+	border: 1px solid stroke(.14);
+	background: tint(.09);
+	background-clip: padding-box;
+}
+
+/* the blue pill */
+@mixin btn-primary($h: 44px) {
+	position: relative;
+	height: $h;
+	padding: 0 22px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	border: 0;
+	border-radius: 999px;
+	background: var(--plr-primary);
+	color: var(--plr-on-primary);
+	font-family: inherit;
+	font-size: 15px;
+	font-weight: 700;
+	white-space: nowrap;
+	cursor: pointer;
+	box-shadow: 0 8px 20px -6px var(--plr-primary-glow);
+	transition: transform var(--plr-hover) var(--plr-ease), box-shadow var(--plr-hover) ease, opacity var(--plr-hover) ease, filter var(--plr-hover) ease;
+
+	&:not(:disabled):hover {
+		transform: translateY(-1px);
+		filter: brightness(1.06);
+		box-shadow: 0 10px 24px -6px var(--plr-primary-glow);
+	}
+
+	&:not(:disabled):active {
+		transform: translateY(0) scale(.98);
+		transition-duration: var(--plr-press);
+	}
+
+	&:disabled {
+		opacity: .5;
+		cursor: not-allowed;
+		box-shadow: none;
+	}
+}
+
+/* the outlined pill beside it */
+@mixin btn-ghost($h: 44px) {
+	height: $h;
+	padding: 0 22px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	border: 1px solid stroke(.28);
+	border-radius: 999px;
+	background: ink(.3);
+	color: var(--plr-text);
+	font-family: inherit;
+	font-size: 15px;
+	font-weight: 700;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: transform var(--plr-hover) var(--plr-ease), border-color var(--plr-hover) ease, background-color var(--plr-hover) ease, color var(--plr-hover) ease;
+
+	&:not(:disabled):hover {
+		transform: translateY(-1px);
+		border-color: stroke(.6);
+		background-color: ink(.55);
+		color: var(--plr-text-hi);
+	}
+
+	&:not(:disabled):active {
+		transform: translateY(0) scale(.98);
+		transition-duration: var(--plr-press);
+	}
+
+	&:disabled {
+		opacity: .5;
+		cursor: not-allowed;
+	}
+}
+
+/* small uppercase kicker above a heading, in the accent */
+@mixin eyebrow {
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 16px;
+	letter-spacing: .14em;
+	text-transform: uppercase;
+	color: var(--plr-accent);
+}
+
+/* small uppercase label above a figure */
+@mixin label {
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 16px;
+	letter-spacing: .1em;
+	text-transform: uppercase;
+	color: var(--plr-muted);
+}
+
+/* icon square at the head of a card */
+@mixin icon-tile($size: 36px) {
+	flex: none;
+	width: $size;
+	height: $size;
+	display: grid;
+	place-items: center;
+	border-radius: 11px;
+	background: acc(.16);
+	color: var(--plr-accent);
+}
+
+/* text field */
+@mixin field($h: 48px) {
+	height: $h;
+	padding: 0 16px;
+	border-radius: 12px;
+	border: 1px solid stroke(.22);
+	background: deep(.35);
+	color: var(--plr-text-hi);
+	font-family: inherit;
+	font-size: 15px;
+	outline: 0;
+	transition: border-color .2s ease, box-shadow .2s ease;
+
+	&::placeholder { color: text-a(.4); }
+
+	&:focus,
+	&:focus-within {
+		border-color: color-mix(in srgb, var(--plr-accent) 80%, transparent);
+		box-shadow: 0 0 0 4px color-mix(in srgb, var(--plr-accent) 18%, transparent);
+	}
+}
+
+/* segmented control well and its selected segment */
+@mixin seg-well {
+	padding: 4px;
+	border-radius: 12px;
+	border: 1px solid stroke(.12);
+	background: deep(.24);
+}
+
+@mixin seg-on {
+	background: acc(.18);
+	color: var(--plr-text-hi);
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08);
+}
+
+/* the fixed hex backdrop behind every screen. Sized to 100lvh (the *large*
+   viewport, mobile URL bar retracted) so the texture never gaps while the
+   bar animates. */
+@mixin backdrop {
+	content: '';
+	position: fixed;
+	top: 0;
+	left: 0;
+	width: 100%;
+	height: 100vh;
+	height: 100lvh;
+	z-index: 0;
+	pointer-events: none;
+	background: var(--plr-page) var(--plr-bg-img) right top / cover no-repeat;
+	filter: var(--plr-bg-filter);
+	transform: translateZ(0);
+	backface-visibility: hidden;
+}

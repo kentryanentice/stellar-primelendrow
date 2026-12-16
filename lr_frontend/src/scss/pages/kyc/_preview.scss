@@ -10,7 +10,7 @@
     height: 140px;
     border-radius: 12px;
     overflow: hidden;
-    border: 1px solid rgba(255, 255, 255, .1);
+    border: 1px solid var(--plr-line);
     background: var(--auth-surface-bg);
     display: grid;
     place-items: center;
@@ -29,13 +29,13 @@
     margin: 0 0 6px;
     font-size: 15px;
     font-weight: 600;
-    color: #f4f7fb;
+    color: var(--plr-text);
 }
 
 .kyc-preview-sub {
     margin: 0 0 16px;
     font-size: 13px;
-    color: #8b98b3;
+    color: var(--plr-muted);
 
     &--wide { max-width: 300px; }
     &--warn { color: var(--auth-warn); }
