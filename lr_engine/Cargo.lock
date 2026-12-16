@@ -1540,6 +1540,7 @@ version = "0.1.0"
 dependencies = [
  "base45",
  "chrono",
+ "ed25519-dalek",
  "hex",
  "image",
  "minicbor",

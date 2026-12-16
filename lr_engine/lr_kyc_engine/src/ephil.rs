@@ -1,6 +1,7 @@
-//! Printed ePhilID PH1 data is an untrusted extraction source. Account
-//! activation still requires independent authentication of the original image.
+//! PH1 extraction and optional verification against a pinned issuer public key.
+//! A valid signed payload alone does not authenticate the printed photo or holder.
 use crate::Reason;
+use ed25519_dalek::{Signature, VerifyingKey};
 use image::{
     RgbImage,
     imageops::{FilterType, grayscale, resize},
@@ -15,7 +16,7 @@ pub(super) struct Claims {
     pub birth: String,
 }
 
-pub(super) fn read(photo: &RgbImage) -> Result<Claims, Reason> {
+pub(super) fn read(photo: &RgbImage, key: Option<&VerifyingKey>) -> Result<Claims, Reason> {
     let long = photo.width().max(photo.height());
     let mut gray = if long > 1800 {
         grayscale(&resize(
@@ -49,29 +50,73 @@ pub(super) fn read(photo: &RgbImage) -> Result<Claims, Reason> {
             candidate = Some(data.payload);
         }
     }
-    candidate.as_deref().and_then(parse).ok_or(Reason::PaperQr)
+    parse(candidate.as_deref().ok_or(Reason::PaperQr)?, key)
 }
 
 // Parse only the observed, length-delimited PH1 COSE_Sign1 profile. Bound
 // every map and reject duplicate keys. Do not retain the embedded photograph.
-fn parse(bytes: &[u8]) -> Option<Claims> {
+fn envelope(bytes: &[u8]) -> Option<Vec<u8>> {
     if bytes.len() > 4096 {
         return None;
     }
     let cbor = base45::decode(bytes.strip_prefix(b"PH1:")?).ok()?;
-    let mut d = Decoder::new(&cbor);
-    if d.tag().ok()?.as_u64() != 18 || d.array().ok()?? != 4 || d.bytes().ok()? != [0xa1, 1, 0x27] {
+    Some(cbor)
+}
+
+fn parts(cbor: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
+    let mut d = Decoder::new(cbor);
+    if d.tag().ok()?.as_u64() != 18 || d.array().ok()?? != 4 {
         return None;
     }
-    if d.datatype().ok()? != minicbor::data::Type::Map {
+    let protected = d.bytes().ok()?;
+    // The observed profile has exactly one protected header, alg = EdDSA.
+    if protected != [0xa1, 1, 0x27] {
         return None;
     }
-    d.skip().ok()?;
+    // Only ancillary unprotected headers are allowed. Never select a key or
+    // change the algorithm based on untrusted QR contents.
+    let count = d.map().ok()??;
+    if count > 8 {
+        return None;
+    }
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..count {
+        let label = d.i32().ok()?;
+        if matches!(label, 1 | 2) || !seen.insert(label) {
+            return None;
+        }
+        d.skip().ok()?;
+    }
     let payload = d.bytes().ok()?;
     let signature = d.bytes().ok()?;
     if signature.len() != 64 || signature.iter().all(|&b| b == 0) || d.position() != cbor.len() {
         return None;
     }
+    Some((protected, payload, signature))
+}
+
+fn parse(bytes: &[u8], key: Option<&VerifyingKey>) -> Result<Claims, Reason> {
+    let cbor = envelope(bytes).ok_or(Reason::PaperQr)?;
+    let (protected, payload, signature) = parts(&cbor).ok_or(Reason::PaperQr)?;
+    if let Some(key) = key {
+        // RFC 9052 §4.4, COSE_Sign1 with empty external AAD. Preserve the
+        // original byte strings, including the exact encoded claims.
+        let mut signed = minicbor::Encoder::new(Vec::new());
+        signed
+            .array(4)
+            .and_then(|e| e.str("Signature1"))
+            .and_then(|e| e.bytes(protected))
+            .and_then(|e| e.bytes(&[]))
+            .and_then(|e| e.bytes(payload))
+            .map_err(|_| Reason::PaperSignature)?;
+        let sig = Signature::from_slice(signature).map_err(|_| Reason::PaperSignature)?;
+        key.verify_strict(&signed.into_writer(), &sig)
+            .map_err(|_| Reason::PaperSignature)?;
+    }
+    parse_claims(payload).ok_or(Reason::PaperQr)
+}
+
+fn parse_claims(payload: &[u8]) -> Option<Claims> {
     let mut d = Decoder::new(payload);
     let count = d.map().ok()??;
     if count > 12 {
@@ -169,16 +214,35 @@ mod tests {
         packet.extend([0x58, 64]);
         packet.extend([1; 64]);
         let encode = |buf: &[u8]| format!("PH1:{}", base45::encode(buf));
-        let claims = parse(encode(&packet).as_bytes()).unwrap();
+        let claims = parse(encode(&packet).as_bytes(), None).unwrap();
         assert_eq!(claims.last, "EXAMPLE");
         assert_eq!(claims.birth, "1998-08-05");
         for n in 0..packet.len() {
-            assert!(parse(encode(&packet[..n]).as_bytes()).is_none());
+            assert!(parse(encode(&packet[..n]).as_bytes(), None).is_err());
         }
+        use ed25519_dalek::{Signer, SigningKey};
+        let issuer = SigningKey::from_bytes(&[42; 32]);
+        let key = issuer.verifying_key();
+        let checked = |p: &[u8]| parse(encode(p).as_bytes(), Some(&key));
+        assert!(matches!(checked(&packet), Err(Reason::PaperSignature)));
+        // Independently assemble the expected signature input.
+        let mut msg = b"\x84\x6aSignature1\x43\xa1\x01\x27\x40\x58".to_vec();
+        msg.push(payload.len() as u8);
+        msg.extend(payload);
+        let start = packet.len() - 64;
+        packet[start..].copy_from_slice(&issuer.sign(&msg).to_bytes());
+        assert!(checked(&packet).is_ok());
+        let other = SigningKey::from_bytes(&[13; 32]).verifying_key();
+        assert!(matches!(
+            parse(encode(&packet).as_bytes(), Some(&other)),
+            Err(Reason::PaperSignature)
+        ));
+        packet[start - 3] ^= 1;
+        assert!(matches!(checked(&packet), Err(Reason::PaperSignature)));
         packet.push(0);
-        assert!(parse(encode(&packet).as_bytes()).is_none());
-        assert!(parse(b"PH1:%%%").is_none());
-        assert!(parse(b"https://example.invalid").is_none());
-        assert!(parse(&[b'X'; 4097]).is_none());
+        assert!(parse(encode(&packet).as_bytes(), None).is_err());
+        assert!(parse(b"PH1:%%%", None).is_err());
+        assert!(parse(b"https://example.invalid", None).is_err());
+        assert!(parse(&[b'X'; 4097], None).is_err());
     }
 }

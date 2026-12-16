@@ -4,6 +4,10 @@ use image::{
     imageops::{FilterType::Triangle, replace, resize},
 };
 
+mod motion;
+pub(crate) use motion::ReplayWindow;
+pub use motion::{Motion, Pose};
+
 type Point = (f32, f32);
 pub(super) struct Face {
     points: [Point; 5],

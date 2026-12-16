@@ -1,3 +1,4 @@
+pub(super) mod capture;
 use super::{
     evidence::{Attestation, Mode, Outcome, Verifier},
     shared::*,
@@ -32,6 +33,7 @@ struct Receipt {
     mode: Mode,
     attempt: Uuid,
     image_hash: [u8; 32],
+    progress: capture::Progress,
     identity: Identity,
 }
 
@@ -40,8 +42,9 @@ pub struct Scanned {
     paper_ephilid: bool,
     verification_mode: Mode,
     attempt: Uuid,
-    turn: &'static str,
-    poses: [&'static str; 3],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    turn: Option<&'static str>,
+    prompt: Option<lr_kyc_engine::Pose>,
     receipt: String,
     identity: Identity,
     expires_at: i64,
@@ -91,12 +94,21 @@ pub async fn initialize(pool: &PgPool) -> Result<&'static str, &'static str> {
     let dir = std::env::var_os("KYC_MODEL_DIR")
         .map(PathBuf::from)
         .ok_or("Set KYC_MODEL_DIR")?;
-    let engine = tokio::task::spawn_blocking(move || Engine::load(&dir))
+    let mut engine = tokio::task::spawn_blocking(move || Engine::load(&dir))
         .await
         .map_err(|_| "KYC inference worker failed to start")?
         .map_err(
             |_| "Unable to load KYC models. Check KYC_MODEL_DIR and run bash scripts/kyc_models.sh",
         )?;
+    if let Some(key) = std::env::var_os("KYC_EPHILID_PUBLIC_KEY") {
+        let invalid = "KYC_EPHILID_PUBLIC_KEY must be a trusted Ed25519 issuer public key in hex";
+        engine
+            .set_ephil_key(key.to_str().ok_or(invalid)?)
+            .map_err(|_| invalid)?;
+        tracing::info!("Printed ePhilID PH1 signature checks enabled");
+    } else {
+        tracing::warn!("No ePhilID issuer key configured. PH1 fields are extraction only.");
+    }
     let status = match verifier.mode() {
         Mode::Local => {
             "Local KYC checks ready. Wallet testing enabled. Account activation disabled."
@@ -214,7 +226,8 @@ pub async fn scan(
     let (runtime, worker) = reserve()?;
     let left = rand::random();
     let now = Utc::now().timestamp();
-    let attempt = begin(&pool, user, &binding(&headers)?, left, now).await?;
+    let session = binding(&headers)?;
+    let attempt = begin(&pool, user, &session, left, now).await?;
     let result = run(worker, move |engine| {
         let (image, _, _) = decode_image(&input.id_image).map_err(|_| INVALID)?;
         let (identity, paper_ephilid) =
@@ -227,16 +240,19 @@ pub async fn scan(
             mode: runtime.verifier.mode(),
             attempt,
             image_hash: Sha256::digest(&image).into(),
+            progress: capture::Progress::start(
+                runtime.verifier.mode(),
+                Utc::now().timestamp_millis(),
+            ),
             identity,
         };
-        let json = serde_json::to_string(&payload).map_err(|_| UNAVAILABLE)?;
-        let receipt = hex::encode(crypto::seal(&json).map_err(|_| UNAVAILABLE)?);
+        let receipt = payload.seal()?;
         Ok(Ok(Scanned {
             paper_ephilid,
             verification_mode: runtime.verifier.mode(),
             attempt,
-            turn: if left { "left" } else { "right" },
-            poses: runtime.verifier.mode().challenge(left).poses(),
+            turn: (payload.mode == Mode::Signed).then_some(if left { "left" } else { "right" }),
+            prompt: payload.progress.prompt(left),
             receipt,
             identity: payload.identity,
             expires_at: now + 300,
@@ -256,11 +272,7 @@ pub async fn scan(
         Ok(scan) => scan,
         Err(issue) => return Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(issue)).into_response()),
     };
-    let rows=sqlx::query("UPDATE public.kyc_attempts SET state='capture' WHERE id=$1 AND state='scanning' AND expires_at>$2")
-        .bind(attempt).bind(Utc::now().timestamp()).execute(&pool).await.map_err(db)?;
-    if rows.rows_affected() != 1 {
-        return Err(EXPIRED);
-    }
+    capture::publish(&pool, attempt, &session, &result.receipt, true).await?;
     Ok(Json(result).into_response())
 }
 
@@ -274,23 +286,13 @@ pub async fn verify(
     let attestation = input.attestation;
     let id = input.attempt;
     // Consume BEFORE inference. Failed challenges cannot be retried with different frames.
-    let left:bool=sqlx::query_scalar("UPDATE public.kyc_attempts SET state='checking'
-        WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND state='capture' AND expires_at>$4 RETURNING turn_left")
-        .bind(id).bind(user).bind(binding(&headers)?).bind(Utc::now().timestamp())
-        .fetch_optional(&pool).await.map_err(db)?.ok_or(EXPIRED)?;
+    let left = capture::claim(&pool, id, user, &binding(&headers)?, &input.receipt).await?;
     let threshold = runtime.threshold;
     let (identity, document, frames) = run(worker, move |engine| {
-        if input.receipt.len() > 8192 {
-            return Err(INVALID);
-        }
-        let sealed = hex::decode(input.receipt).map_err(|_| INVALID)?;
-        let receipt: Receipt = serde_json::from_str(&crypto::open(&sealed).map_err(|_| INVALID)?)
-            .map_err(|_| INVALID)?;
+        let mode = runtime.verifier.mode();
+        let receipt = Receipt::open(&input.receipt, id, mode)?;
         let (document, _, _) = decode_image(&input.id_image).map_err(|_| INVALID)?;
-        if receipt.mode != runtime.verifier.mode()
-            || receipt.attempt != id
-            || Sha256::digest(&document)[..] != receipt.image_hash
-        {
+        if Sha256::digest(&document)[..] != receipt.image_hash {
             return Err(INVALID);
         }
         if receipt.identity.expiry.as_deref().is_some_and(|date| {
@@ -304,6 +306,7 @@ pub async fn verify(
             .captures
             .map(|frame| decode_image(&frame).map(|v| v.0).map_err(|_| INVALID));
         let frames = [a?, b?, c?];
+        receipt.progress.authorize(mode, &frames)?;
         engine
             .compare(
                 &document,
@@ -357,7 +360,9 @@ pub(super) async fn issue_wallet_challenge(
             let rows = sqlx::query(
                 "UPDATE public.kyc_attempts SET state='verified',doc_type=$2,doc_hash=$3,
                 subject_hash=$4,wallet_nonce=$5,expires_at=$6 WHERE id=$1 AND state='checking'
-                AND expires_at>$7 AND wallet_nonce IS NULL",
+                AND expires_at>$7 AND wallet_nonce IS NULL
+                AND NOT EXISTS (SELECT 1 FROM public.kyc_submissions
+                    WHERE status <> 'rejected' AND (id_number_hash=$3 OR subject_hash=$4))",
             )
             .bind(id)
             .bind(kind)

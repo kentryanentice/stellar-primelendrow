@@ -24,21 +24,17 @@ export default function SelfieStep({ scan, proof, captures, cameraTarget, videoR
         </div>
     )
     if (cameraTarget === 'selfie') {
-        const index = guidance?.index ?? 0
-        const pose = scan.poses[index]
+        const pose = guidance?.pose ?? 'front'
         const Icon = pose === 'left' ? ArrowLeft : pose === 'right' ? ArrowRight : ScanFace
         return (
             <div className='kyc-camera'>
                 <div className='kyc-face-prompt' role='status' aria-atomic='true'>
                     <strong><Icon aria-hidden='true' />{pose === 'front' ? 'Face the camera' : `Turn your head to your ${pose}`}</strong>
-                    <span>{index + 1} of 3 · {guidance?.hint ?? 'Preparing face detection…'}</span>
+                    <span>{guidance?.hint ?? 'Preparing face detection…'}</span>
                 </div>
                 <div className='kyc-camera-frame'>
                     <video ref={videoRef} autoPlay playsInline muted className='kyc-camera-video' />
                     <div className={`kyc-camera-guide${guidance?.holding ? ' kyc-camera-guide--ok' : ''}`} />
-                </div>
-                <div className='kyc-face-progress' aria-hidden='true'>
-                    {scan.poses.map((direction, i) => <span key={direction} className={i < index ? 'done' : i === index ? 'current' : ''} />)}
                 </div>
                 <button type='button' className='kyc-btn-ghost' onClick={closeCamera}>Cancel</button>
             </div>
@@ -47,12 +43,11 @@ export default function SelfieStep({ scan, proof, captures, cameraTarget, videoR
     if (captures.length === 3) return (
         <div className='kyc-camera'>
             <p role='status'>Your photos are ready. Retry when the server is free.</p>
-            <button className='kyc-btn-outline' type='button' onClick={() => openCamera('selfie')}>Start over</button>
         </div>
     )
     return (
         <div className='kyc-camera'>
-            <p>Your camera takes three photos automatically. Our server checks liveness and matches each photo to your ID.</p>
+            <p>Follow the prompts. Our server checks camera frames as you move and compares your face with your ID.</p>
             {scan.verification_mode === 'service' && <p>Our verification provider will also receive your ID and photos.</p>}
             <button type='button' className='kyc-btn-primary' onClick={() => openCamera('selfie')}><Camera /> Start face check</button>
         </div>

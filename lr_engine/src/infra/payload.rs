@@ -211,7 +211,11 @@ pub async fn enforce_payload(cipher: PayloadCipher, req: Request, next: Next) ->
     let (mut parts, body) = req.into_parts();
 
     let body = if parts.headers.get(ENCRYPTED_HEADER).is_some_and(|v| v == "1") {
-        let limit = if matches!(path.as_str(), "/kyc/scan" | "/kyc/verify") { KYC_SUBMIT_SEALED_MAX } else { DEFAULT_SEALED_MAX };
+        let limit = match path.as_str() {
+            "/kyc/scan" | "/kyc/verify" => KYC_SUBMIT_SEALED_MAX,
+            "/kyc/capture" => 3 * 1024 * 1024 + IV_LEN + TAG_LEN,
+            _ => DEFAULT_SEALED_MAX,
+        };
         let Ok(sealed) = to_bytes(body, limit).await else {
             return reject(StatusCode::PAYLOAD_TOO_LARGE, "Payload too large");
         };

@@ -7,7 +7,7 @@ const source = await readFile(new URL('../src/elements/KYC/faceChallenge.ts', im
 const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 })
-const { captureArea, createChallenge, createHold, faceHint, isBrowserPlan } =
+const { captureArea, createMovement, createHold, faceHint, validNext } =
     await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
 
 const portrait = {
@@ -45,32 +45,61 @@ test('a steady pose needs several fresh frames without gaps or loss', () => {
     assert.equal(held(2.2, true), true)
 })
 
-test('capture each requested pose once, finish on front, ignore stale and late frames', () => {
-    for (const sequence of [['left','right','front'], ['right','left','front']]) {
-        const step = createChallenge(sequence)
-        const pictures = []
+test('each prompt needs fresh motion, a stable hold and the last server-accepted anchor', () => {
+    for (const order of [['front','left','right','front'], ['front','right','front','left','front']]) {
+        let previous
         let time = 0
-        let result
-        const feed = direction => {
-            time += 0.2
-            result = step(time, [poses[direction]], () => { pictures.push(direction); return direction })
+        for (const target of order) {
+            const step = createMovement(target, previous)
+            const feed = face => {
+                time += 0.2
+                return step(time, [face], () => 'image-' + time)
+            }
+            if (previous) {
+                const noseX = (poses[target].noseX + 320 + 100 * previous.offset) / 2
+                assert.ok(feed({ ...portrait, noseX }).guidance)
+            }
+            let result
+            for (let i = 0; i < (previous ? 3 : 5); i++) {
+                result = feed(poses[target])
+                assert.equal(step(time, [poses[target]], () => assert.fail()), null)
+            }
+            assert.equal(result.frames.length, 5)
+            assert.equal(new Set(result.frames).size, 5)
+            if (previous) assert.equal(result.frames[0], previous.image)
+            assert.equal(result.frames.at(-1), result.end.image)
+            previous = result.end
+            assert.equal(feed(poses[target]), null)
         }
-        for (let i = 0; i < 4; i++) feed(sequence[1])
-        assert.equal(pictures.length, 0)
-        for (const requested of sequence) {
-            for (let i = 0; i < 3; i++) feed(requested)
-            assert.equal(step(time, [poses[requested]], () => assert.fail()), null)
-        }
-        assert.deepEqual(result.photos, sequence)
-        assert.deepEqual(pictures, sequence)
-        assert.equal(step(time+0.2, [portrait], () => assert.fail()), null)
     }
 })
 
-test('malformed and legacy browser challenges stop before capture', () => {
-    for (const v of [null, [], ['left','left','front'], ['front','left','front'], ['right','left']]) {
-        assert.equal(isBrowserPlan(v), false)
-        assert.throws(() => createChallenge(v))
+test('a snap between stills, repeated frames and lost tracking cannot finish', () => {
+    const step = createMovement('left', { image: 'anchor', offset: 0 })
+    for (let i = 0; i < 5; i++) assert.ok(step(i/10, [poses.left], () => 'no motion').guidance)
+    step(0.6, [{ ...portrait, noseX: 335 }], () => 'motion')
+    step(0.7, [], () => assert.fail())
+    for (let i = 8; i < 14; i++) assert.ok(step(i/10, [poses.left], () => 'lost').guidance)
+    const paused = createMovement('front')
+    for (let i = 0; i < 8; i++) assert.ok(paused(i/10, [portrait], () => 'same').guidance)
+})
+
+test('only a fresh receipt and a valid next prompt can continue camera access', () => {
+    for (const prompts of [
+        ['front','left','right','front'], ['front','right','left','front'],
+        ['front','left','front','right','front'], ['front','right','front','left','front'],
+    ]) {
+        for (let i = 1; i <= prompts.length; i++) {
+            const history = prompts.slice(0,i)
+            const prompt = prompts[i] ?? null
+            assert.equal(validNext(history, 'old', { prompt, receipt: 'new' }), true)
+            assert.equal(validNext(history, 'old', { prompt, receipt: 'old' }), false)
+            assert.equal(validNext(history, 'old', { prompt: history.at(-1), receipt: 'new' }), false)
+            if (i !== prompts.length) assert.equal(validNext(history, 'old', { prompt: null, receipt: 'new' }), false)
+        }
+    }
+    for (const reply of [null, {}, { prompt: 'front' }, { prompt: 'up', receipt: 'new' }]) {
+        assert.equal(validNext(['front'], 'old', reply), false)
     }
 })
 

@@ -1,5 +1,5 @@
 import type { InferenceSession } from 'onnxruntime-web'
-import { captureArea, createChallenge, type Face, type Guidance, type Poses } from './faceChallenge'
+import { captureArea, createMovement, validNext, type Burst, type Face, type Guidance, type Pose, type Prompt } from './faceChallenge'
 
 const size = 640
 const model = '/models/primelendrow/face_detection_yunet_2023mar.onnx'
@@ -62,13 +62,17 @@ function canvas(width: number) {
 }
 
 export async function followPoses(
-    video: HTMLVideoElement, poses: Poses, signal: AbortSignal, update: (g: Guidance) => void,
+    video: HTMLVideoElement, initialReceipt: string, signal: AbortSignal, update: (g: Guidance) => void,
+    send: (receipt: string, frames: Burst) => Promise<Prompt>,
 ) {
-    const check = createChallenge(poses)
+    let receipt = initialReceipt
+    let pose: Pose = 'front'
+    const history: Pose[] = []
+    const photos: string[] = []
+    let check = createMovement(pose)
     loading ??= loadDetector().catch(error => { loading = undefined; throw error })
     const detect = await loading
     signal.throwIfAborted()
-    const frame = canvas(960)
     const preview = canvas(size)
     let last = -1
     let previous = ''
@@ -78,15 +82,26 @@ export async function followPoses(
         if (video.readyState < 2 || video.paused || !video.videoWidth || !video.videoHeight || video.currentTime <= last) continue
         last = video.currentTime
         const crop = captureArea(video.videoWidth, video.videoHeight)
-        frame.drawImage(video, crop.x, crop.y, crop.w, crop.h, 0, 0, 960, 720)
-        preview.drawImage(frame.canvas, 0, 0, size, 480)
+        preview.drawImage(video, crop.x, crop.y, crop.w, crop.h, 0, 0, size, 480)
         const faces = await detect(preview.getImageData(0, 0, size, 480).data)
         signal.throwIfAborted()
         // Encode the frame we measured, even if the live preview has moved on.
-        const result = check(last, faces, () => frame.canvas.toDataURL('image/jpeg', 0.92))
-        if (result?.photos) return result.photos
-        if (result?.guidance) {
-            const key = result.guidance.index + result.guidance.hint
+        const result = check(last, faces, () => preview.canvas.toDataURL('image/jpeg', 0.90))
+        if (result?.frames) {
+            history.push(pose)
+            update({ pose, holding: true, hint: 'Checking…' })
+            const next = await send(receipt, result.frames)
+            signal.throwIfAborted()
+            if (!validNext(history, receipt, next)) throw new Error('Invalid verification response')
+            receipt = next.receipt
+            if (pose !== 'front' || next.prompt === null) photos.push(result.end.image)
+            if (next.prompt === null) return { photos, receipt }
+            pose = next.prompt
+            check = createMovement(pose, result.end)
+            update({ pose, holding: false, hint: 'Move slowly' })
+            previous = ''
+        } else if (result?.guidance) {
+            const key = result.guidance.pose + result.guidance.hint
             if (previous !== key) update(result.guidance)
             previous = key
         }
