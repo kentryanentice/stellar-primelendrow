@@ -37,18 +37,21 @@ Amounts are whole centavos, matching the engine's `BIGINT`.
 ## Test
 
 ```sh
-cargo test
+cargo test --locked
 ```
 
 Tests live in `src/test.rs` (kept out of `lib.rs`).
 
 ## Build & deploy (testnet)
 
-Requires the [stellar CLI](https://developers.stellar.org/docs/tools/cli):
+Run from this contract's directory with [Stellar CLI 30](../README.md).
 
 ```sh
 rustup target add wasm32v1-none
-stellar contract build
+bash ../install-stellar-cli.sh
+export PATH="$PWD/../target/stellar-cli/bin:$PATH"
+stellar contract build --locked
+LR_CONTRACT_WASM=target/wasm32v1-none/release/deposit_registry.wasm cargo test --locked
 
 # reuse the engine's admin identity (same account that owns the vault)
 stellar contract deploy \

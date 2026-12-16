@@ -1,0 +1,27 @@
+[package]
+name = "credit-identity-registry"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "lib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = "30"
+
+[dev-dependencies]
+soroban-sdk = { version = "30", features = ["testutils"] }
+ed25519-dalek = "3"
+sha2 = "0.11"
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+debug = 0
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
+codegen-units = 1
+lto = true

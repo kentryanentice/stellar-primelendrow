@@ -46,8 +46,9 @@ so the records never disagree with each other.
 | `lr_frontend` | The web app ("the window") — renders state, runs KYC capture, signs Stellar transactions | React 19, Vite, TypeScript (React Compiler), SCSS |
 | `lr_engine` | The backend ("the brain") — all business rules, money math, and persistence | Rust, Axum, SQLx → PostgreSQL |
 | `lr_api` | MongoDB Atlas port of the identity/auth + KYC layer (same design, document store) | Rust, Axum, MongoDB |
-| `lr_contracts/collateral_vault` | Soroban contract holding XLM collateral, keyed by loan id | Rust, `soroban-sdk` 27 |
-| `lr_contracts/{deposit,loan,payment}_registry` | Soroban contracts recording deposits, loans, and payments on-chain — tamper-evident mirrors of the ledger | Rust, `soroban-sdk` 27 |
+| `lr_contracts/collateral_vault` | Soroban contract holding XLM collateral, keyed by loan id | Rust, `soroban-sdk` 30 |
+| `lr_contracts/credit_identity_registry` | Standalone borrower verification registry with service authorization and time-limited verification | Rust, `soroban-sdk` 30 |
+| `lr_contracts/{deposit,loan,payment}_registry` | Soroban contracts recording deposits, loans, and payments on-chain — tamper-evident mirrors of the ledger | Rust, `soroban-sdk` 30 |
 | `lr-mailer` | Edge Worker that sends transactional email (OTP, resets) via Resend | Cloudflare Worker, TypeScript |
 | `lr-cdn` | Edge Worker proxying Supabase Storage for private ID photos with caching | Cloudflare Worker, TypeScript |
 
@@ -73,8 +74,9 @@ lr_engine/       Rust engine — the primary backend
   src/infra/       database, storage, mailer client, price oracle, crypto helpers
   src/migrations/  the SQL schema, 001 … 055 (applied in order)
 lr_api/          Rust engine — MongoDB Atlas port of the auth + KYC layer
-lr_contracts/    Soroban contracts (soroban-sdk 27):
+lr_contracts/    Soroban contracts (soroban-sdk 30):
   collateral_vault    XLM collateral custody (lock / release / seize)
+  credit_identity_registry    borrower verification and renewal
   deposit_registry    on-chain deposit records (badged lots)
   loan_registry       on-chain loan records (status lifecycle)
   payment_registry    on-chain repayment records (append-only)
@@ -385,6 +387,12 @@ Horizon; every movement does now.
 
 ### 5.10 On-chain record registries & anchoring → [Code and scope](README.md#code-and-scope)
 
+The standalone [Credit Identity Registry](lr_contracts/credit_identity_registry/README.md)
+accepts service-authorized verification results for a stable 32-byte member digest.
+It derives verification status from ledger time and preserves the reference through
+renewals. Engine submission, wallet mapping and lending checks are pending integration.
+The current loan registry still uses 16-byte borrower IDs.
+
 Beyond the vault's custody role, three Soroban **record registries** mirror the
 engine's ledger tables on-chain, so the life of every deposit, loan, and payment
 is auditable on a ledger nobody can rewrite:
@@ -509,9 +517,10 @@ for the public preview, full private build and isolated database tests.
   `001`–`055` in `src/migrations/`.
 - **`lr_api`** — the same auth/KYC layer against **MongoDB Atlas**, for
   document-store deployments.
-- **Contracts** — the four Soroban contracts (`collateral_vault` and the
-  deposit/loan/payment registries) compiled to Wasm with `soroban-sdk` 27 and
-  deployed to Soroban; each is admin-owned by the engine's own Stellar account.
+- **Contracts** — the vault and four registries use `soroban-sdk` 30.
+  [Build instructions](lr_contracts/README.md) use Stellar CLI 30.1.0 to
+  finalize the WASM and run each suite against the compiled contract.
+  Updating the source and lockfiles leaves existing deployments unchanged.
 - **Edge Workers** — `lr-mailer` and `lr-cdn` deployed with Wrangler, each bound
   to its own custom domain so it can only ever serve its intended Worker.
 

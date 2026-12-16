@@ -1,12 +1,25 @@
 #![cfg(test)]
 
+extern crate std;
+
 use super::*;
 use soroban_sdk::{testutils::Address as _, BytesN, Env};
+
+// Exercise the release binary in CI and the native contract by default.
+fn register(env: &Env) -> Address {
+    match std::env::var_os("LR_CONTRACT_WASM") {
+        Some(path) => {
+            let wasm = std::fs::read(path).expect("read the contract WASM");
+            env.register(wasm.as_slice(), ())
+        }
+        None => env.register(LoanRegistry, ()),
+    }
+}
 
 fn setup(env: &Env) -> LoanRegistryClient<'_> {
     env.mock_all_auths();
     let admin = Address::generate(env);
-    let contract_id = env.register(LoanRegistry, ());
+    let contract_id = register(env);
     let registry = LoanRegistryClient::new(env, &contract_id);
     registry.initialize(&admin);
     registry
@@ -144,7 +157,7 @@ fn writes_require_admin_auth() {
     let env = Env::default();
     env.mock_all_auths();
     let admin = Address::generate(&env);
-    let contract_id = env.register(LoanRegistry, ());
+    let contract_id = register(&env);
     let reg = LoanRegistryClient::new(&env, &contract_id);
     reg.initialize(&admin);
 

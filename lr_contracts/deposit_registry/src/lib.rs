@@ -85,7 +85,8 @@ pub struct DepositRecorded {
     pub amount: i128,
 }
 
-#[contractevent]
+// Keep the explicit void backing_loan field that SDK 27 emitted on release.
+#[contractevent(sparse = false)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BadgeChanged {
     #[topic]

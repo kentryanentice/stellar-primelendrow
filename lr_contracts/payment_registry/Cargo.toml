@@ -9,10 +9,10 @@ crate-type = ["cdylib", "lib"]
 doctest = false
 
 [dependencies]
-soroban-sdk = "27"
+soroban-sdk = "30"
 
 [dev-dependencies]
-soroban-sdk = { version = "27", features = ["testutils"] }
+soroban-sdk = { version = "30", features = ["testutils"] }
 
 # Standard Soroban release profile: tiny, deterministic wasm with overflow
 # checks kept ON — this registry authenticates money records, a silent wrap

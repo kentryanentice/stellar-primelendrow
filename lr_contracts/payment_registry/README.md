@@ -38,7 +38,7 @@ entries per transaction and verifies every stored field and signed envelope.
 ## Test
 
 ```sh
-cargo test
+cargo test --locked
 ```
 
 Tests live in `src/test.rs` (kept out of `lib.rs`).
@@ -47,7 +47,10 @@ Tests live in `src/test.rs` (kept out of `lib.rs`).
 
 ```sh
 rustup target add wasm32v1-none
-stellar contract build
+bash ../install-stellar-cli.sh
+export PATH="$PWD/../target/stellar-cli/bin:$PATH"
+stellar contract build --locked
+LR_CONTRACT_WASM=target/wasm32v1-none/release/payment_registry.wasm cargo test --locked
 stellar contract deploy \
   --wasm target/wasm32v1-none/release/payment_registry.wasm \
   --source lr-admin --network testnet

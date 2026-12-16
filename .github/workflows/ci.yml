@@ -26,6 +26,7 @@ jobs:
       matrix:
         contract:
           - collateral_vault
+          - credit_identity_registry
           - deposit_registry
           - loan_registry
           - payment_registry
@@ -53,7 +54,7 @@ jobs:
       # correctness load instead.
       #
       # Three lints are waived rather than fixed, and only these three. They
-      # account for every clippy warning the four contracts produce — 53 of
+      # account for every clippy warning the four original contracts produce — 53 of
       # them, none a defect:
       #
       #   inconsistent_digit_grouping     35x  `35333` vs `35_333` in test
@@ -68,7 +69,7 @@ jobs:
       # of these three still fails the build.
       - name: Clippy
         run: |
-          cargo clippy --all-targets -- -D warnings \
+          cargo clippy --locked --all-targets -- -D warnings \
             -A clippy::inconsistent_digit_grouping \
             -A clippy::doc_overindented_list_items \
             -A clippy::needless_borrows_for_generic_args
@@ -77,11 +78,17 @@ jobs:
       - name: Test
         run: cargo test --locked
 
-      # What `stellar contract build` wraps, without paying to install the CLI.
-      # The release profile in each manifest keeps overflow checks ON: these
-      # contracts hold user funds and a silent wrap is not acceptable.
+      # SDK 30 requires the CLI to finalize the contract specification.
+      - name: Install project-local Stellar CLI
+        run: bash ../install-stellar-cli.sh
+
       - name: Build wasm
-        run: cargo build --locked --release --target wasm32v1-none
+        run: ../target/stellar-cli/bin/stellar contract build --locked
+
+      - name: Test compiled wasm
+        env:
+          LR_CONTRACT_WASM: target/wasm32v1-none/release/${{ matrix.contract }}.wasm
+        run: cargo test --locked
 
   engine:
     name: engine
