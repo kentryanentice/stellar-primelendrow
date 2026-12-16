@@ -1,5 +1,6 @@
 import BrandPanel from '../elements/Auth/BrandPanel'
 import ForgotScreen from '../elements/Auth/ForgotScreen'
+import LoginCodeScreen from '../elements/Auth/LoginCodeScreen'
 import LoginScreen from '../elements/Auth/LoginScreen'
 import RegisterScreen from '../elements/Auth/RegisterScreen'
 import ResetScreen from '../elements/Auth/ResetScreen'
@@ -18,6 +19,7 @@ function Auth() {
                 <div className='auth-panel'>
                     <form onSubmit={submit}>
                         {screen === 'login' && <LoginScreen {...auth} />}
+                        {screen === 'login-code' && <LoginCodeScreen {...auth} />}
                         {screen === 'register' && <RegisterScreen {...auth} />}
                         {screen === 'verify' && <VerifyScreen {...auth} />}
                         {screen === 'forgot' && <ForgotScreen {...auth} />}

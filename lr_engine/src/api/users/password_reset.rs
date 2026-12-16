@@ -2,14 +2,18 @@ use argon2::{
     Algorithm, Argon2, Params, PasswordHasher, Version,
     password_hash::{SaltString, rand_core::OsRng},
 };
-use axum::{Extension, Json, http::StatusCode};
+use axum::{
+    Extension, Json,
+    http::{HeaderMap, StatusCode, header::SET_COOKIE},
+};
 use chrono::Utc;
 use serde::Deserialize;
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use super::shared::{
     E, MessageResponse, count_code_request, hash_code, hash_permit, is_code, is_strong_password,
-    is_valid_email, new_code, normalize_mail_theme, verify_code,
+    is_valid_email, new_code, normalize_mail_theme, trust_browser, verify_code,
 };
 use crate::api::mailer;
 use crate::api::verified::Verified;
@@ -138,7 +142,7 @@ pub async fn request(
     // recovers with the resend button.
     let email = p.email.clone();
     tokio::spawn(async move {
-        if let Err(e) = mailer::send_code(&email, &code, theme).await {
+        if let Err(e) = mailer::send_code(&email, &code, theme, "password_reset").await {
             tracing::error!("mailer: {e}");
         }
     });
@@ -153,10 +157,16 @@ pub async fn request(
 }
 
 /// POST /auth/password-reset/confirm
+///
+/// A new password also ends every browser's trust (api::users::login_code)
+/// and any login waiting on a sign-in code: the old password may be exactly
+/// what someone else had. Only the browser that just entered the reset code —
+/// which proved the inbox — stays trusted.
 pub async fn confirm(
     Extension(pool): Extension<PgPool>,
+    request_headers: HeaderMap,
     Verified(msg, _): Verified,
-) -> Result<(StatusCode, Json<MessageResponse>), E> {
+) -> Result<(StatusCode, HeaderMap, Json<MessageResponse>), E> {
     let mut p: ConfirmInput = serde_json::from_slice(&msg)
         .map_err(|_| (StatusCode::BAD_REQUEST, "Invalid payload JSON"))?;
     p.email = p.email.trim().to_ascii_lowercase();
@@ -289,14 +299,40 @@ pub async fn confirm(
     .await
     .ok();
 
+    let failed = |e: sqlx::Error| {
+        tracing::error!("DB: {e}");
+        (StatusCode::INTERNAL_SERVER_ERROR, "Reset failed")
+    };
+    let user_id: Uuid = sqlx::query_scalar("SELECT id FROM public.users WHERE email = $1")
+        .bind(&p.email)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(failed)?;
+    sqlx::query("DELETE FROM public.trusted_browsers WHERE user_id = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(failed)?;
+    sqlx::query("DELETE FROM public.login_challenges WHERE user_id = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(failed)?;
+    let browser = trust_browser(&mut tx, &request_headers, user_id, now)
+        .await
+        .map_err(failed)?;
+
     tx.commit().await.map_err(|e| {
         tracing::error!("DB: {e}");
         (StatusCode::INTERNAL_SERVER_ERROR, "Reset failed")
     })?;
 
     tracing::info!(email = %p.email, "password reset successful");
+    let mut headers = HeaderMap::new();
+    headers.append(SET_COOKIE, browser);
     Ok((
         StatusCode::OK,
+        headers,
         Json(MessageResponse {
             message: "Password updated",
         }),
