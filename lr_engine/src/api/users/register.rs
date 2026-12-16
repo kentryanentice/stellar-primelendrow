@@ -249,7 +249,7 @@ pub async fn register(
     // the resend button.
     let email = p.email.clone();
     tokio::spawn(async move {
-        if let Err(e) = mailer::send_code(&email, &code, theme).await {
+        if let Err(e) = mailer::send_code(&email, &code, theme, "register").await {
             tracing::error!("mailer: {e}");
         }
     });

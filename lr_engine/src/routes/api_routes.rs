@@ -26,6 +26,7 @@ const KYC_BODY_LIMIT: usize = 24 * 1024 * 1024;
 /// see its construction in `engine.rs` for the rationale and numbers.
 pub fn routes(mail_limiter: RateLimiter) -> Router {
     let register_limiter = mail_limiter.clone();
+    let login_code_limiter = mail_limiter.clone();
     let reset_limiter = mail_limiter;
     let api = Router::new()
         .route(
@@ -43,6 +44,22 @@ pub fn routes(mail_limiter: RateLimiter) -> Router {
         .route(
             "/auth/login",
             post(users::login).layer(DefaultBodyLimit::max(AUTH_BODY_LIMIT)),
+        )
+        // The sign-in code an untrusted browser enters after its password
+        // (see `users::login_code`). Resending emails, so it gets the mail
+        // limiter; the first code is sent by /auth/login itself, and only
+        // after a correct password.
+        .route(
+            "/auth/login/verify",
+            post(users::login_code_verify).layer(DefaultBodyLimit::max(AUTH_BODY_LIMIT)),
+        )
+        .route(
+            "/auth/login/resend",
+            post(users::login_code_resend)
+                .route_layer(middleware::from_fn(move |req, next| {
+                    enforce_rate_limit(login_code_limiter.clone(), req, next)
+                }))
+                .layer(DefaultBodyLimit::max(AUTH_BODY_LIMIT)),
         )
         .route("/auth/session", get(users::session_handler))
         .route("/auth/logout", post(users::logout))

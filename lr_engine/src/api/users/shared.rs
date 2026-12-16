@@ -3,8 +3,8 @@ use chrono::Utc;
 use hmac::{Hmac, Mac};
 use rand::RngExt;
 use serde::Serialize;
-use sha2::Sha256;
-use sqlx::PgPool;
+use sha2::{Digest, Sha256};
+use sqlx::{PgConnection, PgPool};
 use std::sync::OnceLock;
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
@@ -203,6 +203,94 @@ pub fn csrf_cookie(token: &str) -> HeaderValue {
         cookie_security_attrs(),
     ))
     .expect("valid cookie value")
+}
+
+/// How long a browser stays trusted for an account after it enters a sign-in
+/// code (or proves the inbox by signing up or resetting the password). After
+/// that, the next password login on that browser asks for a code again.
+pub const BROWSER_TRUST_SECS: i64 = 7 * 86_400;
+
+/// The browser cookie outlives any one trust period, so a browser keeps the
+/// same identity from one 7-day period to the next. 400 days is the longest
+/// browsers keep a cookie.
+const BROWSER_COOKIE_MAX_AGE: i64 = 400 * 86_400;
+
+pub fn browser_cookie_name() -> &'static str {
+    if insecure_dev() { "browser" } else { "__Host-browser" }
+}
+
+/// Names the browser, nothing more: a random token whose hash keys
+/// `trusted_browsers`. HttpOnly, host-only and Secure like the session cookie,
+/// so neither page scripts nor a subdomain can read or plant it.
+pub fn browser_cookie(token: &str) -> HeaderValue {
+    HeaderValue::from_str(&format!(
+        "{}={token}; HttpOnly; {}; Path=/; Max-Age={BROWSER_COOKIE_MAX_AGE}",
+        browser_cookie_name(),
+        cookie_security_attrs(),
+    ))
+    .expect("valid cookie value")
+}
+
+/// The browser's token, if its cookie holds one this engine could have issued.
+fn browser_token(headers: &HeaderMap) -> Option<String> {
+    extract_cookie_value(headers, browser_cookie_name())
+        .filter(|t| t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// 32 random bytes as hex: browser tokens and sign-in challenge tokens.
+pub fn new_token() -> String {
+    hex::encode(rand::random::<[u8; 32]>())
+}
+
+/// What is stored for a token: its SHA-256, so the table alone is no use.
+pub fn token_hash(token: &str) -> String {
+    hex::encode(Sha256::digest(token.as_bytes()))
+}
+
+/// Whether this browser proved `user_id`'s inbox within the last 7 days.
+pub async fn browser_is_trusted(
+    pool: &PgPool,
+    headers: &HeaderMap,
+    user_id: Uuid,
+    now: i64,
+) -> Result<bool, sqlx::Error> {
+    let Some(token) = browser_token(headers) else {
+        return Ok(false);
+    };
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM public.trusted_browsers
+          WHERE token_hash = $1 AND user_id = $2 AND expires_at > $3)",
+    )
+    .bind(token_hash(&token))
+    .bind(user_id)
+    .bind(now)
+    .fetch_one(pool)
+    .await
+}
+
+/// Trusts this browser for `user_id` for the next 7 days, and returns the
+/// cookie to set: the browser's own token if it already has one, a new one if
+/// not. Called only once the browser has shown it can read the inbox.
+pub async fn trust_browser(
+    conn: &mut PgConnection,
+    headers: &HeaderMap,
+    user_id: Uuid,
+    now: i64,
+) -> Result<HeaderValue, sqlx::Error> {
+    let token = browser_token(headers).unwrap_or_else(new_token);
+    sqlx::query(
+        "INSERT INTO public.trusted_browsers (token_hash, user_id, confirmed_at, expires_at)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (token_hash, user_id) DO UPDATE
+            SET confirmed_at = EXCLUDED.confirmed_at, expires_at = EXCLUDED.expires_at",
+    )
+    .bind(token_hash(&token))
+    .bind(user_id)
+    .bind(now)
+    .bind(now + BROWSER_TRUST_SECS)
+    .execute(conn)
+    .await?;
+    Ok(browser_cookie(&token))
 }
 
 /// Ties a Google sign-in attempt to the browser that started it: the callback

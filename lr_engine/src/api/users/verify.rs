@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::shared::{
     E, SESSION_MAX_AGE, UserResponse, clear_legacy_domain_csrf_cookie, csrf_cookie, is_code,
-    new_csrf_token, session_cookie, verify_code,
+    new_csrf_token, session_cookie, trust_browser, verify_code,
 };
 use crate::api::verified::Verified;
 
@@ -21,6 +21,7 @@ struct VerifyInput {
 
 pub async fn verify(
     Extension(pool): Extension<PgPool>,
+    request_headers: HeaderMap,
     Verified(msg, _): Verified,
 ) -> Result<(StatusCode, HeaderMap, Json<UserResponse>), E> {
     let mut p: VerifyInput =
@@ -210,6 +211,15 @@ pub async fn verify(
         (StatusCode::INTERNAL_SERVER_ERROR, "Session creation failed")
     })?;
 
+    // The code just proved this browser can read the inbox, so the first
+    // login from it doesn't ask for another one (api::users::login_code).
+    let browser = trust_browser(&mut tx, &request_headers, user_id, now)
+        .await
+        .map_err(|e| {
+            tracing::error!("DB trust browser: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "Account creation failed")
+        })?;
+
     tx.commit().await.map_err(|e| {
         tracing::error!("DB: {e}");
         (StatusCode::INTERNAL_SERVER_ERROR, "Account creation failed")
@@ -218,6 +228,7 @@ pub async fn verify(
     tracing::info!(email = %p.email, %user_id, "user registered");
 
     let mut headers = HeaderMap::new();
+    headers.append(SET_COOKIE, browser);
     let csrf_token = new_csrf_token();
     headers.append(SET_COOKIE, session_cookie(session_id));
     headers.append(SET_COOKIE, csrf_cookie(&csrf_token));

@@ -6,15 +6,19 @@ use axum::{
     Extension, Json,
     extract::ConnectInfo,
     http::{HeaderMap, HeaderValue, StatusCode, header::SET_COOKIE},
+    response::{IntoResponse, Response},
 };
 use chrono::Utc;
 use serde::Deserialize;
 use sqlx::PgPool;
 use std::net::SocketAddr;
+use uuid::Uuid;
 
+use super::login_code;
 use super::shared::{
-    E, MAX_PASSWORD_LEN, SESSION_MAX_AGE, UserResponse, clear_legacy_domain_csrf_cookie,
-    csrf_cookie, hash_permit, is_valid_email, new_csrf_token, session_cookie,
+    E, MAX_PASSWORD_LEN, SESSION_MAX_AGE, UserResponse, browser_is_trusted,
+    clear_legacy_domain_csrf_cookie, csrf_cookie, hash_permit, is_valid_email, new_csrf_token,
+    normalize_mail_theme, session_cookie,
 };
 use crate::api::verified::Verified;
 use crate::infra::{login_guard, rate};
@@ -31,14 +35,25 @@ const LOCKOUT_SECONDS: i64 = 15 * 60;
 struct LoginInput {
     email: String,
     password: String,
+    /// The frontend's accent, for the sign-in code email; see
+    /// `normalize_mail_theme`.
+    #[serde(default)]
+    theme: Option<String>,
 }
 
+/// POST /auth/login
+///
+/// A correct password signs the member in only on a browser that has proved
+/// the account's inbox in the last 7 days. Anywhere else it answers 202 with
+/// a challenge and emails a sign-in code, and `login_code::verify` finishes
+/// the sign-in. A wrong password answers exactly as before, so the code step
+/// says nothing about which emails have accounts.
 pub async fn login(
     Extension(pool): Extension<PgPool>,
     connect_info: ConnectInfo<SocketAddr>,
     request_headers: HeaderMap,
     Verified(msg, _): Verified,
-) -> Result<(StatusCode, HeaderMap, Json<UserResponse>), E> {
+) -> Result<Response, E> {
     let mut p: LoginInput =
         serde_json::from_slice(&msg).map_err(|_| (StatusCode::BAD_REQUEST, "Invalid payload"))?;
     p.email = p.email.trim().to_ascii_lowercase();
@@ -146,43 +161,69 @@ pub async fn login(
         .await;
     }
 
-    let _ = sqlx::query!(
-        "DELETE FROM public.sessions WHERE user_id = $1 OR expires_at <= $2",
-        row.id,
-        now
-    )
-    .execute(&pool)
-    .await;
-
-    let session_id = uuid::Uuid::new_v4();
-    sqlx::query!(
-        "INSERT INTO public.sessions (id, user_id, created_at, expires_at) VALUES ($1, $2, $3, $4)",
-        session_id,
-        row.id,
-        now,
-        now + SESSION_MAX_AGE
-    )
-    .execute(&pool)
-    .await
-    .map_err(|e| {
-        tracing::error!("DB: {e}");
-        (StatusCode::INTERNAL_SERVER_ERROR, "Session creation failed")
-    })?;
-
-    tracing::info!(email = %p.email, user_id = %row.id, "user logged in");
-
-    // separate runtime-checked query (not folded into the query! above) so
-    // this needs no offline sqlx-data regeneration — display-only field
-    let created_at: i64 = sqlx::query_scalar("SELECT created_at FROM public.users WHERE id = $1")
-        .bind(row.id)
-        .fetch_one(&pool)
+    // The password is right. A browser that hasn't proved this account's
+    // inbox in the last 7 days gets a code first — the same rule for every
+    // role, Admin included.
+    let trusted = browser_is_trusted(&pool, &request_headers, row.id, now)
         .await
         .map_err(|e| {
-            tracing::error!("DB user created_at: {e}");
+            tracing::error!("DB trusted browser: {e}");
             (StatusCode::INTERNAL_SERVER_ERROR, "Login failed")
         })?;
+    if !trusted {
+        let theme = normalize_mail_theme(p.theme.as_deref());
+        return login_code::start(&pool, row.id, &row.email, theme, now).await;
+    }
 
-    let mut headers = HeaderMap::new();
+    open_session(&pool, row.id, now, HeaderMap::new()).await
+}
+
+/// Signs the member in: ends their other sessions, opens a new one and sets
+/// the session and csrf cookies, alongside whatever is already in `headers`
+/// (a browser that has just been trusted brings its cookie). Shared by the
+/// password step and the code step, so both sign in exactly the same way.
+pub(super) async fn open_session(
+    pool: &PgPool,
+    user_id: Uuid,
+    now: i64,
+    mut headers: HeaderMap,
+) -> Result<Response, E> {
+    let failed = |e: sqlx::Error| {
+        tracing::error!("DB: {e}");
+        (StatusCode::INTERNAL_SERVER_ERROR, "Session creation failed")
+    };
+
+    let user: Option<(String, String, String, i64)> = sqlx::query_as(
+        "SELECT username, email, role, created_at FROM public.users WHERE id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(failed)?;
+    // Only if the account was deleted between the two steps.
+    let (username, email, role, created_at) =
+        user.ok_or((StatusCode::UNAUTHORIZED, "Invalid email or password"))?;
+
+    let _ = sqlx::query("DELETE FROM public.sessions WHERE user_id = $1 OR expires_at <= $2")
+        .bind(user_id)
+        .bind(now)
+        .execute(pool)
+        .await;
+
+    let session_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO public.sessions (id, user_id, created_at, expires_at) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(session_id)
+    .bind(user_id)
+    .bind(now)
+    .bind(now + SESSION_MAX_AGE)
+    .execute(pool)
+    .await
+    .map_err(failed)?;
+
+    tracing::info!(email = %email, %user_id, "user logged in");
+
     let csrf_token = new_csrf_token();
     headers.append(SET_COOKIE, session_cookie(session_id));
     headers.append(SET_COOKIE, csrf_cookie(&csrf_token));
@@ -197,12 +238,13 @@ pub async fn login(
         StatusCode::OK,
         headers,
         Json(UserResponse {
-            id: row.id,
-            username: row.username,
-            email: row.email,
-            role: row.role,
+            id: user_id,
+            username,
+            email,
+            role,
             created_at,
             expires_at: now + SESSION_MAX_AGE,
         }),
-    ))
+    )
+        .into_response())
 }

@@ -14,6 +14,8 @@ const ENVELOPE_SIGNED_PATHS: &[&str] = &[
     "/auth/register",
     "/auth/verify",
     "/auth/login",
+    "/auth/login/verify",
+    "/auth/login/resend",
     "/auth/password-reset/request",
     "/auth/password-reset/confirm",
 ];

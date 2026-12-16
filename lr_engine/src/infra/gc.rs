@@ -66,5 +66,16 @@ async fn sweep(pool: &PgPool, now: i64) -> Result<(), sqlx::Error> {
         .execute(pool)
         .await?;
 
+    // Sign-in codes nobody entered, and browsers whose 7 days are up
+    // (users::login_code). An expired browser row trusts nothing anyway.
+    sqlx::query("DELETE FROM public.login_challenges WHERE expires_at <= $1")
+        .bind(now)
+        .execute(pool)
+        .await?;
+    sqlx::query("DELETE FROM public.trusted_browsers WHERE expires_at <= $1")
+        .bind(now)
+        .execute(pool)
+        .await?;
+
     Ok(())
 }

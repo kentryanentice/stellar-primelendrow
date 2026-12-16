@@ -41,7 +41,17 @@ async function signedSession(path: string, data: object) {
     return { user: await res.json() as User, csrfToken: res.headers.get('x-csrf-token') }
 }
 
-export const loginRequest = (email: string, password: string) => signedSession('/auth/login', { email, password })
+/** Signed in, or — on a browser that hasn't confirmed this account in 7 days — a code was emailed first. */
+export type LoginResult = { user: User; csrfToken: string | null } | { challenge: string }
+
+export async function loginRequest(email: string, password: string, theme: string): Promise<LoginResult> {
+    const res = await signed('/auth/login', { email, password, theme })
+    // 202: the password was right, but this browser has to enter the emailed code.
+    if (res.status === 202) return { challenge: (await res.json() as { challenge: string }).challenge }
+    return { user: await res.json() as User, csrfToken: res.headers.get('x-csrf-token') }
+}
+export const loginCodeRequest = (challenge: string, code: string) => signedSession('/auth/login/verify', { challenge, code })
+export const loginResendRequest = (challenge: string, theme: string) => signed('/auth/login/resend', { challenge, theme })
 export const registerRequest = (name: string, email: string, password: string, theme: string) => signed('/auth/register', { name, email, password, theme })
 export const verifyRequest = (email: string, code: string) => signedSession('/auth/verify', { email, code })
 export const resetRequest = (email: string, theme: string) => signed('/auth/password-reset/request', { email, theme })

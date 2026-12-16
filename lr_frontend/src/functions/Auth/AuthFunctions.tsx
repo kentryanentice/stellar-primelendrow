@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type For
 import { useToast } from '../../providers/useToast'
 import { useSession } from '../../providers/useSession'
 import { useAccent } from '../../providers/AccentProvider'
-import { loginRequest, registerRequest, verifyRequest, resetRequest, resetConfirmRequest } from './requests'
+import { loginRequest, loginCodeRequest, loginResendRequest, registerRequest, verifyRequest, resetRequest, resetConfirmRequest } from './requests'
 
-export type Screen = 'login' | 'register' | 'verify' | 'forgot' | 'reset'
+export type Screen = 'login' | 'login-code' | 'register' | 'verify' | 'forgot' | 'reset'
 export type Match = '' | 'ok' | 'bad'
 
 const RESEND_WAIT = 60
@@ -57,6 +57,8 @@ export default function useAuthFunctions() {
     const [reset, setReset] = useState({ email: '', password: '', confirm: '' })
     const [otp, setOtp] = useState<string[]>(emptyOtp)
     const otpRefs = useRef<(HTMLInputElement | null)[]>([])
+    /** Held between a correct password and its sign-in code; never stored. */
+    const [challenge, setChallenge] = useState<string | null>(null)
 
     // ---- derived state ----
     const code = otp.join('')
@@ -96,7 +98,7 @@ export default function useAuthFunctions() {
     }, [resendIn])
 
     // ---- navigation / toggles ----
-    const goLogin = () => setScreen('login')
+    const goLogin = () => { setScreen('login'); setChallenge(null) }
     const goRegister = () => { setScreen('register'); setOtp(emptyOtp()) }
     const goForgot = () => { setScreen('forgot'); setReset({ email: login.email, password: '', confirm: '' }); setOtp(emptyOtp()) }
     const toggleLoginPw = () => setShowLoginPw(v => !v)
@@ -143,12 +145,61 @@ export default function useAuthFunctions() {
     const handleLogin = async () => {
         setBusy(true)
         try {
-            const { user, csrfToken } = await loginRequest(login.email, login.password)
+            const result = await loginRequest(login.email, login.password, accent)
+            // A browser that hasn't confirmed this account in 7 days enters an emailed code first.
+            if ('challenge' in result) {
+                setChallenge(result.challenge)
+                setOtp(emptyOtp())
+                setResendIn(RESEND_WAIT)
+                setScreen('login-code')
+                toast.success('We emailed you a sign-in code')
+                return
+            }
+            setUser(result.user)
+            setCsrfToken(result.csrfToken)
+            toast.success('Welcome back')
+        } catch (err) {
+            toast.error(errorMessage(err, 'Unable to log in'))
+        } finally {
+            setBusy(false)
+        }
+    }
+
+    /** The engine says "Log in again" once a sign-in can't be finished with a code any more. */
+    const backToLoginIfOver = (message: string) => {
+        if (message.includes('Log in again')) goLogin()
+    }
+
+    const handleLoginCode = async () => {
+        if (!challenge) return goLogin()
+        setBusy(true)
+        try {
+            const { user, csrfToken } = await loginCodeRequest(challenge, code)
+            setChallenge(null)
             setUser(user)
             setCsrfToken(csrfToken)
             toast.success('Welcome back')
         } catch (err) {
-            toast.error(errorMessage(err, 'Unable to log in'))
+            const message = errorMessage(err, 'Unable to sign in')
+            toast.error(message)
+            backToLoginIfOver(message)
+        } finally {
+            setBusy(false)
+        }
+    }
+
+    const resendLoginCode = async () => {
+        if (resendIn || busy || !challenge) return
+        setBusy(true)
+        try {
+            await loginResendRequest(challenge, accent)
+            setOtp(emptyOtp())
+            setResendIn(RESEND_WAIT)
+            toast.success('Code resent')
+        } catch (err) {
+            const message = errorMessage(err, 'Unable to resend code')
+            toast.error(message)
+            backToLoginIfOver(message)
         } finally {
             setBusy(false)
         }
@@ -247,6 +298,7 @@ export default function useAuthFunctions() {
         e.preventDefault()
         if (busy) return
         if (screen === 'login') return handleLogin()
+        if (screen === 'login-code') return handleLoginCode()
         if (screen === 'register') return handleRegister()
         if (screen === 'verify') return handleVerify()
         if (screen === 'forgot') return handleForgot()
@@ -266,6 +318,6 @@ export default function useAuthFunctions() {
         score, strengthLabel, match, canRegister, canVerify,
         resetScore, resetStrengthLabel, resetMatch, validResetEmail, canReset,
         // actions
-        submit, resendOtp, resendReset,
+        submit, resendOtp, resendReset, resendLoginCode,
     }
 }
