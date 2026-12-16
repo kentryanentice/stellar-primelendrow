@@ -22,6 +22,14 @@ fn main() -> ExitCode {
         eprintln!("Check model files and checksums");
         return ExitCode::FAILURE;
     };
+    if let Some(key) = env::var_os("KYC_EPHILID_PUBLIC_KEY")
+        && !key
+            .to_str()
+            .is_some_and(|value| engine.set_ephil_key(value).is_ok())
+    {
+        eprintln!("Invalid KYC_EPHILID_PUBLIC_KEY");
+        return ExitCode::FAILURE;
+    }
     let mut success = true;
     let mut first: Option<Identity> = None;
     let today = chrono::Utc::now().date_naive();

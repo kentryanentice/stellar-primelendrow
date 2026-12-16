@@ -22,6 +22,9 @@ export PGHOST="$scratch" PGPORT=54819 PGUSER=plr_test PGDATABASE=plr_integration
 export SQLX_OFFLINE=true PAYPAL_ENV=sandbox
 export DATABASE_URL="postgresql://$PGUSER@localhost:$PGPORT/$PGDATABASE?host=$PGHOST"
 export PLR_TEST_DATABASE_URL="$DATABASE_URL"
+# Disposable keys keep the regression suite independent of application secrets.
+export KYC_HASH_SECRET=plr-integration-tests-only-disposable-secret
+export KYC_ENC_KEY=0101010101010101010101010101010101010101010101010101010101010101
 initdb -D "$scratch/pg" -A trust -U "$PGUSER" >/dev/null
 pg_ctl -D "$scratch/pg" -o "-k $scratch -h '' -p $PGPORT -c shared_preload_libraries=pg_stat_statements" -l "$scratch/server.log" -w start
 createdb "$PGDATABASE"

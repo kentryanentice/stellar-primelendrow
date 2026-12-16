@@ -7,7 +7,7 @@ mod ocr;
 mod presentation;
 
 pub use document::Identity;
-pub use face::Challenge;
+pub use face::{Challenge, Motion, Pose};
 pub use feedback::{Reason, ScanIssue};
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits, RgbImage};
 use ort::{environment::Environment, session::Session, value::Tensor};
@@ -27,6 +27,8 @@ pub enum Error {
 type Result<T> = std::result::Result<T, Error>;
 
 pub struct Engine {
+    ephil_key: Option<ed25519_dalek::VerifyingKey>,
+    replay: face::ReplayWindow,
     detector: Session,
     reader: Session,
     alphabet: Vec<char>,
@@ -64,6 +66,8 @@ impl Engine {
         );
         alphabet.push(' ');
         Ok(Self {
+            ephil_key: None,
+            replay: face::ReplayWindow::default(),
             detector: model(
                 "det.onnx",
                 "d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9",
@@ -94,6 +98,22 @@ impl Engine {
         })
     }
 
+    pub fn set_ephil_key(&mut self, hex_key: &str) -> Result<()> {
+        let bytes = hex::decode(hex_key.trim()).map_err(|_| Error::Configuration)?;
+        let key = ed25519_dalek::VerifyingKey::from_bytes(
+            bytes
+                .as_slice()
+                .try_into()
+                .map_err(|_| Error::Configuration)?,
+        )
+        .map_err(|_| Error::Configuration)?;
+        if key.is_weak() {
+            return Err(Error::Configuration);
+        }
+        self.ephil_key = Some(key);
+        Ok(())
+    }
+
     pub fn scan(&mut self, bytes: &[u8], today: chrono::NaiveDate) -> Result<Identity> {
         self.scan_with_source(bytes, today).map(|(id, _)| id)
     }
@@ -107,8 +127,12 @@ impl Engine {
         let first = self.read(&photo)?;
         let enhanced = self.read_pass(&photo, true)?;
         let paper = document::paper_layout(&first, &enhanced);
-        let result =
-            document::evaluate(&first, &enhanced, today, paper.then(|| ephil::read(&photo)));
+        let result = document::evaluate(
+            &first,
+            &enhanced,
+            today,
+            paper.then(|| ephil::read(&photo, self.ephil_key.as_ref())),
+        );
         let small = photo.width() < 600;
         let identity = match result {
             Ok(id) => id,
@@ -116,7 +140,10 @@ impl Engine {
                 if small
                     && !matches!(
                         issue.code,
-                        Reason::Expired | Reason::Specimen | Reason::PassportChecks
+                        Reason::Expired
+                            | Reason::Specimen
+                            | Reason::PassportChecks
+                            | Reason::PaperSignature
                     )
                 {
                     issue.code = Reason::Resolution;
@@ -215,7 +242,21 @@ mod tests {
     #[ignore = "requires KYC_MODEL_DIR"]
     fn models() {
         let mut engine = Engine::load(Path::new(&std::env::var("KYC_MODEL_DIR").unwrap())).unwrap();
-        let blank = RgbImage::new(720, 480);
+        assert_eq!(
+            engine.set_ephil_key(&"00".repeat(32)),
+            Err(Error::Configuration)
+        );
+        assert_eq!(engine.set_ephil_key("malformed"), Err(Error::Configuration));
+        let blank = RgbImage::new(640, 480);
+        let mut bytes = Cursor::new(Vec::new());
+        blank
+            .write_to(&mut bytes, image::ImageFormat::Jpeg)
+            .unwrap();
+        let frames = std::array::from_fn(|_| bytes.get_ref().clone());
+        assert_eq!(
+            engine.check_movement(&mut Motion::default(), Pose::Front, &frames, 0.4),
+            Err(Error::Face)
+        );
         assert!(engine.read(&blank).unwrap().is_empty());
         assert!(matches!(engine.face(&blank), Err(Error::Face)));
         let embedding = engine.encode(&RgbImage::new(112, 112)).unwrap();

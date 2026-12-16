@@ -1,7 +1,11 @@
 //! Runs only under scripts/check_integration.sh, with an isolated PostgreSQL instance.
 use super::{
     evidence::{Mode, Outcome},
-    scan::{begin, issue_wallet_challenge},
+    scan::{
+        begin,
+        capture::{claim, publish},
+        issue_wallet_challenge,
+    },
     shared::binding,
     submit::{complete, wallet_message},
 };
@@ -240,4 +244,97 @@ async fn enrollment_regression() {
         .0,
         StatusCode::TOO_MANY_REQUESTS
     );
+}
+
+#[tokio::test]
+#[ignore = "requires a fresh, disposable PLR_TEST_DATABASE_URL with all migrations"]
+async fn capture_receipts_rotate_once_and_only_under_the_original_session() {
+    let pool = PgPool::connect(&std::env::var("PLR_TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let (user, h) = account(&pool).await;
+    let (other, _) = account(&pool).await;
+    let session_hash = binding(&h).unwrap();
+    let alternate = binding(&session(&pool, user).await).unwrap();
+    let id = attempt(&pool, user, &h).await;
+    let take = |token| claim(&pool, id, user, &session_hash, token);
+    assert!(take("first").await.is_err());
+    publish(&pool, id, &session_hash, "first", true)
+        .await
+        .unwrap();
+    assert!(take("wrong").await.is_err());
+    assert!(
+        claim(&pool, id, other, &session_hash, "first")
+            .await
+            .is_err()
+    );
+    assert!(claim(&pool, id, user, &alternate, "first").await.is_err());
+
+    let (one, two) = tokio::join!(take("first"), take("first"));
+    assert!(matches!(
+        (one, two),
+        (Ok(true), Err(_)) | (Err(_), Ok(true))
+    ));
+    publish(&pool, id, &session_hash, "second", false)
+        .await
+        .unwrap();
+    assert!(take("first").await.is_err());
+    assert!(take("second").await.is_ok());
+    assert!(take("second").await.is_err());
+
+    // A concurrent rescan wins over a late inference result.
+    let new = attempt(&pool, user, &h).await;
+    assert!(
+        publish(&pool, id, &session_hash, "third", false)
+            .await
+            .is_err()
+    );
+    publish(&pool, new, &session_hash, "new", true)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE kyc_attempts SET expires_at=0 WHERE id=$1")
+        .bind(new)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(claim(&pool, new, user, &session_hash, "new").await.is_err());
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated integration database and test-only KYC keys"]
+async fn trusted_duplicates_stop_before_a_wallet_signature_is_requested() {
+    use crate::infra::crypto;
+    let pool = PgPool::connect(&std::env::var("PLR_TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let (owner, headers) = account(&pool).await;
+    let doc = crypto::blind_index("abc-123").unwrap();
+    let person = crypto::kyc_index(b"PrimeLendRow/person/v1\0test-member-one").unwrap();
+    let id = attempt(&pool, owner, &headers).await;
+    let v = verified(&pool, id, &doc, &person, 45).await;
+    assert_eq!(finish(&pool, &headers, &v).await, StatusCode::CREATED);
+
+    let (user, h) = account(&pool).await;
+    for (number, subject, allowed) in [
+        ("ABC 123", "test-member-two", false),
+        ("different", "test-member-one", false),
+        ("different", "test-member-two", true),
+    ] {
+        let id = attempt(&pool, user, &h).await;
+        let session = binding(&h).unwrap();
+        publish(&pool, id, &session, "final", true).await.unwrap();
+        claim(&pool, id, user, &session, "final").await.unwrap();
+        let decision = Outcome::Authenticated {
+            subject: subject.into(),
+        };
+        let response = issue_wallet_challenge(&pool, id, number, "passport", decision).await;
+        assert_eq!(response.is_ok(), allowed);
+        let has_nonce: bool =
+            sqlx::query_scalar("SELECT wallet_nonce IS NOT NULL FROM kyc_attempts WHERE id=$1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(has_nonce, allowed);
+    }
 }

@@ -30,6 +30,7 @@ pub fn routes(mail_limiter: RateLimiter, kyc_limiter: RateLimiter) -> Router {
     let reset_limiter = mail_limiter;
     let enrollment = Router::new()
         .route("/kyc/scan", post(kyc::scan).layer(DefaultBodyLimit::max(KYC_BODY_LIMIT)))
+        .route("/kyc/capture", post(kyc::capture).layer(DefaultBodyLimit::max(3 * 1024 * 1024)))
         .route("/kyc/verify", post(kyc::verify).layer(DefaultBodyLimit::max(KYC_BODY_LIMIT)))
         .route("/kyc/submit", post(kyc::submit).layer(DefaultBodyLimit::max(AUTH_BODY_LIMIT)))
         .route_layer(middleware::from_fn(move |req, next| {

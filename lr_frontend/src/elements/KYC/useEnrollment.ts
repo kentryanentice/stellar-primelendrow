@@ -6,7 +6,7 @@ import { clearKycDraft } from '../../functions/draftCleanup'
 import { fileToDataUrl } from '../../functions/KYC/image'
 import { CONNECT_CANCELLED, connectVarial, disconnectVarial, signChallenge } from '../../functions/Wallet/wallet'
 import { followPoses } from './faceCamera'
-import { isBrowserPlan, type Guidance, type Poses } from './faceChallenge'
+import type { Burst, Guidance, Prompt } from './faceChallenge'
 
 export type KYCStep = 1 | 2 | 3 | 4 | 5 | 6
 type Camera = 'id' | 'selfie'
@@ -17,8 +17,8 @@ type Scan = {
     verification_mode: Mode
     attempt: string
     receipt: string
-    turn: 'left' | 'right'
-    poses: Poses
+    turn?: 'left' | 'right'
+    prompt: 'front' | null
     expires_at: number
     identity: {
         id_type: 'philsys' | 'passport' | 'drivers-license'
@@ -67,6 +67,7 @@ export default function useEnrollment() {
     const [walletAddress, setWallet] = useState<string | null>(null)
     const [cameraTarget, setCamera] = useState<Camera | null>(null)
     const [guidance, setGuidance] = useState<Guidance | null>(null)
+    const captureStarted = useRef(false)
     const activeCheck = useRef<AbortController | null>(null)
     const videoRef = useRef<HTMLVideoElement>(null)
     const stream = useRef<MediaStream | null>(null)
@@ -82,6 +83,13 @@ export default function useEnrollment() {
     }, [])
     const closeCamera = useCallback(() => {
         stop()
+        // Once a prompt leaves this tab the server may already have consumed it.
+        // Keep the ID in memory for a fresh scan, discard all stale evidence.
+        if (captureStarted.current) {
+            captureStarted.current = false
+            setScan(null)
+            setStep(2)
+        }
         setCamera(null)
         setGuidance(null)
         setCaptures([])
@@ -121,12 +129,26 @@ export default function useEnrollment() {
     useEffect(() => {
         if (cameraTarget && videoRef.current) videoRef.current.srcObject = stream.current
     }, [cameraTarget])
-    const faceReady = useEffectEvent((photos: string[]) => {
+    const faceReady = useEffectEvent((photos: string[], receipt: string) => {
+        captureStarted.current = false
         stop()
         setCamera(null)
         setGuidance(null)
         setCaptures(photos)
-        void verifyFrames(photos)
+        setScan(current => current && { ...current, receipt })
+        void verifyFrames(photos, receipt)
+    })
+    const sendMovement = useEffectEvent(async (attempt: string, receipt: string, frames: Burst, signal: AbortSignal) => {
+        captureStarted.current = true
+        for (let retry = 0; ; retry++) {
+            signal.throwIfAborted()
+            try {
+                return await post<Prompt>('capture', { attempt, receipt, frames }, signal)
+            } catch (error) {
+                if (!(error instanceof Error && error.cause === 429) || retry >= 2) throw error
+                await new Promise(resolve => window.setTimeout(resolve, 750 * (retry + 1)))
+            }
+        }
     })
     const faceStopped = useEffectEvent((message: string) => {
         closeCamera()
@@ -149,9 +171,11 @@ export default function useEnrollment() {
         stream.current?.getVideoTracks().forEach(track => {
             track.addEventListener('ended', () => cancel('Camera disconnected. Start the face check again.'), { signal })
         })
-        void followPoses(video, scan.poses, signal, setGuidance)
-            .then(photos => { if (!signal.aborted) faceReady(photos) })
-            .catch(() => cancel('Couldn’t start face detection. Check your connection and try again.'))
+        void followPoses(video, scan.receipt, signal, setGuidance,
+            (receipt, frames) => sendMovement(scan.attempt, receipt, frames, signal))
+            .then(({ photos, receipt }) => { if (!signal.aborted) faceReady(photos, receipt) })
+            .catch(error => cancel(captureStarted.current && error instanceof Error
+                ? error.message : 'Couldn’t start face detection. Check your connection and try again.'))
         return () => {
             window.clearTimeout(timer)
             controller.abort()
@@ -168,14 +192,14 @@ export default function useEnrollment() {
         return () => clearTimeout(timer)
     }, [expires, busy, resetId, toast])
 
-    async function post<T>(path: string, data: unknown): Promise<T> {
+    async function post<T>(path: string, data: unknown, signal?: AbortSignal): Promise<T> {
         const res = await apiFetch(`${API}/kyc/${path}`, {
             method: 'POST', credentials: 'include', cache: 'no-store',
             headers: { 'Content-Type': 'application/json', ...(csrfToken ? { 'x-csrf-token': csrfToken } : {}) },
-            body: JSON.stringify(data),
+            body: JSON.stringify(data), signal,
         })
         if (!res.ok) {
-            if (res.status === 429 && path === 'verify') throw new Error('Verification is busy. Please try again shortly.', { cause: 429 })
+            if (res.status === 429 && (path === 'verify' || path === 'capture')) throw new Error('Verification is busy. Please try again shortly.', { cause: 429 })
             const message = await res.text()
             if (path === 'scan' && res.status === 422) {
                 const issue = scanIssueFrom(message)
@@ -268,7 +292,9 @@ export default function useEnrollment() {
     const maxStep: KYCStep = proof ? (walletAddress ? 5 : 4) : scan ? 3 : idImageUrl ? 2 : 1
     function goToStep(n: KYCStep) {
         if (busy || n > maxStep || n === step) return
+        const needsRescan = captureStarted.current || (mode !== 'signed' && captures.length === 3 && !proof)
         closeCamera()
+        if (needsRescan && n !== 1) { setScan(null); setStep(2); return }
         if (n === 1 && (scan || scanIssue)) { resetId(); return }
         setStep(n)
     }
@@ -278,19 +304,22 @@ export default function useEnrollment() {
         setBusy('scan')
         try {
             const result = await post<Scan>('scan', { id_image: idImageUrl })
-            if (result.verification_mode !== mode || (mode !== 'signed' && !isBrowserPlan(result.poses))) throw new Error('Verification settings changed. Reload this page.')
+            if (result.verification_mode !== mode || !result.receipt ||
+                (mode === 'signed' ? !['left', 'right'].includes(result.turn ?? '') : result.prompt !== 'front')) {
+                throw new Error('Verification settings changed. Reload this page.')
+            }
             setScan(result)
         } catch (e) {
             if (!(e instanceof Error && e.cause === 422)) toast.error(e instanceof Error ? e.message : 'Could not scan your ID.')
         } finally { setBusy(null) }
     }
 
-    async function verifyFrames(frames: string[]) {
+    async function verifyFrames(frames: string[], receipt = scan?.receipt) {
         if (busy || !scan || proof || frames.length !== 3 || !idImageUrl) return
         setBusy('verify')
         try {
             const result = await post<Proof>('verify', {
-                attempt: scan.attempt, receipt: scan.receipt, id_image: idImageUrl, captures: frames,
+                attempt: scan.attempt, receipt, id_image: idImageUrl, captures: frames,
                 ...(attestation ? { attestation } : {}),
             })
             if (result.activation_eligible !== (mode !== 'local')) throw new Error('Verification settings changed. Reload this page.')

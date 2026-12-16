@@ -24,7 +24,7 @@ The first command reports outcomes. The second requires extraction for all image
 
 - Philippine National ID and digital National ID use the printed PCN, labeled names and date of birth. The short digital ID code does not replace the PCN.
 - Printed ePhilID uses the observed `PH1:` QR format. The server reads the birth date from the QR and checks the printed names and PCN. Missing or unreadable codes, conflicting fields and unsupported encodings stop the scan. Keep the QR fully visible. No QR link is opened.
-- The QR reader parses the COSE envelope. **It does not verify the PSA signature.** The QR data and photograph remain untrusted. Require the independent signed or service verifier to authenticate the original document, including issuer evidence, before activation. Never sign an OCR result just because the printed and encoded fields agree.
+- For offline PH1 signature checks, pin the issuer’s Ed25519 public key on the server with `KYC_EPHILID_PUBLIC_KEY`. Use an authenticated issuer channel and confirm the key covers the supported PH1 profile. Never use a key from a QR code or substitute an application signing key. The scanner verifies the original COSE payload using [RFC 9052 §4.4](https://www.rfc-editor.org/rfc/rfc9052.html#section-4.4) and rejects invalid signatures. An absent key allows provisional extraction only. A signature alone cannot bind the printed photograph to the holder. The offline inspector reads the same optional variable from its process environment.
 - Passport scans support the `P<PHL` and `PPPHL` prefixes. Both complete TD3 rows must be read with valid checks. A cover or a reduced image of the whole booklet often lacks enough detail. Use the photo page.
 - Driver’s licenses use the name, license number, birth and expiry labels. A placeholder date is a rejection.
 - Use a single upright ID in JPEG, PNG or WebP, at least 600 pixels wide and 300 high after orientation, up to 8 MiB and 16 megapixels. A smaller image can yield diagnostic labels without being eligible to advance.
@@ -40,6 +40,7 @@ The backend reads `.env` at startup. It needs `DATABASE_URL` and the private mig
 | `KYC_MODEL_DIR` | Set to `./target/kyc-models` for local development from `lr_engine` |
 | `KYC_ENC_KEY` | Existing 32-byte key in hex for encrypted scan receipts and legacy records |
 | `KYC_HASH_SECRET` | Existing secret of at least 32 bytes for duplicate checks. Changing it breaks historical matching. Migrate older indexes before changing the key. |
+| `KYC_EPHILID_PUBLIC_KEY` | Optional 32-byte Ed25519 issuer public key in hex for printed ePhilID PH1 signatures. An invalid setting disables KYC. |
 | `KYC_FACE_THRESHOLD` | SFace cosine threshold, at least 0.363 and below 1. There is no default. Calibrate with consented, representative positive and negative pairs before use. |
 
 Leave `KYC_VERIFIER_URL`, `KYC_VERIFIER_TOKEN` and `KYC_ATTESTATION_PUBLIC_KEY` unset for local tests. The first command below checks the schema, settings and model loader without starting the server or background jobs. The second starts the application.
@@ -61,13 +62,21 @@ SQLX_OFFLINE=true cargo run --locked --bin lr_engine
 
 Run `bash scripts/kyc_models.sh` before building the full frontend. In a combined checkout it copies the checksum-verified YuNet detector into `lr_frontend/public/models/primelendrow/`. For separate frontend builds, put the same `face_detection_yunet_2023mar.onnx` file in that directory. The browser loads it and the ONNX Runtime worker from the app origin. Update both the frontend and API together.
 
-In browser mode the user starts the face check once. The server chooses the first turn randomly at scan time. The `poses` response is either `["left","right","front"]` or `["right","left","front"]`. Directions are from the applicant’s perspective. Only the preview is mirrored. After each stable pose, the browser encodes the frame it just measured. When the third frame is ready the camera stops and verification starts automatically. Cancellation, tab hiding and timeout discard the unfinished sequence.
+The browser samples the unmirrored camera while each prompt is active. It sends short sequences of JPEG frames to the Rust backend. The camera stops automatically. No video file or face template is stored.
 
-The server reconstructs the expected order from the stored attempt, checks each pose and compares all three faces with the ID portrait and each other. Both presentation checks must pass on every frame. Client decisions and scores are never accepted. A camera permission failure or missing detector cannot enable manual selfie upload. The signed capture app retains its separate v1 sequence below.
+1. `POST /kyc/scan` returns a one-time encrypted receipt and the initial `front` prompt. Each scan expires after five minutes.
+2. `POST /kyc/capture` takes `attempt`, `receipt` and exactly five 640 × 480 JPEG frames. Send five centered samples for alignment. Each movement then includes the previous accepted frame, one intermediate sample and three fresh samples holding the requested pose.
+3. The server checks one face, both presentation models, face continuity, pose progression and repeated frames. It consumes each receipt atomically and returns a fresh receipt and the next prompt. After alignment the server requests both turns in random order, optionally asks for an extra center view, and finishes facing forward. Each movement has a 20-second deadline. A null prompt ends capture.
+4. `POST /kyc/verify` requires the final receipt, attempt, original ID and three accepted endpoints in turn order followed by the final front view. The server checks their digests, matches all three against the ID portrait and each other, and applies the configured evidence policy. Client scores or decisions cannot advance the flow. A failed check requires a fresh scan.
+5. For authenticated evidence the server checks the document and trusted subject against existing enrollments before requesting a wallet signature. Database uniqueness checks still apply at submission. Cross-document matching depends on the same trusted subject across documents.
+
+Deploy both applications together. This protocol uses migration 057. During capture, the attempt’s session hash commits to the session and the current receipt. A successful claim restores the original binding before issuing another prompt or wallet challenge. Old receipts cannot continue across the upgrade.
+
+Receipt replay protection is shared across workers through PostgreSQL. The extra 15-minute check for identical decoded images is an in-memory cache per engine. It expires entries on subsequent use and resets on restart. It does not identify people across accounts. Neither sampled motion nor a face match establishes that the browser is using a genuine camera. See [NIST guidance on injected media](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/). Passport chip authentication and driver’s license issuer checks require independent evidence. Local checks alone keep the account pending.
 
 ## Signed evidence
 
-Set only `KYC_ATTESTATION_PUBLIC_KEY` among the optional settings, using a trusted signer’s 32-byte Ed25519 public key encoded as hex. The private key belongs exclusively to the independent evidence source. The app does not issue credentials. Enrollment requires a trusted source that verifies document issuance, capture provenance, liveness and the stable subject identifier. An ordinary browser camera cannot provide these assurances by itself.
+Leave both HTTPS verifier settings unset and set `KYC_ATTESTATION_PUBLIC_KEY` using a trusted signer’s 32-byte Ed25519 public key encoded as hex. The private key belongs exclusively to the independent evidence source. The app does not issue credentials. Enrollment requires a trusted source that verifies document issuance, capture provenance, liveness and the stable subject identifier. An ordinary browser camera cannot provide these assurances by itself.
 
 The trusted app uses the same ID file, the attempt UUID and the server's turn direction. Its output for step 3 is a JSON file with these fields.
 

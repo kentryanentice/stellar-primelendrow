@@ -9,6 +9,7 @@ pub enum Reason {
     Specimen,
     Expired,
     PaperQr,
+    PaperSignature,
     PaperMismatch,
     PassportLines,
     PassportChecks,
@@ -36,6 +37,9 @@ impl Reason {
             Self::Expired => "This document has expired. Use a current, unexpired ID.",
             Self::PaperQr => {
                 "We couldn’t read the paper ePhilID QR code. Capture the full card, including the entire QR code, in even light."
+            }
+            Self::PaperSignature => {
+                "We couldn’t verify the signature on this printed ePhilID. Please use another ID."
             }
             Self::PaperMismatch => {
                 "We couldn’t match the paper ePhilID details to its QR code. Capture the printed names, PCN and QR code together."
