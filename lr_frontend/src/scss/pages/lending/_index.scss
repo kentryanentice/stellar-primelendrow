@@ -1,5 +1,6 @@
 @use '../../core/globals';
 @use '../../core/styles';
+@use '../../core/palette' as *;
 
 /* Lending page — same visual language as the Settings cards (panel bg, hairline
    top sheen, muted secondary text), with lending-specific pieces: the
@@ -28,7 +29,7 @@
 .skeleton {
     display: inline-block;
     border-radius: 6px;
-    background: rgba(255, 255, 255, .08);
+    background: stroke(.12);
     animation: lending-skeleton-pulse 1.5s ease-in-out infinite;
 }
 
@@ -43,14 +44,15 @@
         margin: 0 0 4px;
         font-family: var(--auth-font-display);
         font-weight: 500;
-        font-size: 26px;
-        color: #eef1f6;
+        font-size: 32px;
+        line-height: 40px;
+        color: var(--plr-text);
     }
 
     p {
         margin: 0;
         font-size: 13.5px;
-        color: #9fadc6;
+        color: var(--plr-muted);
     }
 }
 
@@ -69,12 +71,8 @@
 /* .lending-head p (0,1,1) would otherwise beat a bare .lending-eyebrow
    (0,1,0) whenever the eyebrow is itself a <p> inside .lending-head */
 .lending-head .lending-eyebrow {
-    margin: 0 0 4px;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: .08em;
-    text-transform: uppercase;
-    color: var(--auth-primary);
+    @include eyebrow;
+    margin: 0 0 6px;
 }
 
 .lending-active-pill {
@@ -156,18 +154,18 @@
 
 .lending-rail-note {
     padding-top: 14px;
-    border-top: 1px solid rgba(255, 255, 255, .08);
+    border-top: 1px solid stroke(.12);
 
-    b { color: #dfe6f2; }
+    b { color: var(--plr-text-2); }
 }
 
 .lending-muted {
     margin: 0;
     font-size: 13px;
     line-height: 1.5;
-    color: #9fadc6;
+    color: var(--plr-muted);
 
-    b { color: #dfe6f2; font-weight: 600; }
+    b { color: var(--plr-text-2); font-weight: 600; }
     svg { width: 14px; height: 14px; vertical-align: -2px; margin-right: 4px; }
 }
 
@@ -179,25 +177,12 @@
 }
 
 .lending-card {
+    @include card(22px, 18px);
     position: relative;
-    padding: 20px;
-    border-radius: 20px;
-    background: var(--auth-panel-bg);
-    border: 1px solid rgba(255, 255, 255, .08);
-    box-shadow: 0 20px 50px -34px rgba(0, 0, 0, .6);
     overflow: hidden;
     display: flex;
     flex-direction: column;
     gap: 14px;
-
-    &::before {
-        content: '';
-        position: absolute;
-        inset: 0 0 auto 0;
-        height: 1px;
-        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .18), transparent);
-        pointer-events: none;
-    }
 }
 
 .lending-card-head {
@@ -209,7 +194,7 @@
         margin: 0;
         font-size: 15.5px;
         font-weight: 600;
-        color: #eef1f6;
+        color: var(--plr-text);
         flex: 1;
     }
 }
@@ -249,8 +234,8 @@
     }
 
     &.is-warn {
-        background: rgba(245, 185, 66, .12);
-        color: #f5b942;
+        background: warn(.12);
+        color: var(--plr-warn);
     }
 }
 
@@ -263,32 +248,35 @@
     margin: 0;
     font-size: 12.5px;
     font-weight: 600;
-    color: #c3cede;
+    color: var(--plr-text-3);
 
     svg { width: 14px; height: 14px; color: var(--auth-primary); }
-    b { color: #eef1f6; }
+    b { color: var(--plr-text); }
 }
 
 .lending-input {
     width: 100%;
-    padding: 10px 12px;
-    border-radius: 10px;
-    border: 1px solid rgba(255, 255, 255, .12);
-    background: rgba(255, 255, 255, .04);
-    color: #eef1f6;
-    font-size: 13.5px;
+    padding: 11px 14px;
+    border-radius: 12px;
+    border: 1px solid stroke(.22);
+    background: deep(.35);
+    color: var(--plr-text-hi);
+    font-family: inherit;
+    font-size: 14px;
+    transition: border-color .2s ease, box-shadow .2s ease;
 
     &:focus {
         outline: none;
-        border-color: var(--auth-primary);
+        border-color: color-mix(in srgb, var(--plr-accent) 80%, transparent);
+        box-shadow: 0 0 0 4px color-mix(in srgb, var(--plr-accent) 18%, transparent);
     }
 
-    &::placeholder { color: #66748d; }
+    &::placeholder { color: var(--plr-faint); }
 }
 
 select.lending-input option {
-    background: #141a26;
-    color: #eef1f6;
+    background: var(--plr-solid);
+    color: var(--plr-text);
 }
 
 .lending-btn,
@@ -299,21 +287,28 @@ select.lending-input option {
     gap: 8px;
 
     width: 100%;
-    min-height: 40px;
-    padding: 0 20px;
+    min-height: 44px;
+    padding: 0 22px;
 
     border: 0;
-    border-radius: 5px;
+    border-radius: 999px;
 
-    font-size: 16px;
+    font-family: inherit;
+    font-size: 15px;
     font-weight: 700;
     line-height: 1;
 
     cursor: pointer;
+    transition: transform var(--plr-hover) var(--plr-ease), box-shadow var(--plr-hover) ease, background-color var(--plr-hover) ease, border-color var(--plr-hover) ease, color var(--plr-hover) ease, filter var(--plr-hover) ease;
 
     svg {
         width: 15px;
         height: 15px;
+    }
+
+    &:not(:disabled):active {
+        transform: scale(.98);
+        transition-duration: var(--plr-press);
     }
 
     &:disabled {
@@ -350,20 +345,30 @@ select.lending-input option {
     }
 }
 
+// the design's ghost pill
 .lending-btn {
-    border: 1px solid rgba(255, 255, 255, .14);
-    background: rgba(255, 255, 255, .05);
-    color: #dfe6f2;
+    border: 1px solid stroke(.28);
+    background: ink(.3);
+    color: var(--plr-text);
 
-    &:hover:not(:disabled) { background: rgba(255, 255, 255, .09); }
+    &:hover:not(:disabled) {
+        border-color: stroke(.6);
+        background: ink(.55);
+        color: var(--plr-text-hi);
+    }
 }
 
+// the design's blue pill
 .lending-btn-primary {
     border: 0;
-    background: var(--auth-primary-grad);
-    color: #fff;
+    background: var(--plr-primary);
+    color: var(--plr-on-primary);
+    box-shadow: 0 8px 20px -6px var(--plr-primary-glow);
 
-    &:hover:not(:disabled) { filter: brightness(1.08); }
+    &:hover:not(:disabled) {
+        filter: brightness(1.06);
+        box-shadow: 0 10px 24px -6px var(--plr-primary-glow);
+    }
 }
 
 .lending-icon-btn {
@@ -373,15 +378,15 @@ select.lending-input option {
     width: 38px;
     height: 38px;
     border-radius: 10px;
-    border: 1px solid rgba(255, 255, 255, .12);
+    border: 1px solid stroke(.18);
     background: transparent;
-    color: #9fadc6;
+    color: var(--plr-muted);
     cursor: pointer;
     flex-shrink: 0;
 
     svg { width: 15px; height: 15px; }
 
-    &:hover { color: #ff7d7d; border-color: rgba(255, 125, 125, .4); }
+    &:hover { color: var(--plr-bad); border-color: bad(.4); }
 }
 
 .lending-field {
@@ -393,7 +398,7 @@ select.lending-input option {
 .lending-field-error {
     margin: 0;
     font-size: 12.5px;
-    color: #ff8f8f;
+    color: var(--plr-bad);
 }
 
 /* ---- pool card ---- */
@@ -414,11 +419,8 @@ select.lending-input option {
 }
 
 .lending-stat-label {
+    @include label;
     display: block;
-    font-size: 11.5px;
-    letter-spacing: .04em;
-    text-transform: uppercase;
-    color: #8492ac;
     margin-bottom: 3px;
 }
 
@@ -426,11 +428,11 @@ select.lending-input option {
     display: block;
     font-size: 19px;
     font-weight: 700;
-    color: #eef1f6;
+    color: var(--plr-text);
     font-variant-numeric: tabular-nums;
 
-    &.is-good { color: #6fd99a; }
-    &.is-warn { color: #f5b942; }
+    &.is-good { color: var(--plr-ok); }
+    &.is-warn { color: var(--plr-warn); }
 }
 
 /* the "Pool working" tile's inline bar — same fraction PoolOverviewCard
@@ -445,14 +447,14 @@ select.lending-input option {
     flex: 1;
     height: 5px;
     border-radius: 3px;
-    background: rgba(255, 255, 255, .08);
+    background: stroke(.12);
     overflow: hidden;
 }
 
 .lending-pool-working-fill {
     height: 100%;
     border-radius: 3px;
-    background: #6fd99a;
+    background: var(--plr-ok);
 }
 
 .lending-utilization {
@@ -464,7 +466,7 @@ select.lending-input option {
 .lending-utilization-track {
     height: 9px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, .07);
+    background: stroke(.1);
     overflow: hidden;
 }
 
@@ -493,13 +495,13 @@ select.lending-input option {
 .lending-tier-summary-band {
     font-size: 15px;
     font-weight: 600;
-    color: #eef1f6;
+    color: var(--plr-text);
 }
 
 .lending-tier-summary-divider {
     width: 1px;
     align-self: stretch;
-    background: rgba(255, 255, 255, .1);
+    background: stroke(.14);
 }
 
 .lending-tier-summary-stats {
@@ -526,7 +528,7 @@ select.lending-input option {
     margin: 0 0 6px;
     font-size: 12.5px;
     font-weight: 600;
-    color: #c3cede;
+    color: var(--plr-text-3);
 
     i { font-style: normal; color: var(--auth-primary); }
 }
@@ -549,15 +551,15 @@ select.lending-input option {
         font-size: 11px;
         letter-spacing: .05em;
         text-transform: uppercase;
-        color: #8492ac;
-        border-bottom: 1px solid rgba(255, 255, 255, .08);
+        color: var(--plr-faint);
+        border-bottom: 1px solid stroke(.12);
         white-space: nowrap;
     }
 
     td {
         padding: 7px 10px;
-        color: #dfe6f2;
-        border-bottom: 1px solid rgba(255, 255, 255, .05);
+        color: var(--plr-text-2);
+        border-bottom: 1px solid stroke(.07);
         white-space: nowrap;
     }
 
@@ -566,7 +568,7 @@ select.lending-input option {
 
 .lending-rates-table tr.is-mine td {
     background: color-mix(in srgb, var(--auth-primary) 10%, transparent);
-    color: #eef1f6;
+    color: var(--plr-text);
     font-weight: 600;
 }
 
@@ -577,7 +579,7 @@ select.lending-input option {
 }
 
 .lending-schedule tr.is-paid td {
-    color: #6fd99a;
+    color: var(--plr-ok);
 }
 
 /* ---- interest split (InterestSplitCard) ----
@@ -602,7 +604,7 @@ select.lending-input option {
     margin-left: 6px;
     font-size: 11.5px;
     font-weight: 500;
-    color: #8492ac;
+    color: var(--plr-faint);
     font-variant-numeric: tabular-nums;
 }
 
@@ -639,7 +641,7 @@ select.lending-input option {
     &:last-child { border-radius: 0 4px 4px 0; }
     &:only-child { border-radius: 4px; }
     &.is-dimmed { opacity: .35; }
-    &:focus-visible { box-shadow: 0 0 0 2px #eef1f6; }
+    &:focus-visible { box-shadow: 0 0 0 2px var(--plr-text); }
 }
 
 .lending-split-tip {
@@ -653,15 +655,15 @@ select.lending-input option {
     gap: 2px;
     padding: 6px 10px;
     border-radius: 8px;
-    background: #0a1428;
-    border: 1px solid rgba(255, 255, 255, .12);
-    box-shadow: 0 10px 24px -12px rgba(0, 0, 0, .7);
+    background: var(--plr-pop);
+    border: 1px solid stroke(.16);
+    box-shadow: 0 8px 20px -8px shade(.7);
     font-size: 11.5px;
-    color: #9fadc6;
+    color: var(--plr-muted);
     white-space: nowrap;
     pointer-events: none;
 
-    b { font-size: 13px; color: #eef1f6; font-variant-numeric: tabular-nums; }
+    b { font-size: 13px; color: var(--plr-text); font-variant-numeric: tabular-nums; }
 }
 
 .lending-split-swatch {
@@ -674,10 +676,10 @@ select.lending-input option {
 }
 
 .lending-split-table {
-    tr.is-hovered td { background: rgba(255, 255, 255, .04); }
+    tr.is-hovered td { background: stroke(.06); }
     th.is-mine { color: var(--auth-primary); }
-    td.is-mine { background: color-mix(in srgb, var(--auth-primary) 10%, transparent); color: #eef1f6; font-weight: 600; }
-    tr.lending-split-table-total td { font-weight: 700; border-top: 1px solid rgba(255, 255, 255, .08); }
+    td.is-mine { background: color-mix(in srgb, var(--auth-primary) 10%, transparent); color: var(--plr-text); font-weight: 600; }
+    tr.lending-split-table-total td { font-weight: 700; border-top: 1px solid stroke(.12); }
 }
 
 /* ---- my funds (sidebar money rail) ---- */
@@ -695,7 +697,7 @@ select.lending-input option {
     flex-direction: column;
     gap: 6px;
     padding-bottom: 14px;
-    border-bottom: 1px solid rgba(255, 255, 255, .08);
+    border-bottom: 1px solid stroke(.12);
 }
 
 .lending-rail-balance-row {
@@ -708,7 +710,7 @@ select.lending-input option {
     font-family: var(--auth-font-display);
     font-size: 32px;
     font-weight: 700;
-    color: #6fd99a;
+    color: var(--plr-ok);
     letter-spacing: -.01em;
     font-variant-numeric: tabular-nums;
 }
@@ -722,40 +724,43 @@ select.lending-input option {
         align-items: center;
         justify-content: space-between;
         padding: 11px 0;
-        border-top: 1px solid rgba(255, 255, 255, .08);
+        border-top: 1px solid stroke(.12);
         font-size: 13px;
 
-        span:first-child { color: #9fadc6; }
-        span:last-child { color: #dfe6f2; font-weight: 600; font-variant-numeric: tabular-nums; }
+        span:first-child { color: var(--plr-muted); }
+        span:last-child { color: var(--plr-text-2); font-weight: 600; font-variant-numeric: tabular-nums; }
     }
 }
 
+// the design's segmented control: a sunken well, the chosen segment a soft accent
 .lending-tab-group {
     display: flex;
     gap: 4px;
-    padding: 4px;
-    border-radius: 10px;
-    background: rgba(255, 255, 255, .04);
-    border: 1px solid rgba(255, 255, 255, .08);
+    @include seg-well;
 }
 
 .lending-tab {
     flex: 1;
     border: none;
     cursor: pointer;
-    padding: 9px;
-    border-radius: 7px;
+    min-height: 36px;
+    padding: 0 10px;
+    border-radius: 9px;
     background: transparent;
-    color: #9fadc6;
-    font-size: 13.5px;
+    color: var(--plr-text-3);
+    font-family: inherit;
+    font-size: 13px;
     font-weight: 600;
-    transition: background .15s ease, color .15s ease;
+    white-space: nowrap;
+    transition: background-color .25s ease, color .25s ease, box-shadow .25s ease;
 
-    &:hover { color: #dfe6f2; }
+    &:hover:not(.is-active) {
+        color: var(--plr-text);
+        background: acc(.07);
+    }
 
     &.is-active {
-        background: var(--auth-primary-grad);
-        color: #fff;
+        @include seg-on;
     }
 }
 
@@ -787,12 +792,12 @@ select.lending-input option {
     gap: 8px;
     padding: 0 14px;
     border-radius: 10px;
-    border: 1px solid rgba(255, 255, 255, .14);
-    background: rgba(255, 255, 255, .04);
+    border: 1px solid stroke(.22);
+    background: stroke(.06);
 
     &:focus-within { border-color: var(--auth-primary); }
 
-    > span:first-child { font-size: 16px; color: #66748d; }
+    > span:first-child { font-size: 16px; color: var(--plr-faint); }
 
     input {
         flex: 1;
@@ -801,12 +806,12 @@ select.lending-input option {
         border: none;
         outline: none;
         padding: 14px 0;
-        color: #eef1f6;
+        color: var(--plr-text);
         font-size: 19px;
         font-weight: 700;
         font-variant-numeric: tabular-nums;
 
-        &::placeholder { color: #4c5975; font-weight: 400; }
+        &::placeholder { color: var(--plr-faint); font-weight: 400; }
     }
 }
 
@@ -822,7 +827,7 @@ select.lending-input option {
     text-transform: uppercase;
     padding: 6px 4px;
 
-    &:hover:not(:disabled) { color: #dfe6f2; }
+    &:hover:not(:disabled) { color: var(--plr-text-2); }
     &:disabled { opacity: .4; cursor: not-allowed; }
 }
 
@@ -834,7 +839,7 @@ select.lending-input option {
     flex-direction: column;
     gap: 7px;
     padding-top: 10px;
-    border-top: 1px solid rgba(255, 255, 255, .07);
+    border-top: 1px solid stroke(.1);
 
     p {
         display: flex;
@@ -845,7 +850,7 @@ select.lending-input option {
         line-height: 1.45;
     }
 
-    b { color: #dfe6f2; font-variant-numeric: tabular-nums; }
+    b { color: var(--plr-text-2); font-variant-numeric: tabular-nums; }
 
     svg {
         width: 13px;
@@ -864,12 +869,12 @@ select.lending-input option {
 .lending-funds-tile {
     padding: 12px 14px;
     border-radius: 12px;
-    background: rgba(255, 255, 255, .03);
-    border: 1px solid rgba(255, 255, 255, .06);
+    background: stroke(.05);
+    border: 1px solid stroke(.09);
 
     &.is-good {
-        background: rgba(111, 217, 154, .08);
-        border-color: rgba(111, 217, 154, .25);
+        background: ok(.08);
+        border-color: ok(.25);
     }
 
     /* the Pay page's "due now" callout — stronger than .is-good since this
@@ -878,8 +883,8 @@ select.lending-input option {
         background: color-mix(in srgb, var(--auth-primary) 30%, var(--auth-panel-bg));
         border-color: color-mix(in srgb, var(--auth-primary) 45%, transparent);
 
-        .lending-stat-label { color: rgba(255, 255, 255, .7); }
-        .lending-stat-value { color: #fff; }
+        .lending-stat-label { color: text-a(.7); }
+        .lending-stat-value { color: var(--plr-text-hi); }
     }
 }
 
@@ -904,18 +909,18 @@ select.lending-input option {
     width: 32px;
     height: 32px;
     border-radius: 9px;
-    border: 1px solid rgba(255, 255, 255, .12);
-    background: rgba(255, 255, 255, .03);
-    color: #c3cede;
+    border: 1px solid stroke(.18);
+    background: stroke(.05);
+    color: var(--plr-text-3);
     cursor: pointer;
     flex-shrink: 0;
 
     svg { width: 15px; height: 15px; }
 
     &:hover:not(:disabled) {
-        background: rgba(255, 255, 255, .07);
+        background: stroke(.1);
         border-color: var(--auth-primary);
-        color: #eef1f6;
+        color: var(--plr-text);
     }
 
     &:disabled { opacity: .4; cursor: not-allowed; }
@@ -933,8 +938,8 @@ select.lending-input option {
     gap: 8px;
     padding: 14px;
     border-radius: 14px;
-    border: 1px solid rgba(255, 255, 255, .07);
-    background: rgba(255, 255, 255, .025);
+    border: 1px solid stroke(.1);
+    background: stroke(.04);
 }
 
 .lending-paypal {
@@ -964,14 +969,14 @@ select.lending-input option {
     gap: 10px;
     padding: 8px 12px;
     border-radius: 10px;
-    background: rgba(255, 255, 255, .03);
-    border: 1px solid rgba(255, 255, 255, .06);
+    background: stroke(.05);
+    border: 1px solid stroke(.09);
 }
 
 .lending-lot-amount {
     font-size: 13px;
     font-weight: 700;
-    color: #eef1f6;
+    color: var(--plr-text);
     font-variant-numeric: tabular-nums;
     flex: 1;
 }
@@ -985,15 +990,15 @@ select.lending-input option {
     text-transform: uppercase;
     white-space: nowrap;
 
-    &.is-available { background: rgba(111, 217, 154, .13); color: #6fd99a; }
-    &.is-lent { background: rgba(245, 185, 66, .13); color: #f5b942; }
-    &.is-collateral { background: rgba(122, 162, 255, .13); color: #7aa2ff; }
-    &.is-pledged { background: rgba(216, 130, 255, .13); color: #d882ff; }
+    &.is-available { background: ok(.13); color: var(--plr-ok); }
+    &.is-lent { background: warn(.13); color: var(--plr-warn); }
+    &.is-collateral { background: acc(.14); color: var(--plr-accent); }
+    &.is-pledged { background: rgba(216, 130, 255, .13); color: color-mix(in srgb, #d882ff 70%, var(--plr-text-hi)); }
 }
 
 .lending-lot-date {
     font-size: 11.5px;
-    color: #8492ac;
+    color: var(--plr-faint);
     white-space: nowrap;
 }
 
@@ -1015,25 +1020,25 @@ select.lending-input option {
         font-size: 11px;
         letter-spacing: .05em;
         text-transform: uppercase;
-        color: #8492ac;
-        border-bottom: 1px solid rgba(255, 255, 255, .08);
+        color: var(--plr-faint);
+        border-bottom: 1px solid stroke(.12);
         white-space: nowrap;
     }
 
     td {
         padding: 10px 12px;
-        color: #dfe6f2;
-        border-bottom: 1px solid rgba(255, 255, 255, .05);
+        color: var(--plr-text-2);
+        border-bottom: 1px solid stroke(.07);
     }
 
     tr:last-child td { border-bottom: 0; }
 
-    th:last-child, td:last-child { text-align: right; color: #8492ac; font-size: 12.5px; }
+    th:last-child, td:last-child { text-align: right; color: var(--plr-faint); font-size: 12.5px; }
 }
 
 .lending-ledger-amount {
     font-weight: 700;
-    color: #eef1f6;
+    color: var(--plr-text);
 }
 
 /* the fee line under a deposit/withdrawal amount in the transaction record */
@@ -1042,7 +1047,7 @@ select.lending-input option {
     margin-top: 2px;
     font-size: 11.5px;
     font-weight: 500;
-    color: #8492ac;
+    color: var(--plr-faint);
 }
 
 /* ---- transaction record (TransactionsCard) ---- */
@@ -1051,7 +1056,7 @@ select.lending-input option {
    is what the row IS, the reference is how it can be checked. */
 .lending-tx-kind {
     display: block;
-    color: #eef1f6;
+    color: var(--plr-text);
     white-space: nowrap;
 }
 
@@ -1062,7 +1067,7 @@ select.lending-input option {
     margin-top: 2px;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 11px;
-    color: #8492ac;
+    color: var(--plr-faint);
     text-decoration: none;
 
     svg { width: 11px; height: 11px; }
@@ -1114,7 +1119,7 @@ select.lending-input option {
     svg {
         width: 13px;
         height: 13px;
-        color: #8492ac;
+        color: var(--plr-faint);
         transition: transform 150ms ease;
     }
 
@@ -1139,8 +1144,8 @@ select.lending-input option {
 .lending-receipt {
     padding: 12px 14px;
     border-radius: 10px;
-    border: 1px solid rgba(255, 255, 255, .08);
-    background: rgba(255, 255, 255, .03);
+    border: 1px solid stroke(.12);
+    background: stroke(.05);
 }
 
 .lending-receipt-lines {
@@ -1156,11 +1161,11 @@ select.lending-input option {
     align-items: baseline;
     gap: 16px;
 
-    dt { color: #b9c3d6; }
+    dt { color: var(--plr-text-3); }
 
     dd {
         margin: 0;
-        color: #eef1f6;
+        color: var(--plr-text);
         font-variant-numeric: tabular-nums;
         white-space: nowrap;
     }
@@ -1169,7 +1174,7 @@ select.lending-input option {
         font-size: 12.5px;
 
         dt,
-        dd { color: #8492ac; }
+        dd { color: var(--plr-faint); }
     }
 
     /* What the movement came down to — ruled off above, so the eye lands on
@@ -1177,11 +1182,11 @@ select.lending-input option {
     &.is-total {
         margin-top: 2px;
         padding-top: 8px;
-        border-top: 1px solid rgba(255, 255, 255, .1);
+        border-top: 1px solid stroke(.14);
         font-weight: 700;
 
         dt,
-        dd { color: #eef1f6; }
+        dd { color: var(--plr-text); }
     }
 }
 
@@ -1192,15 +1197,15 @@ select.lending-input option {
     gap: 4px 8px;
     margin: 10px 0 0;
     padding-top: 10px;
-    border-top: 1px dashed rgba(255, 255, 255, .1);
+    border-top: 1px dashed stroke(.14);
     font-size: 11.5px;
-    color: #8492ac;
+    color: var(--plr-faint);
 
     /* The whole reference, not the shortened one in the row: it's what a
        member types into PayPal's search to find the same payment there. */
     code {
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        color: #b9c3d6;
+        color: var(--plr-text-3);
         word-break: break-all;
     }
 }
@@ -1226,7 +1231,7 @@ select.lending-input option {
     border: 0;
     border-radius: 8px;
     background: transparent;
-    color: #8492ac;
+    color: var(--plr-faint);
     cursor: pointer;
 
     svg {
@@ -1237,7 +1242,7 @@ select.lending-input option {
 
     &[aria-expanded='true'] svg { transform: rotate(180deg); }
 
-    &:hover { background: rgba(255, 255, 255, .06); color: #eef1f6; }
+    &:hover { background: stroke(.09); color: var(--plr-text); }
 
     &:focus-visible {
         outline: 2px solid var(--auth-primary);
@@ -1257,9 +1262,9 @@ select.lending-input option {
     text-transform: uppercase;
     white-space: nowrap;
 
-    &.is-good { background: rgba(111, 217, 154, .13); color: #6fd99a; }
-    &.is-progress { background: rgba(122, 162, 255, .13); color: #7aa2ff; }
-    &.is-warn { background: rgba(245, 185, 66, .13); color: #f5b942; }
+    &.is-good { background: ok(.13); color: var(--plr-ok); }
+    &.is-progress { background: acc(.14); color: var(--plr-accent); }
+    &.is-warn { background: warn(.13); color: var(--plr-warn); }
 }
 
 /* ---- borrow ---- */
@@ -1274,8 +1279,8 @@ select.lending-input option {
     gap: 12px;
     padding: 18px;
     border-radius: 14px;
-    background: rgba(224, 176, 96, .07);
-    border: 1px solid rgba(224, 176, 96, .28);
+    background: warn(.07);
+    border: 1px solid warn(.28);
 }
 
 .lending-open-loan-head {
@@ -1284,7 +1289,7 @@ select.lending-input option {
     justify-content: space-between;
     font-size: 13.5px;
     font-weight: 600;
-    color: #eef1f6;
+    color: var(--plr-text);
 }
 
 .lending-open-loan-next {
@@ -1292,14 +1297,14 @@ select.lending-input option {
     flex-direction: column;
     gap: 4px;
     padding-top: 10px;
-    border-top: 1px solid rgba(224, 176, 96, .18);
+    border-top: 1px solid warn(.18);
 }
 
 .lending-open-loan-amount {
     font-family: var(--auth-font-display);
     font-size: 26px;
     font-weight: 700;
-    color: #eef1f6;
+    color: var(--plr-text);
     letter-spacing: -.01em;
     font-variant-numeric: tabular-nums;
 }
@@ -1309,15 +1314,15 @@ select.lending-input option {
     flex-direction: column;
     gap: 6px;
     padding-top: 10px;
-    border-top: 1px solid rgba(224, 176, 96, .18);
+    border-top: 1px solid warn(.18);
 
     > div {
         display: flex;
         justify-content: space-between;
         font-size: 12.5px;
 
-        span:first-child { color: #9fadc6; }
-        span:last-child { color: #dfe6f2; font-weight: 600; font-variant-numeric: tabular-nums; }
+        span:first-child { color: var(--plr-muted); }
+        span:last-child { color: var(--plr-text-2); font-weight: 600; font-variant-numeric: tabular-nums; }
     }
 }
 
@@ -1326,7 +1331,7 @@ select.lending-input option {
     border: none;
     background: transparent;
     cursor: pointer;
-    color: #9fadc6;
+    color: var(--plr-muted);
     font-size: 12px;
     font-weight: 600;
     display: inline-flex;
@@ -1336,7 +1341,7 @@ select.lending-input option {
 
     svg { width: 13px; height: 13px; }
 
-    &:hover { color: #dfe6f2; }
+    &:hover { color: var(--plr-text-2); }
 }
 
 /* the caller's all-time borrowing record — quiet card, no icon, sits below
@@ -1348,8 +1353,8 @@ select.lending-input option {
     gap: 10px;
     padding: 16px;
     border-radius: 14px;
-    background: rgba(255, 255, 255, .025);
-    border: 1px solid rgba(255, 255, 255, .06);
+    background: stroke(.04);
+    border: 1px solid stroke(.09);
 }
 
 .lending-lifetime-pills {
@@ -1363,12 +1368,12 @@ select.lending-input option {
     border-radius: 8px;
     font-size: 11.5px;
     font-weight: 600;
-    background: rgba(255, 255, 255, .04);
-    border: 1px solid rgba(255, 255, 255, .07);
-    color: #9fadc6;
+    background: stroke(.06);
+    border: 1px solid stroke(.1);
+    color: var(--plr-muted);
 
-    &.is-good { color: #6fd99a; background: rgba(111, 217, 154, .1); border-color: rgba(111, 217, 154, .22); }
-    &.is-warn { color: #f5b942; background: rgba(245, 185, 66, .1); border-color: rgba(245, 185, 66, .22); }
+    &.is-good { color: var(--plr-ok); background: ok(.1); border-color: ok(.22); }
+    &.is-warn { color: var(--plr-warn); background: warn(.1); border-color: warn(.22); }
 }
 
 /* banner surfacing quote.eligible===false (an open loan blocking every
@@ -1380,9 +1385,9 @@ select.lending-input option {
     margin: 0;
     padding: 12px 16px;
     border-radius: 10px;
-    background: rgba(224, 176, 96, .08);
-    border: 1px solid rgba(224, 176, 96, .3);
-    color: #e0b060;
+    background: warn(.08);
+    border: 1px solid warn(.3);
+    color: var(--plr-warn);
     font-size: 13px;
     line-height: 1.5;
 }
@@ -1391,8 +1396,8 @@ select.lending-input option {
     display: inline-block;
     padding: 3px 7px;
     border-radius: 5px;
-    border: 1px solid rgba(224, 176, 96, .4);
-    color: #e0b060;
+    border: 1px solid warn(.4);
+    color: var(--plr-warn);
     font-size: 10px;
     font-weight: 700;
     letter-spacing: .05em;
@@ -1415,13 +1420,13 @@ select.lending-input option {
     gap: 6px;
     padding: 14px 16px;
     border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, .1);
-    background: rgba(255, 255, 255, .03);
+    border: 1px solid stroke(.14);
+    background: stroke(.05);
     text-align: left;
     cursor: pointer;
     transition: border-color .15s ease, background .15s ease;
 
-    &:hover { border-color: rgba(255, 255, 255, .22); }
+    &:hover { border-color: stroke(.3); }
 
     &.is-selected {
         border-color: var(--auth-primary);
@@ -1443,14 +1448,14 @@ select.lending-input option {
 .lending-product-tile-label {
     font-size: 13.5px;
     font-weight: 600;
-    color: #eef1f6;
+    color: var(--plr-text);
 }
 
 .lending-product-tile-rate {
     font-family: var(--auth-font-display);
     font-size: 19px;
     font-weight: 700;
-    color: #6fd99a;
+    color: var(--plr-ok);
 }
 
 /* the apply card's two-column split: fields+consent+submit on the left,
@@ -1475,7 +1480,7 @@ select.lending-input option {
     flex-direction: column;
     gap: 10px;
     padding-left: 24px;
-    border-left: 1px solid rgba(255, 255, 255, .08);
+    border-left: 1px solid stroke(.12);
     min-width: 0;
 }
 
@@ -1487,7 +1492,7 @@ select.lending-input option {
 
 /* the quote panel's Rate row highlighted the way ManageFundsCard already
    highlights its "good" figures elsewhere */
-.lending-quote-row b.is-good { color: #6fd99a; }
+.lending-quote-row b.is-good { color: var(--plr-ok); }
 
 .lending-product-picker {
     display: grid;
@@ -1498,9 +1503,9 @@ select.lending-input option {
 .lending-product {
     padding: 9px 10px;
     border-radius: 10px;
-    border: 1px solid rgba(255, 255, 255, .12);
-    background: rgba(255, 255, 255, .03);
-    color: #c3cede;
+    border: 1px solid stroke(.18);
+    background: stroke(.05);
+    color: var(--plr-text-3);
     font-size: 12.5px;
     font-weight: 600;
     cursor: pointer;
@@ -1509,7 +1514,7 @@ select.lending-input option {
     &.is-selected {
         border-color: var(--auth-primary);
         background: color-mix(in srgb, var(--auth-primary) 12%, transparent);
-        color: #eef1f6;
+        color: var(--plr-text);
     }
 }
 
@@ -1538,9 +1543,9 @@ select.lending-input option {
 .lending-amount-share {
     padding: 5px 0;
     border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, .1);
-    background: rgba(255, 255, 255, .03);
-    color: #9fadc6;
+    border: 1px solid stroke(.14);
+    background: stroke(.05);
+    color: var(--plr-muted);
     font-size: 12px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
@@ -1549,13 +1554,13 @@ select.lending-input option {
 
     &:hover:not(:disabled) {
         border-color: var(--auth-primary);
-        color: #eef1f6;
+        color: var(--plr-text);
     }
 
     &.is-active {
         background: color-mix(in srgb, var(--auth-primary) 16%, transparent);
         border-color: var(--auth-primary);
-        color: #eef1f6;
+        color: var(--plr-text);
     }
 
     &:disabled { opacity: .4; cursor: not-allowed; }
@@ -1577,10 +1582,10 @@ select.lending-input option {
     justify-content: space-between;
     gap: 12px;
     font-size: 13px;
-    color: #9fadc6;
+    color: var(--plr-muted);
 
     b {
-        color: #eef1f6;
+        color: var(--plr-text);
         font-variant-numeric: tabular-nums;
     }
 }
@@ -1604,7 +1609,7 @@ select.lending-input option {
         line-height: 1.35;
     }
 
-    b.is-warn { color: #f5b942; }
+    b.is-warn { color: var(--plr-warn); }
 }
 
 .lending-guarantor-asks {
@@ -1630,7 +1635,7 @@ select.lending-input option {
     gap: 10px;
     font-size: 12.5px;
     line-height: 1.5;
-    color: #9fadc6;
+    color: var(--plr-muted);
     cursor: pointer;
 
     input {
@@ -1670,14 +1675,14 @@ select.lending-input option {
     font-family: var(--auth-font-display);
     font-size: 34px;
     font-weight: 700;
-    color: #fff;
+    color: var(--plr-text-hi);
     font-variant-numeric: tabular-nums;
     line-height: 1;
 }
 
 .lending-eligibility-score-max {
     font-size: 13px;
-    color: rgba(255, 255, 255, .65);
+    color: text-a(.65);
 }
 
 .lending-eligibility-rows {
@@ -1685,7 +1690,7 @@ select.lending-input option {
     flex-direction: column;
     gap: 7px;
     padding-top: 4px;
-    border-top: 1px solid rgba(255, 255, 255, .12);
+    border-top: 1px solid stroke(.18);
 }
 
 /* ---- loans ---- */
@@ -1702,8 +1707,8 @@ select.lending-input option {
 
 .lending-loan {
     border-radius: 14px;
-    border: 1px solid rgba(255, 255, 255, .07);
-    background: rgba(255, 255, 255, .025);
+    border: 1px solid stroke(.1);
+    background: stroke(.04);
     overflow: hidden;
 }
 
@@ -1719,7 +1724,7 @@ select.lending-input option {
     cursor: pointer;
     text-align: left;
 
-    > svg { width: 16px; height: 16px; color: #8492ac; flex-shrink: 0; }
+    > svg { width: 16px; height: 16px; color: var(--plr-faint); flex-shrink: 0; }
 }
 
 .lending-loan-title {
@@ -1730,13 +1735,13 @@ select.lending-input option {
 
     b {
         font-size: 14.5px;
-        color: #eef1f6;
+        color: var(--plr-text);
         font-variant-numeric: tabular-nums;
     }
 
     span {
         font-size: 12px;
-        color: #8492ac;
+        color: var(--plr-faint);
     }
 }
 
@@ -1749,11 +1754,11 @@ select.lending-input option {
     text-transform: uppercase;
     white-space: nowrap;
 
-    &.is-pending { background: rgba(245, 185, 66, .13); color: #f5b942; }
-    &.is-active { background: rgba(122, 162, 255, .13); color: #7aa2ff; }
-    &.is-closed { background: rgba(111, 217, 154, .13); color: #6fd99a; }
+    &.is-pending { background: warn(.13); color: var(--plr-warn); }
+    &.is-active { background: acc(.14); color: var(--plr-accent); }
+    &.is-closed { background: ok(.13); color: var(--plr-ok); }
     &.is-defaulted,
-    &.is-declined { background: rgba(255, 125, 125, .13); color: #ff8f8f; }
+    &.is-declined { background: bad(.13); color: var(--plr-bad); }
 }
 
 .lending-loan-detail {
@@ -1761,14 +1766,14 @@ select.lending-input option {
     flex-direction: column;
     gap: 11px;
     padding: 0 14px 14px;
-    border-top: 1px solid rgba(255, 255, 255, .06);
+    border-top: 1px solid stroke(.09);
     padding-top: 12px;
 }
 
 .lending-liquidation {
-    color: #ff8f8f;
+    color: var(--plr-bad);
 
-    svg { color: #ff8f8f; }
+    svg { color: var(--plr-bad); }
 }
 
 .lending-repay {
@@ -1813,14 +1818,14 @@ select.lending-input option {
     gap: 1px;
     min-width: 0;
 
-    b { font-size: 13.5px; color: #eef1f6; }
-    span { font-size: 12px; color: #9fadc6; }
+    b { font-size: 13.5px; color: var(--plr-text); }
+    span { font-size: 12px; color: var(--plr-muted); }
 }
 
 .lending-payment-method-check {
     width: 16px;
     height: 16px;
-    color: #6fd99a;
+    color: var(--plr-ok);
     flex-shrink: 0;
 }
 
@@ -1843,8 +1848,8 @@ select.lending-input option {
     border-radius: 16px;
     display: grid;
     place-items: center;
-    background: rgba(111, 217, 154, .12);
-    color: #6fd99a;
+    background: ok(.12);
+    color: var(--plr-ok);
 
     svg { width: 26px; height: 26px; }
 }
@@ -1854,7 +1859,7 @@ select.lending-input option {
     font-family: var(--auth-font-display);
     font-size: 17px;
     font-weight: 600;
-    color: #eef1f6;
+    color: var(--plr-text);
 }
 
 /* Pay page: payment history as a list of rows (not a table) — icon, amount +
@@ -1874,8 +1879,8 @@ select.lending-input option {
     gap: 12px;
     padding: 11px 14px;
     border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, .07);
-    background: rgba(255, 255, 255, .025);
+    border: 1px solid stroke(.1);
+    background: stroke(.04);
 }
 
 .lending-payment-row-icon {
@@ -1886,8 +1891,8 @@ select.lending-input option {
     height: 30px;
     border-radius: 9px;
     flex-shrink: 0;
-    background: rgba(111, 217, 154, .13);
-    color: #6fd99a;
+    background: ok(.13);
+    color: var(--plr-ok);
 
     svg { width: 14px; height: 14px; }
 }
@@ -1899,8 +1904,8 @@ select.lending-input option {
     flex-direction: column;
     gap: 1px;
 
-    b { font-size: 13.5px; color: #eef1f6; font-variant-numeric: tabular-nums; }
-    span { font-size: 11.5px; color: #8492ac; }
+    b { font-size: 13.5px; color: var(--plr-text); font-variant-numeric: tabular-nums; }
+    span { font-size: 11.5px; color: var(--plr-faint); }
 }
 
 .lending-payment-row-split {
@@ -1910,12 +1915,12 @@ select.lending-input option {
     align-items: flex-end;
     gap: 1px;
     font-size: 11.5px;
-    color: #9fadc6;
+    color: var(--plr-muted);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 
-    .is-interest { color: #f5b942; }
-    .is-fee { color: #8492ac; }
+    .is-interest { color: var(--plr-warn); }
+    .is-fee { color: var(--plr-faint); }
 }
 
 /* routes to the Pay page — the actual repay flow lives there now, not inline */
@@ -1964,25 +1969,25 @@ select.lending-input option {
     gap: 10px;
     padding: 13px 14px;
     border-radius: 14px;
-    border: 1px solid rgba(255, 255, 255, .07);
-    background: rgba(255, 255, 255, .025);
+    border: 1px solid stroke(.1);
+    background: stroke(.04);
 }
 
 .lending-invite-title {
     margin: 0 0 3px;
     font-size: 13.5px;
-    color: #dfe6f2;
+    color: var(--plr-text-2);
 
-    b { color: #eef1f6; }
+    b { color: var(--plr-text); }
 }
 
 .lending-invite-warning {
     margin: 6px 0 0;
     font-size: 12.5px;
     line-height: 1.5;
-    color: #f5b942;
+    color: var(--plr-warn);
 
-    b { color: #ffce7a; }
+    b { color: var(--plr-warn); }
 }
 
 .lending-invite-actions {
@@ -2003,8 +2008,8 @@ select.lending-input option {
     gap: 11px;
     padding: 12px 13px 13px;
     border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, .07);
-    background: rgba(255, 255, 255, .025);
+    border: 1px solid stroke(.1);
+    background: stroke(.04);
 }
 
 .lending-custody-head {
@@ -2016,7 +2021,7 @@ select.lending-input option {
         margin: 0;
         font-size: 13.5px;
         font-weight: 600;
-        color: #eef1f6;
+        color: var(--plr-text);
     }
 
     .lending-card-icon { width: 26px; height: 26px; }
@@ -2032,10 +2037,10 @@ select.lending-input option {
     letter-spacing: .04em;
     text-transform: uppercase;
 
-    &.is-pending { background: rgba(245, 185, 66, .13); color: #f5b942; }
-    &.is-locked { background: rgba(122, 162, 255, .13); color: #7aa2ff; }
-    &.is-released { background: rgba(111, 217, 154, .13); color: #6fd99a; }
-    &.is-seized { background: rgba(255, 125, 125, .13); color: #ff8f8f; }
+    &.is-pending { background: warn(.13); color: var(--plr-warn); }
+    &.is-locked { background: acc(.14); color: var(--plr-accent); }
+    &.is-released { background: ok(.13); color: var(--plr-ok); }
+    &.is-seized { background: bad(.13); color: var(--plr-bad); }
 }
 
 .lending-custody-grid {
@@ -2048,13 +2053,13 @@ select.lending-input option {
         font-size: 10.5px;
         letter-spacing: .05em;
         text-transform: uppercase;
-        color: #8492ac;
+        color: var(--plr-faint);
     }
 
     dd {
         margin: 2px 0 0;
         font-size: 13px;
-        color: #dfe6f2;
+        color: var(--plr-text-2);
         font-variant-numeric: tabular-nums;
     }
 }
@@ -2068,8 +2073,8 @@ select.lending-input option {
 /* A feed that sat outside the band is shown, not hidden — "two of five feeds
    disagreed" is exactly what a reviewer should be able to see behind a price. */
 .lending-feeds tr.is-dropped td {
-    color: #8492ac;
-    text-decoration: line-through solid rgba(255, 255, 255, .25);
+    color: var(--plr-faint);
+    text-decoration: line-through solid text-a(.25);
 }
 
 .lending-moves {
@@ -2088,8 +2093,8 @@ select.lending-input option {
     flex-wrap: wrap;
     padding: 8px 0;
     font-size: 13px;
-    color: #dfe6f2;
-    border-bottom: 1px solid rgba(255, 255, 255, .05);
+    color: var(--plr-text-2);
+    border-bottom: 1px solid stroke(.07);
 
     &:last-child { border-bottom: 0; }
 }
@@ -2178,8 +2183,8 @@ select.lending-input option {
     font-weight: 700;
     letter-spacing: .04em;
     text-transform: uppercase;
-    background: rgba(245, 185, 66, .13);
-    color: #f5b942;
+    background: warn(.13);
+    color: var(--plr-warn);
 }
 
 /* ---- responsive ---- */
@@ -2201,5 +2206,5 @@ select.lending-input option {
     .lending-tier-summary-stats { gap: 16px; }
     .lending-product-tiles { flex-direction: column; }
     .lending-borrow-split { flex-direction: column; }
-    .lending-borrow-quotepanel { padding-left: 0; padding-top: 16px; border-left: 0; border-top: 1px solid rgba(255, 255, 255, .08); }
+    .lending-borrow-quotepanel { padding-left: 0; padding-top: 16px; border-left: 0; border-top: 1px solid stroke(.12); }
 }

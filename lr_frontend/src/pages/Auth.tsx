@@ -6,6 +6,7 @@ import RegisterScreen from '../elements/Auth/RegisterScreen'
 import ResetScreen from '../elements/Auth/ResetScreen'
 import TermsModal from '../elements/Auth/TermsModal'
 import VerifyScreen from '../elements/Auth/VerifyScreen'
+import ThemeSwitcher from '../elements/ThemeSwitcher'
 import useAuthFunctions from '../functions/Auth/AuthFunctions'
 
 function Auth() {
@@ -14,7 +15,8 @@ function Auth() {
 
     return (
         <main className='auth'>
-            <img className='auth-bg' src='/pictures/hero-bg.png' alt='' />
+            <ThemeSwitcher className='auth-theme' />
+            <ThemeSwitcher variant='cycle' className='auth-theme-cycle' />
             <section className='auth-card'>
                 <div className='auth-panel'>
                     <form onSubmit={submit}>

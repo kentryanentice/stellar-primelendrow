@@ -1,3 +1,5 @@
+@use '../../core/palette' as *;
+
 /* ---------------- stepper ---------------- */
 .kyc-stepper {
     width: 174px;
@@ -10,8 +12,8 @@
     left: 25px;
     top: 20px;
     bottom: 20px;
-    width: 2px;
-    background: rgba(255, 255, 255, .1);
+    width: 1px;
+    background: stroke(.2);
 }
 
 .kyc-stepper-list {
@@ -28,6 +30,7 @@
     padding: 10px 6px;
     border: 0;
     background: transparent;
+    font-family: inherit;
     cursor: pointer;
     text-align: left;
 
@@ -41,33 +44,36 @@
     flex-shrink: 0;
     display: grid;
     place-items: center;
-    border: 1.5px solid rgba(255, 255, 255, .16);
+    border: 1px solid stroke(.22);
+    background: glass(.5);
+    -webkit-backdrop-filter: blur(10px);
     backdrop-filter: blur(10px);
-    color: #5f6c85;
+    color: var(--plr-faint);
     z-index: 1;
-    transition: background .2s ease, border-color .2s ease, color .2s ease;
+    transition: background-color .2s ease, border-color .2s ease, color .2s ease;
 
     svg { width: 20px; height: 20px; }
 
     .kyc-step.is-active & {
-        background: var(--auth-primary-grad);
+        background: var(--plr-primary);
         border-color: transparent;
-        color: #fff;
+        color: var(--plr-on-primary);
+        box-shadow: 0 8px 20px -6px var(--plr-primary-glow);
     }
 
     .kyc-step.is-done & {
-        background: var(--auth-primary);
-        border-color: transparent;
-        color: #fff;
+        background: ok(.14);
+        border-color: ok(.45);
+        color: var(--plr-ok);
     }
 }
 
 .kyc-step-label {
     font-size: 14px;
     font-weight: 600;
-    color: #5f6c85;
+    color: var(--plr-faint);
     white-space: nowrap;
 
-    .kyc-step.is-active & { color: #f4f7fb; }
-    .kyc-step.is-done & { color: #cfd7e6; }
+    .kyc-step.is-active & { color: var(--plr-text-hi); }
+    .kyc-step.is-done & { color: var(--plr-text-2); }
 }

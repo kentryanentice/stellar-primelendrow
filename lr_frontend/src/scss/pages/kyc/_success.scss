@@ -10,7 +10,7 @@
     width: 76px;
     height: 76px;
     border-radius: 50%;
-    background: rgba(240, 169, 59, .15);
+    background: rgba(var(--plr-warn-rgb), calc(.15 * var(--plr-status-k)));
     display: grid;
     place-items: center;
     margin: 0 auto 24px;
@@ -23,13 +23,13 @@
     font-family: var(--auth-font-display);
     font-size: 28px;
     font-weight: 700;
-    color: #f4f7fb;
+    color: var(--plr-text);
 }
 
 .kyc-success > p {
     margin: 0 0 32px;
     font-size: 14.5px;
-    color: #8b98b3;
+    color: var(--plr-muted);
 }
 
 .kyc-success-badges {
@@ -46,9 +46,9 @@
         padding: 8px 14px;
         border-radius: 999px;
         background: var(--auth-panel-bg);
-        border: 1px solid rgba(255, 255, 255, .08);
+        border: 1px solid var(--plr-line);
         font-size: 12.5px;
-        color: #cfd7e6;
+        color: var(--plr-text-2);
 
         svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--auth-success); }
     }
@@ -84,11 +84,11 @@
     font-family: var(--auth-font-display);
     font-size: 28px;
     font-weight: 500;
-    color: #f4f7fb;
+    color: var(--plr-text);
 }
 
 .kyc-guard > p {
     margin: 0 0 32px;
     font-size: 14.5px;
-    color: #8b98b3;
+    color: var(--plr-muted);
 }

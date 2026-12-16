@@ -1,3 +1,5 @@
+@use '../../core/palette' as *;
+
 .admin-carousel {
     /* single source of truth for card width and how many fit on screen at
        once — the track's viewport width and Carousel.tsx's pagination
@@ -25,15 +27,16 @@
     place-items: center;
     border-radius: 50%;
     aspect-ratio: 1;
-    border: 1px solid rgba(255, 255, 255, .14);
-    background: var(--auth-panel-bg);
-    color: #cfd7e6;
+    border: 1px solid stroke(.24);
+    background: var(--plr-solid);
+    color: var(--plr-text-2);
     cursor: pointer;
-    transition: background .15s ease, color .15s ease, opacity .15s ease;
+    box-shadow: 0 6px 14px -4px shade(.6);
+    transition: background-color var(--plr-hover) ease, color var(--plr-hover) ease, border-color var(--plr-hover) ease, opacity var(--plr-hover) ease;
 
     svg { width: 19px; height: 19px; }
 
-    &:hover:not(:disabled) { background: rgba(255, 255, 255, .08); color: var(--color-accent-500); }
+    &:hover:not(:disabled) { background: var(--plr-solid-2); color: var(--plr-text-hi); border-color: stroke(.5); }
     &:disabled { opacity: .3; cursor: default; }
 }
 
@@ -72,14 +75,14 @@
     padding: 0;
     border: 0;
     border-radius: 50%;
-    background: rgba(255, 255, 255, .16);
+    background: stroke(.24);
     cursor: pointer;
-    transition: background .15s ease, transform .15s ease;
+    transition: background-color .15s ease, transform .15s ease;
 
-    &:hover:not(.is-active) { background: rgba(255, 255, 255, .3); }
+    &:hover:not(.is-active) { background: stroke(.45); }
 
     &.is-active {
-        background: var(--color-accent-500);
+        background: var(--plr-accent);
         transform: scale(1.3);
     }
 }
@@ -90,14 +93,11 @@
     scroll-snap-align: start;
     display: flex;
     flex-direction: column;
-    border-radius: 20px;
+    @include card(null, 18px);
     overflow: hidden;
-    background: linear-gradient(180deg, rgba(255, 255, 255, .05), rgba(255, 255, 255, .015));
-    border: 1px solid rgba(255, 255, 255, .09);
-    box-shadow: 0 20px 46px -30px rgba(0, 0, 0, .55);
-    transition: border-color .15s ease, transform .15s ease;
+    transition: border-color var(--plr-hover) ease, transform var(--plr-hover) var(--plr-ease);
 
-    &:hover { border-color: rgba(255, 255, 255, .18); transform: translateY(-2px); }
+    &:hover { border-color: stroke(.32); transform: translateY(-2px); }
 }
 
 .admin-card-head {
@@ -112,13 +112,14 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 4px 11px;
+    height: 24px;
+    padding: 0 10px;
     border-radius: 999px;
     font-size: 11px;
     font-weight: 700;
-    color: var(--color-accent-400);
-    border: 1px solid color-mix(in srgb, var(--auth-primary), transparent 60%);
-    background: color-mix(in srgb, var(--auth-primary), transparent 88%);
+    letter-spacing: .04em;
+    color: var(--plr-accent);
+    background: acc(.14);
     max-width: 210px;
     overflow: hidden;
     white-space: nowrap;
@@ -129,13 +130,13 @@
     width: 12px;
     height: 12px;
     flex-shrink: 0;
-    color: var(--auth-danger);
+    color: var(--plr-bad);
 }
 
 .admin-card-time {
     flex-shrink: 0;
-    font-size: 11.5px;
-    color: #7186ad;
+    font-size: 12px;
+    color: var(--plr-faint);
 }
 
 .admin-card-photos {
@@ -148,10 +149,10 @@
     position: relative;
     flex: 1;
     height: 148px;
-    border-radius: 14px;
+    border-radius: 12px;
     overflow: hidden;
-    background: #0a1630;
-    border: 1px solid rgba(255, 255, 255, .1);
+    background: deep(.5);
+    border: 1px solid stroke(.14);
 
     img { width: 100%; height: 100%; object-fit: cover; }
 }
@@ -162,9 +163,11 @@
     margin: auto;
     width: 40px;
     height: 40px;
-    color: #2c3c60;
+    color: var(--plr-faint);
+    opacity: .6;
 }
 
+// sits on the photo itself, so it stays dark glass in every theme
 .admin-card-photo-tag {
     position: absolute;
     top: 8px;
@@ -175,6 +178,7 @@
     padding: 4px 8px;
     border-radius: 999px;
     background: rgba(7, 13, 28, .72);
+    -webkit-backdrop-filter: blur(6px);
     backdrop-filter: blur(6px);
     font-size: 9px;
     font-weight: 700;
@@ -186,13 +190,13 @@
         width: 6px;
         height: 6px;
         border-radius: 50%;
-        background: var(--auth-danger);
+        background: #f08a8a;
     }
 
     &:not(.is-live) {
         left: auto;
         right: 8px;
-        color: var(--color-accent-400);
+        color: #a3b8f1;
     }
 }
 
@@ -218,49 +222,53 @@
 
 .admin-card-score-value {
     font-family: var(--auth-font-display);
-    font-weight: 700;
-    font-size: 26px;
+    font-weight: 600;
+    font-size: 28px;
     line-height: 1;
+    font-variant-numeric: tabular-nums;
 
-    &.is-strong { color: var(--auth-success); }
-    &.is-review { color: var(--auth-warn); }
-    &.is-low { color: var(--auth-danger); }
+    &.is-strong { color: var(--plr-ok); }
+    &.is-review { color: var(--plr-warn); }
+    &.is-low { color: var(--plr-bad); }
 }
 
 .admin-card-score-label {
-    font-size: 10px;
-    letter-spacing: .04em;
-    text-transform: uppercase;
-    color: #7186ad;
+    @include label;
+    font-size: 11px;
 }
 
 .admin-card-verdict {
     flex-shrink: 0;
-    padding: 4px 10px;
+    display: inline-flex;
+    align-items: center;
+    height: 24px;
+    padding: 0 10px;
     border-radius: 999px;
-    font-size: 10.5px;
+    font-size: 11px;
     font-weight: 700;
+    letter-spacing: .04em;
+    text-transform: uppercase;
 
-    &.is-strong { color: var(--auth-success); background: rgba(60, 196, 90, .14); }
-    &.is-review { color: var(--auth-warn); background: rgba(240, 169, 59, .15); }
-    &.is-low { color: var(--auth-danger); background: rgba(239, 93, 93, .14); }
+    &.is-strong { color: var(--plr-ok); background: ok(.12); }
+    &.is-review { color: var(--plr-warn); background: warn(.14); }
+    &.is-low { color: var(--plr-bad); background: bad(.14); }
 }
 
 .admin-card-track {
-    height: 7px;
+    height: 6px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, .08);
+    background: stroke(.14);
     overflow: hidden;
 }
 
 .admin-card-fill {
     height: 100%;
     border-radius: inherit;
-    transition: width .25s ease;
+    transition: width .8s var(--plr-ease);
 
-    &.is-strong { background: var(--auth-success); }
-    &.is-review { background: var(--auth-warn); }
-    &.is-low { background: var(--auth-danger); }
+    &.is-strong { background: var(--plr-ok); }
+    &.is-review { background: var(--plr-warn); }
+    &.is-low { background: var(--plr-bad); }
 }
 
 .admin-card-badges {
@@ -274,39 +282,23 @@
     align-items: center;
     gap: 6px;
     padding: 5px 10px;
-    border-radius: 9px;
-    background: rgba(255, 255, 255, .04);
-    border: 1px solid rgba(255, 255, 255, .07);
+    border-radius: 999px;
+    background: deep(.24);
+    border: 1px solid stroke(.16);
     font-size: 11px;
     font-weight: 600;
-    color: #c9d6f0;
+    color: var(--plr-text-2);
 
     svg { width: 12px; height: 12px; }
 
-    &.is-passed svg { color: var(--auth-success); }
-    &.is-bypassed svg { color: var(--auth-warn); }
+    &.is-passed svg { color: var(--plr-ok); }
+    &.is-bypassed svg { color: var(--plr-warn); }
 }
 
 .admin-card-info {
+    @include btn-primary(42px);
     margin-top: 4px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    padding: 12px;
-    border: 0;
-    border-radius: 12px;
-    background: var(--auth-primary-grad);
-    color: #fff;
-    font-size: 13.5px;
-    font-weight: 700;
-    cursor: pointer;
-    transition: transform .15s ease, box-shadow .15s ease;
+    font-size: 14px;
 
     svg { width: 16px; height: 16px; }
-
-    &:hover {
-        transform: translateY(-1px);
-        box-shadow: 0 12px 22px -10px rgba(var(--auth-primary-rgb), .6);
-    }
 }

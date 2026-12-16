@@ -57,22 +57,31 @@ textarea {
 
 // Mobile rubber-band/overscroll bounce paints whatever is behind the
 // document once you scroll past its real content — that's `html`'s own
-// background, not `body`'s. `body` was styled but `html` never was, so
-// bounce scrolling flashed the browser's default white past every page's
-// dark theme. Kept in sync with `body` rather than a hardcoded fallback so
-// it always matches the current page/theme.
+// background, not `body`'s. Both follow the theme's page colour so bounce
+// scrolling never flashes a different shade past the hex backdrop.
 html {
-	background: var(--color-bg);
+	background: var(--plr-body);
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+	/* the page itself shows no scrollbar (it still scrolls by wheel, touch
+	   and keys); only inner panels keep the thin one */
+	scrollbar-width: none;
+}
+
+html::-webkit-scrollbar,
+body::-webkit-scrollbar {
+	display: none;
+	width: 0;
+	height: 0;
 }
 
 body {
-	background: var(--color-bg);
-	color: var(--color-text);
-	font-weight: 300;
+	background: var(--plr-body);
+	color: var(--plr-text);
+	font-weight: 400;
 	min-height: 100vh;
 	@include flex-center(row);
-	// overflow: hidden;
-	transition: background 0.4s ease, color 0.4s ease;
+	transition: background-color .45s ease, color .45s ease;
 }
 
 #primelendrow {
@@ -80,39 +89,58 @@ body {
 	min-height: 100vh;
 }
 
-// * {
-//     scrollbar-width: thin;
-//     scrollbar-color: #44e37f transparent;
-// }
-
-::-webkit-scrollbar {
-    display: none;           
-    // width: 10px;
+a,
+button {
+	-webkit-tap-highlight-color: transparent;
+	touch-action: manipulation;
 }
 
-::-webkit-scrollbar-track {
-    background: transparent;
+a:focus-visible,
+button:focus-visible {
+	outline: 2px solid var(--plr-focus);
+	outline-offset: 3px;
+}
+
+img,
+a,
+svg {
+	-webkit-user-drag: none;
+}
+
+/* inner panels: a thin scrollbar in the accent, the track left clear so the
+   background shows through */
+::-webkit-scrollbar {
+	width: 6px;
+	height: 6px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+	background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-    background-color: var(--color-accent-600);
-    border-radius: 10px;
-    border: 2px solid transparent;
-    background-clip: content-box;
+	border-radius: 999px;
+	background: rgba(var(--plr-accent-rgb), .38);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-    background-color: var(--color-accent-400);
+	background: rgba(var(--plr-accent-rgb), .7);
+}
+
+::-webkit-scrollbar-thumb:active {
+	background: var(--plr-accent);
 }
 
 ::-webkit-scrollbar-button {
-    display: none;
-    width: 0;
-    height: 0;
+	display: none;
+	width: 0;
+	height: 0;
 }
 
-::-webkit-scrollbar-track {
-	display: none;
-    width: 0;
-    height: 0;
+@supports not selector(::-webkit-scrollbar) {
+	* {
+		scrollbar-width: thin;
+		scrollbar-color: rgba(var(--plr-accent-rgb), .45) transparent;
+	}
 }

@@ -1,0 +1,277 @@
+/* Theme tokens — the three looks from the PrimeLendRow Hero design.
+
+   Blue ("PrimeLendRow") is the default; Light and Dark swap the same names on
+   <html data-theme="…">. public/theme-init.js sets the attribute before the
+   first paint, ThemeProvider keeps it in step afterwards.
+
+   Translucent colours come in families: an RGB triple plus a multiplier `-k`.
+   A style asks for the family at the Blue alpha it was designed at — see
+   core/_palette.scss (`glass(.5)`, `stroke(.14)` …) — and each theme scales
+   that alpha the way the design's own light/dark maps do. Solid colours are
+   plain variables. Nothing below hard-codes a page; pages only read these. */
+
+:root {
+	color-scheme: dark;
+
+	/* page */
+	--plr-page: #3b455c;
+	--plr-page-rgb: 59, 69, 92;
+	--plr-page-k: 1;
+	--plr-body: #3b455c;
+	--plr-bg-img: url('/pictures/landing-bg.webp');
+	--plr-bg-filter: none;
+
+	/* text, strongest to faintest */
+	--plr-text-hi: #ffffff;
+	--plr-text: #eef9fe;
+	--plr-text-rgb: 238, 249, 254;
+	--plr-text-2: #c5cfdb;
+	--plr-text-3: #bbc6d1;
+	--plr-muted: #a6b4c0;
+	--plr-faint: #8794a3;
+
+	/* accent (text, icons, active marks) and its tints */
+	--plr-accent: #a3b8f1;
+	--plr-accent-rgb: 163, 184, 241;
+	--plr-accent-k: 1;
+
+	/* the primary action: the same blue pill in every theme */
+	--plr-primary-1: #3f6fea;
+	--plr-primary-2: #2d52d2;
+	--plr-primary-glow: rgba(50, 90, 230, .55);
+	--plr-on-primary: #ffffff;
+
+	/* status: solid ink for text/icons, a softer ink for text on its own tint */
+	--plr-ok: #6fd6a5;
+	--plr-ok-ink: #c9f3df;
+	--plr-ok-rgb: 111, 214, 165;
+	--plr-warn: #e9c27a;
+	--plr-warn-ink: #f5e2bd;
+	--plr-warn-rgb: 233, 194, 122;
+	--plr-bad: #f08a8a;
+	--plr-bad-ink: #f9cfcf;
+	--plr-bad-rgb: 240, 138, 138;
+	--plr-status-k: 1;
+
+	/* surface families */
+	--plr-glass-rgb: 16, 36, 52;
+	--plr-glass-k: 1;
+	--plr-edge-rgb: 110, 180, 215;
+	--plr-edge-k: 1;
+	--plr-stroke-rgb: 190, 207, 245;
+	--plr-stroke-k: 1;
+	--plr-tint-rgb: 120, 145, 215;
+	--plr-tint-k: 1;
+	--plr-ink-rgb: 20, 28, 53;
+	--plr-ink-k: 1;
+	--plr-deep-rgb: 10, 20, 40;
+	--plr-deep-k: 1;
+	--plr-shade-rgb: 5, 9, 24;
+	--plr-shade-k: 1;
+	--plr-veil-rgb: 255, 255, 255;
+	--plr-veil-k: 1;
+
+	/* opaque surfaces: small controls, menus, tooltips, dialogs */
+	--plr-solid: #1b2645;
+	--plr-solid-2: #24315a;
+	--plr-solid-3: #273b62;
+	--plr-pop: rgba(16, 28, 46, .96);
+	--plr-dialog-top: rgba(28, 44, 70, .97);
+	--plr-dialog-bot: rgba(19, 31, 52, .98);
+	--plr-scrim: rgba(8, 14, 30, .5);
+	--plr-dialog-scrim: rgba(6, 12, 28, .62);
+	--plr-highlight: rgba(255, 255, 255, .09);
+	--plr-focus: #c8d5fa;
+
+	/* paper: the white form side of the sign-in card */
+	--plr-paper: #ffffff;
+	--plr-paper-2: #eef1f7;
+	--plr-paper-ink: #0e1b34;
+	--plr-paper-muted: #5b6676;
+	--plr-paper-line: #e1e6ef;
+	--plr-paper-field: #f6f8fc;
+	--plr-paper-link: #3662e3;
+	--plr-paper-top: rgba(255, 255, 255, .97);
+	--plr-paper-bot: rgba(243, 247, 253, .95);
+	--plr-paper-ok: #1e9a5a;
+	--plr-paper-warn: #c98512;
+	--plr-paper-bad: #e5484d;
+
+	/* motion */
+	--plr-ease: cubic-bezier(.16, 1, .3, 1);
+	--plr-spring: cubic-bezier(.34, 1.36, .64, 1);
+	--plr-hover: 220ms;
+	--plr-press: 140ms;
+}
+
+:root[data-theme='light'] {
+	color-scheme: light;
+
+	--plr-page: #e7ecf6;
+	--plr-page-rgb: 231, 236, 246;
+	--plr-page-k: 1.5;
+	--plr-body: #eef1f6;
+	--plr-bg-img: url('/pictures/landing-bg-light.webp');
+	--plr-bg-filter: none;
+
+	--plr-text-hi: #10141a;
+	--plr-text: #111b1f;
+	--plr-text-rgb: 17, 27, 31;
+	--plr-text-2: #2f3944;
+	--plr-text-3: #36414b;
+	--plr-muted: #42515d;
+	--plr-faint: #5f6d7d;
+
+	/* the periwinkle darkens enough to read as text on white */
+	--plr-accent: color-mix(in oklab, #a3b8f1 45%, #17286b);
+	--plr-accent-rgb: 96, 123, 206;
+	--plr-accent-k: 1.1;
+
+	--plr-ok: #147550;
+	--plr-ok-ink: #127555;
+	--plr-ok-rgb: 84, 188, 140;
+	--plr-warn: #805c06;
+	--plr-warn-ink: #7e5d07;
+	--plr-warn-rgb: 206, 167, 96;
+	--plr-bad: #9e4144;
+	--plr-bad-ink: #8a3236;
+	--plr-bad-rgb: 214, 115, 116;
+	--plr-status-k: 1.3;
+
+	--plr-glass-rgb: 241, 248, 255;
+	--plr-glass-k: 1.5;
+	--plr-edge-rgb: 28, 55, 68;
+	--plr-edge-k: .75;
+	--plr-stroke-rgb: 41, 50, 72;
+	--plr-stroke-k: .75;
+	--plr-tint-rgb: 96, 123, 206;
+	--plr-tint-k: 1.1;
+	--plr-ink-rgb: 247, 249, 255;
+	--plr-ink-k: 1.5;
+	--plr-deep-rgb: 251, 252, 255;
+	--plr-deep-k: 1.5;
+	--plr-shade-rgb: 34, 41, 56;
+	--plr-shade-k: .32;
+	--plr-veil-rgb: 51, 51, 51;
+	--plr-veil-k: .75;
+
+	--plr-solid: #f2f5ff;
+	--plr-solid-2: #edf1fc;
+	--plr-solid-3: #e9eff9;
+	--plr-pop: rgba(247, 250, 255, .96);
+	--plr-dialog-top: rgba(238, 245, 255, .97);
+	--plr-dialog-bot: rgba(245, 249, 255, .98);
+	--plr-scrim: rgba(15, 23, 42, .32);
+	--plr-dialog-scrim: rgba(15, 23, 42, .32);
+	--plr-focus: var(--plr-accent);
+}
+
+:root[data-theme='dark'] {
+	color-scheme: dark;
+
+	--plr-page: #17191d;
+	--plr-page-rgb: 23, 25, 29;
+	--plr-body: #17191d;
+	--plr-bg-img: url('/pictures/landing-bg.webp');
+	/* the same texture without its blue, sunk well back */
+	--plr-bg-filter: grayscale(1) brightness(.42) contrast(1.08);
+
+	--plr-text-hi: #ffffff;
+	--plr-text: #f5f7f8;
+	--plr-text-rgb: 245, 247, 248;
+	--plr-text-2: #ccced0;
+	--plr-text-3: #c3c5c6;
+	--plr-muted: #b0b2b4;
+	--plr-faint: #919395;
+
+	--plr-accent-rgb: 174, 185, 214;
+
+	--plr-glass-rgb: 12, 15, 17;
+	--plr-edge-rgb: 162, 171, 177;
+	--plr-edge-k: .85;
+	--plr-stroke-rgb: 204, 207, 213;
+	--plr-stroke-k: .85;
+	--plr-tint-rgb: 134, 147, 182;
+	--plr-ink-rgb: 11, 13, 17;
+	--plr-deep-rgb: 9, 10, 14;
+	--plr-shade-rgb: 0, 0, 0;
+	--plr-shade-k: 1.15;
+	--plr-veil-k: .85;
+
+	--plr-solid: #0e1015;
+	--plr-solid-2: #11141a;
+	--plr-solid-3: #13161c;
+	--plr-pop: rgba(11, 13, 16, .96);
+	--plr-dialog-top: rgba(15, 18, 22, .97);
+	--plr-dialog-bot: rgba(12, 14, 17, .98);
+	--plr-scrim: rgba(7, 8, 11, .5);
+	--plr-dialog-scrim: rgba(7, 8, 10, .62);
+	--plr-focus: #d2d6e1;
+
+	--plr-paper: #181818;
+	--plr-paper-2: #1d1f22;
+	--plr-paper-ink: #dee4ef;
+	--plr-paper-muted: #a4a8ae;
+	--plr-paper-line: #2c2f34;
+	--plr-paper-field: #212327;
+	--plr-paper-link: #a3b8f1;
+	--plr-paper-top: rgba(24, 24, 24, .97);
+	--plr-paper-bot: rgba(27, 27, 28, .95);
+	--plr-paper-ok: #6fd6a5;
+	--plr-paper-warn: #e9c27a;
+	--plr-paper-bad: #f08a8a;
+}
+
+/* Common composites, so plain var() users (and inline styles) get the
+   design's most-used values without repeating the family maths. */
+:root {
+	--plr-card-bg: rgba(var(--plr-glass-rgb), calc(.5 * var(--plr-glass-k)));
+	--plr-card-edge: rgba(var(--plr-edge-rgb), calc(.16 * var(--plr-edge-k)));
+	--plr-card-shadow:
+		0 1px 2px rgba(var(--plr-shade-rgb), calc(.25 * var(--plr-shade-k))),
+		0 12px 24px -10px rgba(var(--plr-shade-rgb), calc(.4 * var(--plr-shade-k))),
+		inset 0 1px 0 var(--plr-highlight);
+	/* the landing's lifted card: three drops and a top highlight */
+	--plr-card-shadow-lg:
+		0 1px 2px rgba(var(--plr-shade-rgb), calc(.25 * var(--plr-shade-k))),
+		0 12px 24px -10px rgba(var(--plr-shade-rgb), calc(.4 * var(--plr-shade-k))),
+		0 32px 64px -28px rgba(var(--plr-shade-rgb), calc(.55 * var(--plr-shade-k))),
+		inset 0 1px 0 var(--plr-highlight);
+	/* small drop under rows and steps */
+	--plr-drop-sm: 0 10px 30px -14px rgba(var(--plr-shade-rgb), calc(.35 * var(--plr-shade-k)));
+	--plr-line: rgba(var(--plr-stroke-rgb), calc(.14 * var(--plr-stroke-k)));
+	--plr-line-soft: rgba(var(--plr-stroke-rgb), calc(.1 * var(--plr-stroke-k)));
+	--plr-line-strong: rgba(var(--plr-stroke-rgb), calc(.22 * var(--plr-stroke-k)));
+	--plr-tile-bg: rgba(var(--plr-tint-rgb), calc(.09 * var(--plr-tint-k)));
+	--plr-accent-soft: rgba(var(--plr-accent-rgb), calc(.16 * var(--plr-accent-k)));
+	--plr-primary: linear-gradient(180deg, var(--plr-primary-1) 0%, var(--plr-primary-2) 100%);
+}
+
+/* Theme switches cross-fade instead of snapping (ThemeProvider adds the
+   class for the length of the switch). */
+.plr-theming,
+.plr-theming *,
+.plr-theming *::before,
+.plr-theming *::after {
+	transition:
+		background-color .45s ease,
+		color .45s ease,
+		border-color .45s ease,
+		fill .45s ease,
+		stroke .45s ease,
+		box-shadow .45s ease,
+		filter .45s ease !important;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+	animation-duration: .55s;
+	animation-timing-function: cubic-bezier(.4, 0, .2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	::view-transition-old(root),
+	::view-transition-new(root) {
+		animation: none;
+	}
+}

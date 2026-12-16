@@ -10,7 +10,7 @@
     background: var(--auth-badge-grad);
     border: 1px solid var(--auth-badge-border);
     color: var(--auth-primary);
-    box-shadow: 0 10px 24px -12px rgba(var(--auth-primary-rgb), .5);
+    box-shadow: 0 10px 24px -12px color-mix(in srgb, var(--auth-primary) 50%, transparent);
 }
 
 .auth-otp {
@@ -34,14 +34,14 @@
     font-weight: 600;
     color: var(--auth-ink);
     background: var(--auth-field-bg);
-    border: 1.5px solid var(--auth-field-border);
+    border: 1px solid var(--auth-field-border);
     border-radius: var(--auth-radius-field);
     outline: none;
-    transition: border-color .15s, box-shadow .15s, background .15s;
+    transition: border-color .16s ease, box-shadow .16s ease, background-color .16s ease;
 
     &:focus {
         border-color: var(--auth-primary);
-        background: #fff;
+        background: var(--plr-paper);
         box-shadow: var(--auth-primary-ring);
     }
 }

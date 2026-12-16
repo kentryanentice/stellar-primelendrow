@@ -1,5 +1,6 @@
 @use '../../core/globals';
 @use '../../core/styles';
+@use '../../core/palette' as *;
 
 /* The public loan book (pages/Records.tsx).
 
@@ -9,25 +10,17 @@
    below: the page ground (it sits outside the app shell, under the landing
    header), the filters, and the record's head, facts and timeline. */
 
-/* Same brand backdrop as the landing and auth pages — gradient base,
-   hero-bg texture, radial glow — since it sits under the same header and is
-   reached from the landing page. See .landing-bg for why the texture is fixed
-   and sized to 100lvh. */
+/* The same hex backdrop as the app and landing, since it sits under the
+   landing header and is reached from the landing page. */
 .records {
     position: relative;
     min-height: 100vh;
-    background: var(--auth-brand-grad);
+    background: var(--plr-page);
     // clear the fixed .site-header
     padding-top: 72px;
 
-    // the texture's glow, above the texture and below the page
     &::before {
-        content: '';
-        position: fixed;
-        inset: 0;
-        z-index: 1;
-        pointer-events: none;
-        background: radial-gradient(90% 60% at 75% 18%, rgba(var(--auth-primary-rgb), .32) 0%, rgba(var(--auth-primary-rgb), 0) 60%);
+        @include backdrop;
     }
 
     > .lending-page {
@@ -35,44 +28,16 @@
         z-index: 2;
     }
 
-    /* Glass rather than the app's solid panel, so the backdrop reads through —
-       same frosted treatment as the auth page's quote card. Scoped here: the
-       signed-in lending pages keep their solid cards. */
-    .lending-card {
-        background: color-mix(in srgb, var(--auth-panel-bg) 70%, transparent);
-        border-color: rgba(255, 255, 255, .1);
-        -webkit-backdrop-filter: blur(14px);
-        backdrop-filter: blur(14px);
-    }
-
     /* The book's totals (Applications → Interest collected) sit straight on
-       the backdrop rather than inside a card, so their near-clear tile needs
-       more body — a touch lighter than the cards so they still read as tiles. */
+       the backdrop rather than inside a card, so they take the card's glass. */
     > .lending-page > .lending-pool-tiles .lending-funds-tile {
-        background: color-mix(in srgb, var(--auth-panel-bg) 60%, transparent);
-        border-color: rgba(255, 255, 255, .1);
-        -webkit-backdrop-filter: blur(14px);
-        backdrop-filter: blur(14px);
+        @include card(12px 14px, 12px);
 
         &.is-good {
-            background: color-mix(in srgb, #6fd99a 10%, color-mix(in srgb, var(--auth-panel-bg) 60%, transparent));
-            border-color: rgba(111, 217, 154, .25);
+            background: color-mix(in srgb, var(--plr-ok) 10%, glass(.5));
+            border-color: ok(.25);
         }
     }
-}
-
-.records-bg {
-    position: fixed;
-    top: 0;
-    left: 0;
-    z-index: 0;
-    width: 100%;
-    height: 100vh;
-    height: 100lvh;
-    object-fit: cover;
-    opacity: .20;
-    mix-blend-mode: screen;
-    pointer-events: none;
 }
 
 .records-back {
@@ -87,7 +52,7 @@
 
     svg { width: 15px; height: 15px; }
 
-    &:hover { color: #eef1f6; }
+    &:hover { color: var(--plr-text); }
 }
 
 /* ---- the list ---- */
@@ -114,7 +79,7 @@
     min-width: 18px;
     padding: 1px 6px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, .08);
+    background: stroke(.12);
     font-size: 11px;
     font-variant-numeric: tabular-nums;
 }
@@ -122,10 +87,10 @@
 .records-row {
     text-decoration: none;
 
-    &:hover { background: rgba(255, 255, 255, .03); }
+    &:hover { background: stroke(.05); }
     &:focus-visible { outline: 2px solid var(--auth-primary); outline-offset: -2px; }
 
-    .lending-loan-title span + span { color: #9fadc6; }
+    .lending-loan-title span + span { color: var(--plr-muted); }
 }
 
 .records-ref {
@@ -133,7 +98,7 @@
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 11.5px;
     font-weight: 500;
-    color: #66748d;
+    color: var(--plr-faint);
 }
 
 /* ---- one loan ---- */
@@ -155,7 +120,7 @@
 .records-detail-amount {
     font-size: 24px;
     font-weight: 700;
-    color: #eef1f6;
+    color: var(--plr-text);
     font-variant-numeric: tabular-nums;
 }
 
@@ -163,7 +128,7 @@
     margin: 0;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 11.5px;
-    color: #66748d;
+    color: var(--plr-faint);
     overflow-wrap: anywhere;
 }
 
@@ -192,11 +157,11 @@
             background: var(--auth-primary);
         }
 
-        &.is-bad::before { background: #ff8f8f; }
-        &.is-good::before { background: #6fd99a; }
+        &.is-bad::before { background: var(--plr-bad); }
+        &.is-good::before { background: var(--plr-ok); }
     }
 
-    b { font-size: 12.5px; color: #dfe6f2; }
+    b { font-size: 12.5px; color: var(--plr-text-2); }
     .lending-muted { font-size: 12px; }
 }
 
@@ -209,19 +174,19 @@
     > div {
         padding: 10px 12px;
         border-radius: 10px;
-        background: rgba(255, 255, 255, .03);
+        background: stroke(.05);
     }
 
     dt {
         font-size: 11.5px;
-        color: #8492ac;
+        color: var(--plr-faint);
     }
 
     dd {
         margin: 2px 0 0;
         font-size: 15px;
         font-weight: 600;
-        color: #eef1f6;
+        color: var(--plr-text);
         font-variant-numeric: tabular-nums;
     }
 }
@@ -231,7 +196,7 @@
     flex-direction: column;
     gap: 10px;
     padding-top: 12px;
-    border-top: 1px solid rgba(255, 255, 255, .06);
+    border-top: 1px solid stroke(.09);
 
     &:first-of-type { border-top: 0; padding-top: 0; }
 }
@@ -249,7 +214,7 @@
         gap: 1px;
     }
 
-    b { font-size: 14px; color: #eef1f6; font-variant-numeric: tabular-nums; }
+    b { font-size: 14px; color: var(--plr-text); font-variant-numeric: tabular-nums; }
 }
 
 /* ---- loading (RecordsSkeleton.tsx) ---- */
@@ -267,7 +232,7 @@
     height: 16px;
     margin-top: 2px;
     border-radius: 4px;
-    background: rgba(255, 255, 255, .08);
+    background: stroke(.12);
     flex-shrink: 0;
 }
 

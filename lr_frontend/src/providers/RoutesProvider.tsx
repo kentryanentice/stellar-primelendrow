@@ -2,7 +2,7 @@ import { lazy, Suspense } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom'
 import { seoConfigTypes } from '../types/SEOTypes'
 
-import AccentProvider from './AccentProvider'
+import ThemeProvider from './ThemeProvider'
 import SEOProvider from './SEOProvider'
 import { SessionProvider } from './SessionProvider'
 import AccessProvider from './AccessProvider'
@@ -41,7 +41,7 @@ function AppShellLayout() {
 
 function RoutesProvider() {
     return (
-        <AccentProvider>
+        <ThemeProvider>
             <ToastProvider>
                 <BrowserRouter>
                     <SessionProvider>
@@ -66,7 +66,7 @@ function RoutesProvider() {
                     </SessionProvider>
                 </BrowserRouter>
             </ToastProvider>
-        </AccentProvider>
+        </ThemeProvider>
     )
 }
 

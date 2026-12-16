@@ -1,10 +1,17 @@
+@use '../../core/palette' as *;
+
 @keyframes auth-form-in {
     from { opacity: 0; transform: translateY(14px); }
     to   { opacity: 1; transform: translateY(0); }
 }
 
-/* same brand backdrop as the landing page: gradient base + hero-bg texture +
-   radial glow (below), so both pages read as one continuous theme */
+@keyframes auth-card-in {
+    from { opacity: 0; translate: 0 24px; scale: .97; }
+    to   { opacity: 1; translate: 0 0; scale: 1; }
+}
+
+/* the same hex backdrop as the landing and the app (::before), so every
+   screen reads as one continuous theme */
 .auth {
     position: relative;
     min-height: 100vh;
@@ -12,40 +19,28 @@
     align-items: center;
     justify-content: center;
     padding: 32px;
-    background: var(--auth-brand-grad);
+    background: var(--plr-page);
     color: var(--auth-ink);
     font-family: var(--auth-font-body);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+
+    &::before { @include backdrop; }
 }
 
-/* fixed to the viewport, sized to 100lvh (the *large* viewport, i.e. with the
-   mobile URL bar retracted) so the texture never gaps when the bar animates —
-   same treatment as .landing-bg, see that file for the full rationale */
-.auth-bg {
+/* theme picker, top-right: the three-way pill on desktop, one button on phones */
+.auth-theme {
     position: fixed;
-    top: 0;
-    left: 0;
-    z-index: 0;
-    width: 100%;
-    height: 100vh;
-    height: 100lvh;
-    object-fit: cover;
-    opacity: .10;
-    mix-blend-mode: screen;
-    pointer-events: none;
-}
-
-/* same glow treatment as .landing::before, above the texture and below the card */
-.auth::before {
-    content: '';
-    position: fixed;
-    inset: 0;
+    top: 20px;
+    right: 20px;
+    // above the backdrop, below the card, so the Terms modal's scrim covers it
     z-index: 1;
-    pointer-events: none;
-    background: radial-gradient(90% 60% at 75% 18%, rgba(var(--auth-primary-rgb), .32) 0%, rgba(var(--auth-primary-rgb), 0) 60%);
 }
 
+.auth-theme-cycle.auth-theme-cycle { display: none; }
+
+/* the card has no fill of its own: the paper form and the glass brand panel
+   are its two halves, under one hairline and one lifted shadow */
 .auth-card {
     position: relative;
     z-index: 2;
@@ -55,13 +50,31 @@
     max-height: 94vh;
     display: flex;
     border-radius: var(--auth-radius-card);
+    border: 1px solid edge(.16);
     overflow: hidden;
-    background: var(--auth-card-bg);
-    box-shadow: 0 40px 120px -30px rgba(4, 12, 28, .75), 0 0 0 1px rgba(255, 255, 255, .06);
+    box-shadow:
+        0 1px 2px shade(.25),
+        0 12px 24px -10px shade(.4),
+        0 32px 64px -28px shade(.55),
+        0 40px 90px -30px shade(.45);
+    // `backwards`, not `both`: a translate/scale left on the card after the
+    // entrance would make it the containing block of the fixed Terms modal
+    // rendered inside it, clipping the modal to the card
+    animation: auth-card-in .95s var(--plr-ease) .12s backwards;
 }
 
-/* ---------------- form side ---------------- */
+/* ---------------- form side (paper) ---------------- */
 .auth-panel {
+    // links, focus rings and ticks on paper use the deeper blue, not the
+    // periwinkle accent, which is too pale to read on white
+    --auth-primary: var(--plr-paper-link);
+    --auth-primary-ring: 0 0 0 3px color-mix(in srgb, var(--plr-paper-link) 16%, transparent);
+    --auth-primary-tint: var(--plr-paper-2);
+    --auth-success: var(--plr-paper-ok);
+    --auth-warn: var(--plr-paper-warn);
+    --auth-danger: var(--plr-paper-bad);
+    --auth-info: var(--plr-paper-link);
+
     flex: 1.04;
     position: relative;
     padding: 48px 60px;
@@ -69,13 +82,16 @@
     flex-direction: column;
     justify-content: center;
     overflow: hidden;
+    background: linear-gradient(180deg, var(--plr-paper-top) 0%, var(--plr-paper-bot) 100%);
+    -webkit-backdrop-filter: blur(8px) saturate(140%);
+    backdrop-filter: blur(8px) saturate(140%);
 }
 
 .auth-view {
     width: 100%;
     max-width: 392px;
     margin: 0 auto;
-    animation: auth-form-in .5s cubic-bezier(.2, .7, .2, 1) both;
+    animation: auth-form-in .5s var(--plr-ease) both;
 
     &.is-verify { text-align: center; }
 
@@ -86,24 +102,25 @@
 .auth-title {
     font-family: var(--auth-font-display);
     font-weight: 600;
-    font-size: 30px;
-    line-height: 1.05;
-    letter-spacing: -.02em;
+    font-size: 28px;
+    line-height: 1.25;
+    letter-spacing: -.01em;
     color: var(--auth-ink);
-    margin: 0 0 8px;
+    margin: 0 0 6px;
 }
 
 .auth-sub {
-    font-size: 15px;
+    font-size: 14.5px;
+    line-height: 1.5;
     color: var(--auth-muted);
-    margin: 0 0 26px;
+    margin: 0 0 24px;
 
     b, strong { color: var(--auth-ink); font-weight: 700; }
 }
 
 .auth-label {
     display: block;
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 600;
     color: var(--auth-label);
     margin-bottom: 8px;
@@ -111,20 +128,22 @@
 
 .auth-input {
     width: 100%;
-    padding: 14px 16px;
+    height: 50px;
+    padding: 0 16px;
     font-family: var(--auth-font-body);
     font-size: 15px;
     color: var(--auth-ink);
     background: var(--auth-field-bg);
-    border: 1.5px solid var(--auth-field-border);
+    border: 1px solid var(--auth-field-border);
     border-radius: var(--auth-radius-field);
     outline: none;
-    transition: border-color .18s, box-shadow .18s, background .18s;
+    transition: border-color .16s ease, box-shadow .16s ease, background-color .16s ease;
 
-    &::placeholder { color: var(--auth-placeholder); }
+    &::placeholder { color: var(--auth-placeholder); opacity: .85; }
+    &:hover { border-color: color-mix(in srgb, var(--plr-paper-muted) 40%, var(--auth-field-border)); }
     &:focus {
         border-color: var(--auth-primary);
-        background: #fff;
+        background: var(--plr-paper);
         box-shadow: var(--auth-primary-ring);
     }
 }
@@ -150,12 +169,12 @@
     justify-content: center;
     border: none;
     background: transparent;
-    color: #7c8aa3;
+    color: var(--plr-paper-muted);
     cursor: pointer;
     border-radius: 9px;
-    transition: color .15s, background .15s;
+    transition: color .16s ease, background-color .16s ease;
 
-    &:hover { color: var(--auth-primary); background: var(--auth-primary-tint); }
+    &:hover { color: var(--auth-ink); background: var(--plr-paper-2); }
 }
 
 .auth-meta {
@@ -175,27 +194,33 @@
     color: var(--auth-primary);
     text-decoration: none;
     cursor: pointer;
+    transition: color .16s ease;
+
+    &:hover:not(:disabled) { color: color-mix(in oklab, var(--auth-primary) 78%, var(--auth-ink)); }
 }
 
 .auth-btn {
+    position: relative;
     width: 100%;
-    padding: 15px;
+    height: 50px;
+    padding: 0 15px;
     font-family: var(--auth-font-body);
-    font-size: 15.5px;
+    font-size: 15px;
     font-weight: 700;
-    color: #fff;
+    color: var(--plr-on-primary);
     border: none;
-    border-radius: 50px;
+    border-radius: 999px;
     cursor: pointer;
-    background: var(--auth-primary-grad);
+    background: var(--plr-primary);
     box-shadow: var(--auth-primary-shadow);
-    transition: transform .15s, box-shadow .15s, filter .15s;
+    transition: transform var(--plr-hover) var(--plr-ease), box-shadow var(--plr-hover) ease, filter var(--plr-hover) ease;
 
     &:hover:not(:disabled) {
         transform: translateY(-1px);
+        filter: brightness(1.06);
         box-shadow: var(--auth-primary-shadow-hover);
     }
-    &:active:not(:disabled) { transform: translateY(0); }
+    &:active:not(:disabled) { transform: translateY(0) scale(.98); transition-duration: var(--plr-press); }
     &:disabled {
         cursor: not-allowed;
         background: var(--auth-disabled);
@@ -224,23 +249,29 @@
 /* Outlined like the fields, so it never outranks the primary button. */
 .auth-google {
     width: 100%;
+    height: 48px;
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 10px;
-    padding: 13px;
+    padding: 0 13px;
     font-family: var(--auth-font-body);
     font-size: 15px;
     font-weight: 600;
     color: var(--auth-ink);
     text-decoration: none;
-    background: var(--auth-field-bg);
-    border: 1.5px solid var(--auth-field-border);
-    border-radius: 50px;
+    background: var(--plr-paper);
+    border: 1px solid var(--auth-field-border);
+    border-radius: 999px;
     cursor: pointer;
-    transition: border-color .15s, transform .15s;
+    transition: transform var(--plr-hover) var(--plr-ease), background-color var(--plr-hover) ease, border-color var(--plr-hover) ease;
 
-    &:hover:not(:disabled) { border-color: var(--auth-primary); transform: translateY(-1px); }
+    &:hover:not(:disabled) {
+        transform: translateY(-1px);
+        background: var(--plr-paper-field);
+        border-color: color-mix(in srgb, var(--plr-paper-muted) 40%, var(--auth-field-border));
+    }
+    &:active:not(:disabled) { transform: translateY(0) scale(.98); transition-duration: var(--plr-press); }
     &:focus-visible { outline: 2px solid var(--auth-primary); outline-offset: 2px; }
     &:disabled { cursor: not-allowed; opacity: .55; }
 }
@@ -251,6 +282,14 @@
     flex-shrink: 0;
 }
 
+/* Dark: the Google mark sits on its own small white disc so it stays clear */
+:root[data-theme='dark'] .auth-google-icon {
+    box-sizing: content-box;
+    padding: 3px;
+    border-radius: 50%;
+    background: #fff;
+}
+
 .auth-switch {
     text-align: center;
     font-size: 14px;
@@ -258,4 +297,9 @@
     margin: 20px 0 0;
 
     .auth-link { font-weight: 700; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .auth-card, .auth-view { animation: none; }
+    .auth-btn, .auth-google { transition: none; }
 }

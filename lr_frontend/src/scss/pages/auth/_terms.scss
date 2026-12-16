@@ -1,3 +1,5 @@
+@use '../../core/palette' as *;
+
 .auth-terms-check {
     display: flex;
     align-items: flex-start;
@@ -16,13 +18,15 @@
     }
 }
 
-/* ---------------- terms modal ---------------- */
+/* ---------------- terms modal ----------------
+   The design's dialog: the theme's pop surface, its own text colours and
+   hairlines, over a blurred scrim. */
 @keyframes auth-overlay-in {
     from { opacity: 0; }
     to   { opacity: 1; }
 }
 @keyframes auth-modal-in {
-    from { opacity: 0; transform: translateY(18px) scale(.97); }
+    from { opacity: 0; transform: translateY(14px) scale(.98); }
     to   { opacity: 1; transform: translateY(0) scale(1); }
 }
 
@@ -34,9 +38,10 @@
     align-items: center;
     justify-content: center;
     padding: 32px;
-    background: rgba(8, 16, 32, .62);
-    backdrop-filter: blur(4px);
-    animation: auth-overlay-in .25s ease both;
+    background: var(--plr-dialog-scrim);
+    -webkit-backdrop-filter: blur(8px) saturate(115%);
+    backdrop-filter: blur(8px) saturate(115%);
+    animation: auth-overlay-in .26s ease both;
 }
 
 .auth-modal-card {
@@ -45,45 +50,52 @@
     max-height: 86%;
     display: flex;
     flex-direction: column;
-    background: #fff;
-    border-radius: 22px;
+    background: linear-gradient(180deg, var(--plr-dialog-top) 0%, var(--plr-dialog-bot) 100%);
+    background-clip: padding-box;
+    border: 1px solid stroke(.16);
+    border-radius: 18px;
     overflow: hidden;
-    box-shadow: 0 40px 90px -30px rgba(0, 0, 0, .6);
-    animation: auth-modal-in .32s cubic-bezier(.2, .7, .2, 1) both;
+    box-shadow:
+        0 2px 6px shade(.3),
+        0 24px 48px -16px shade(.6),
+        0 48px 96px -32px shade(.7),
+        inset 0 1px 0 var(--plr-highlight);
+    animation: auth-modal-in .44s var(--plr-ease) both;
 }
 
 .auth-modal-head {
     padding: 24px 28px 18px;
-    border-bottom: 1px solid var(--auth-line);
+    border-bottom: 1px solid stroke(.12);
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
 
     h3 {
         font-family: var(--auth-font-display);
-        font-weight: 600;
+        font-weight: 500;
         font-size: 22px;
-        color: var(--auth-ink);
+        color: var(--plr-text);
         margin: 0 0 4px;
     }
-    p { font-size: 13px; color: var(--auth-muted-faint); margin: 0; }
+    p { font-size: 13px; color: var(--plr-muted); margin: 0; }
 }
 
 .auth-modal-close {
     width: 34px;
     height: 34px;
     border: none;
-    background: #f4f6fa;
+    background: tint(.1);
     border-radius: 10px;
-    color: #5b6b82;
+    color: var(--plr-muted);
     font-size: 18px;
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: background .15s;
+    transition: background-color .16s ease, color .16s ease;
 
-    &:hover { background: #e9edf4; }
+    &:hover { background: acc(.2); color: var(--plr-text-hi); }
+    &:focus-visible { outline: 2px solid var(--plr-focus); outline-offset: 2px; }
 }
 
 .auth-terms {
@@ -92,43 +104,34 @@
     overscroll-behavior: contain;
     padding: 22px 28px;
     font-size: 14px;
-    line-height: 1.65;
-    color: var(--auth-muted-soft);
+    line-height: 1.7;
+    color: var(--plr-text-3);
     user-select: text;
 
     p { margin: 0 0 18px; }
-    strong { color: var(--auth-ink); }
+    strong { color: var(--plr-text); }
 
     &::-webkit-scrollbar { display: block; width: 6px; }
-    &::-webkit-scrollbar-thumb { background: var(--auth-disabled); border-radius: 8px; }
+    &::-webkit-scrollbar-thumb { background: acc(.38); border-radius: 8px; }
 }
 
 .auth-modal-foot {
     padding: 18px 28px;
-    border-top: 1px solid var(--auth-line);
+    border-top: 1px solid stroke(.12);
     display: flex;
     justify-content: space-between;
     align-items: center;
 
-    span { font-size: 13px; color: var(--auth-placeholder); }
+    span { font-size: 13px; color: var(--plr-muted); }
 }
 
 .auth-modal-btn {
-    padding: 11px 20px;
-    font-family: var(--auth-font-body);
+    @include btn-primary(42px);
     font-size: 14px;
-    font-weight: 700;
-    color: #fff;
-    border: none;
-    border-radius: 50px;
-    cursor: pointer;
-    background: var(--auth-primary-grad);
-    box-shadow: 0 10px 20px -8px rgba(var(--auth-primary-dark-rgb), .6);
-    transition: transform .15s, box-shadow .15s;
 
-    &:hover:not(:disabled) {
-        transform: translateY(-1px);
-        box-shadow: 0 14px 26px -8px rgba(var(--auth-primary-dark-rgb), .7);
+    &:disabled {
+        opacity: 1;
+        background: tint(.2);
+        color: text-a(.5);
     }
-    &:disabled { cursor: not-allowed; background: var(--auth-disabled); box-shadow: none; }
 }

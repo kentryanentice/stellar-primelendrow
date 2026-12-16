@@ -1,3 +1,5 @@
+@use '../../core/palette' as *;
+
 /* ---------------- responsive ---------------- */
 @media (max-width: 880px) {
     .auth { padding: 0; }
@@ -6,23 +8,26 @@
         height: auto;
         min-height: 100vh;
         max-height: none;
+        border: 0;
         border-radius: 0;
+        box-shadow: none;
     }
-    // min-height matches the rendered .site-header height (20px padding ×2 +
-    // its CTA-driven 33px content row) so the centered logo lands on the same y.
-    .auth-brand { order: -1; min-height: 73px; flex: none; }
+    // The brand panel becomes a glass bar the same height as the phone
+    // .site-header (64px), with the logo where that header puts its own.
+    .auth-brand {
+        order: -1;
+        min-height: 64px;
+        flex: none;
+        border-left: 0;
+        border-bottom: 1px solid edge(.16);
+    }
     .auth-panel { padding: 40px 24px; }
     .auth-brand-head, .auth-quote, .auth-brand-foot { display: none; }
 
-    // Mirror .site-header so the brand mark sits exactly where the landing
-    // header's logo does: same padding box, same 30px logo, same -2px optical shift.
     // min-height must live here (not only on .auth-brand): this is the flex box
     // that centers the row — its height:100% resolves to auto against a parent
     // sized by min-height alone, so it wouldn't stretch otherwise.
-    // 72px = .site-header's 73px minus its 1px bottom border, so the centered
-    // logo lands on the same y; .auth-brand's 73px min-height keeps the bar's
-    // total height identical.
-    .auth-brand-inner { justify-content: center; padding: 20px 32px; min-height: 72px; }
+    .auth-brand-inner { justify-content: center; padding: 0 76px 0 16px; min-height: 64px; }
     // Size by height only (width auto), like .site-header__brand img — the
     // logo art is wider than tall, so a square box would shrink it.
     .auth-brand-top .auth-brand-mark {
@@ -35,11 +40,20 @@
         transform: translateY(-2px);
     }
     .auth-brand-top span { font-size: var(--font-size-20); }
+
+    // the theme pill gives way to one 44px button, centred in the bar
+    .auth-theme.auth-theme { display: none; }
+    .auth-theme-cycle.auth-theme-cycle {
+        display: grid;
+        position: absolute;
+        top: 10px;
+        right: 16px;
+        z-index: 30;
+    }
 }
 
 @media (max-width: 420px) {
     .auth-otp { gap: 4px; }
     .auth-otp-box { height: 48px; font-size: 18px; }
-    .auth-brand-inner { padding: 20px 32px; min-height: 73px; }
     .auth-panel { padding: 32px 18px; }
 }

@@ -1,5 +1,9 @@
 @use '../core/globals';
 @use '../core/styles';
+@use '../core/palette' as *;
+
+/* The design's sidebar: a fixed glass panel flush to the left edge, the
+   active item a soft accent pill with a lit bar on its left. */
 
 .sidebar {
     position: fixed;
@@ -10,15 +14,26 @@
     display: flex;
     flex-direction: column;
     flex-shrink: 0;
-    padding: 24px 18px;
-    background:
-        radial-gradient(320px 220px at 20% 0%, rgba(var(--auth-glow-rgb), .28), transparent 60%),
-        repeating-linear-gradient(0deg, rgba(255, 255, 255, .01) 0 1px, transparent 1px 27px),
-        repeating-linear-gradient(60deg, rgba(255, 255, 255, .01) 0 1px, transparent 1px 27px),
-        repeating-linear-gradient(120deg, rgba(255, 255, 255, .01) 0 1px, transparent 1px 27px),
-        var(--auth-brand-grad);
-    transition: width .2s ease, padding .2s ease;
+    padding: 24px 12px 18px;
+    border-right: 1px solid edge(.16);
+    box-shadow: 12px 0 28px -18px shade(.5);
+    transition: width .5s var(--plr-ease), padding .5s var(--plr-ease);
     z-index: 40;
+
+    // The glass sits on a layer behind the content, not on .sidebar itself:
+    // a backdrop-filter here would make the panel the containing block for
+    // its position:fixed children (the phone toggle, the tablet/phone avatar
+    // row) and clip them inside the rail.
+    &::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        background: glass(.5);
+        -webkit-backdrop-filter: blur(4px) saturate(120%);
+        backdrop-filter: blur(4px) saturate(120%);
+        pointer-events: none;
+    }
 
     &.is-collapsed {
         width: 85px;
@@ -27,27 +42,40 @@
 
 .sidebar-toggle {
     position: absolute;
-    top: 28px;
-    right: -14px;
-    width: 30px;
-    height: 30px;
+    top: 31px;
+    right: -13px;
+    width: 26px;
+    height: 26px;
+    padding: 0;
     border-radius: 50%;
-    border: 1px solid rgba(255, 255, 255, .16);
-    background: transparent;
-    backdrop-filter: blur(10px);
-    color: #dce4f2;
+    border: 1px solid stroke(.24);
+    background: var(--plr-solid);
+    color: var(--plr-text-2);
     display: grid;
     place-items: center;
     cursor: pointer;
     z-index: 41;
-    box-shadow: 0 6px 14px rgba(3, 10, 25, .4);
-    transition: background .2s ease, color .2s ease;
+    box-shadow: 0 6px 14px -4px shade(.6);
+    transition: background-color var(--plr-hover) ease, color var(--plr-hover) ease, border-color var(--plr-hover) ease;
 
-    &:hover { color: var(--color-accent-400);}
+    // a 44px target around the 26px dot
+    &::after {
+        content: '';
+        position: absolute;
+        inset: -9px;
+    }
+
+    @media (hover: hover) {
+        &:hover {
+            background: var(--plr-solid-2);
+            color: var(--plr-text-hi);
+            border-color: stroke(.5);
+        }
+    }
 
     svg {
-        width: 19px;
-        height: 19px;
+        width: 14px;
+        height: 14px;
         flex-shrink: 0;
     }
 }
@@ -56,29 +84,28 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    margin-bottom: 34px;
+    margin-bottom: 28px;
+    padding-left: 12px;
     flex-shrink: 0;
-    min-height: 32px;
+    min-height: 40px;
 
     img {
-        height: 40px;
-        width: 40px;
+        width: 32px;
+        height: 32px;
         object-fit: contain;
         flex-shrink: 0;
-        box-shadow: 0 8px 22px -10px rgba(0, 0, 0, .4);
     }
 
     span {
-        font-family: var(--auth-font-display);
         font-weight: 500;
-        font-size: 18px;
-        color: #eef1f6;
+        font-size: 16px;
+        color: var(--plr-text-hi);
         white-space: nowrap;
         overflow: hidden;
 
         b {
             font-weight: 500;
-            color: var(--color-accent-400);
+            color: var(--plr-accent);
         }
     }
 }
@@ -92,25 +119,26 @@
 }
 
 /* ---------------- credit score (compact meter) ---------------- */
-// lives inside .sidebar-user now — width follows that container instead of a
-// magic number that only happened to match its old sibling position
+// lives inside .sidebar-user — width follows that container
 .sidebar-score {
     width: 100%;
     flex-shrink: 0;
+    padding: 0 10px;
 }
 
 .sidebar-score-head {
     display: flex;
     align-items: center;
     gap: 6px;
-    margin-bottom: 6px;
+    margin-bottom: 8px;
     font-size: 12px;
-    color: #c7d1e3;
+    line-height: 17px;
+    color: var(--plr-text-3);
 
     svg {
         width: 14px;
         height: 14px;
-        color: var(--color-accent-400);
+        color: var(--plr-accent);
         flex-shrink: 0;
     }
 
@@ -126,12 +154,13 @@
 .sidebar-score-value {
     flex-shrink: 0;
     font-weight: 600;
-    color: #eef1f6;
+    color: var(--plr-text);
+    font-variant-numeric: tabular-nums;
 
     i {
         font-style: normal;
         font-weight: 500;
-        color: #8b98b3;
+        color: var(--plr-muted);
     }
 }
 
@@ -139,15 +168,15 @@
     position: relative;
     height: 6px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, .08);
+    background: stroke(.14);
     overflow: hidden;
 }
 
 .sidebar-score-fill {
     height: 100%;
     border-radius: inherit;
-    background: var(--auth-primary-grad);
-    transition: width .25s ease;
+    background: linear-gradient(90deg, var(--plr-primary-1), var(--plr-accent));
+    transition: width .8s var(--plr-ease);
 }
 
 @keyframes sidebar-status-in {
@@ -155,45 +184,45 @@
 }
 
 @keyframes sidebar-status-pulse {
-    0%   { box-shadow: 0 0 0 0 rgba(240, 169, 59, .55); }
-    70%  { box-shadow: 0 0 0 10px rgba(240, 169, 59, 0); }
-    100% { box-shadow: 0 0 0 0 rgba(240, 169, 59, 0); }
+    0%   { box-shadow: 0 0 0 0 rgba(var(--plr-warn-rgb), .55); }
+    70%  { box-shadow: 0 0 0 10px rgba(var(--plr-warn-rgb), 0); }
+    100% { box-shadow: 0 0 0 0 rgba(var(--plr-warn-rgb), 0); }
 }
 
 @keyframes sidebar-status-pulse-info {
-    0%   { box-shadow: 0 0 0 0 rgba(var(--auth-primary-rgb), .55); }
-    70%  { box-shadow: 0 0 0 10px rgba(var(--auth-primary-rgb), 0); }
-    100% { box-shadow: 0 0 0 0 rgba(var(--auth-primary-rgb), 0); }
+    0%   { box-shadow: 0 0 0 0 rgba(var(--plr-accent-rgb), .55); }
+    70%  { box-shadow: 0 0 0 10px rgba(var(--plr-accent-rgb), 0); }
+    100% { box-shadow: 0 0 0 0 rgba(var(--plr-accent-rgb), 0); }
 }
 
 .sidebar-status {
-    width: 228px;
+    width: 100%;
     flex-shrink: 0;
     margin: 12px 0;
     padding: 14px;
-    border-radius: 12px;
-    background: rgba(240, 169, 59, .12);
-    border: 1px solid rgba(240, 169, 59, .25);
+    border-radius: 14px;
+    background: warn(.08);
+    border: 1px solid warn(.3);
     opacity: 0;
     animation: sidebar-status-in .1s ease .1s forwards;
 
     &.is-pulsing {
         animation: sidebar-status-in .10s ease .13s forwards, sidebar-status-pulse .9s ease;
-        border-color: rgba(240, 169, 59, .55);
+        border-color: warn(.55);
     }
 
-    /* still under review, not a problem to fix — blue rather than the amber
+    /* still under review, not a problem to fix — accent rather than the amber
        "action needed" tone Pending uses */
     &.is-verifying {
-        background: rgba(var(--auth-primary-rgb), .12);
-        border-color: rgba(var(--auth-primary-rgb), .25);
+        background: acc(.1);
+        border-color: acc(.3);
 
-        .sidebar-status-head svg { color: var(--auth-primary); box-shadow: 0 0 2px var(--auth-primary); }
-        .sidebar-status-value { color: var(--auth-primary); }
+        .sidebar-status-head svg { color: var(--plr-accent); background: acc(.16); }
+        .sidebar-status-value { color: var(--plr-accent); }
 
         &.is-pulsing {
             animation: sidebar-status-in .10s ease .13s forwards, sidebar-status-pulse-info .9s ease;
-            border-color: rgba(var(--auth-primary-rgb), .55);
+            border-color: acc(.55);
         }
     }
 }
@@ -202,17 +231,17 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    margin-bottom: 6px;
+    margin-bottom: 8px;
     font-size: 12px;
-    color: #c7d1e3;
+    color: var(--plr-text-3);
 
     svg {
-        width: 25px;
-        height: 25px;
-        padding: 5px;
-        color: var(--auth-warn);
-        box-shadow: 0px 0px 2px var(--auth-warn);
-        border-radius: 20px;
+        width: 28px;
+        height: 28px;
+        padding: 6px;
+        color: var(--plr-warn);
+        background: warn(.14);
+        border-radius: 9px;
         flex-shrink: 0;
     }
 }
@@ -221,68 +250,89 @@
     margin: 0 0 6px;
     font-size: 14px;
     font-weight: 600;
-    color: var(--auth-warn);
+    color: var(--plr-warn);
 }
 
 .sidebar-status-desc {
     margin: 0 0 12px;
     font-size: 12px;
-    line-height: 1.45;
-    color: #9fadc6;
+    line-height: 17px;
+    color: var(--plr-muted);
 }
 
 .sidebar-status-btn {
+    @include btn-primary(38px);
     width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
     gap: 6px;
-    padding: 9px;
-    border: 0;
-    border-radius: 8px;
-    background: var(--auth-primary-grad);
-    color: #fff;
     font-size: 13px;
-    font-weight: 700;
-    cursor: pointer;
-    transition: transform .15s ease, box-shadow .15s ease;
 
     svg { width: 15px; height: 15px; }
-
-    &:hover {
-        transform: translateY(-1px);
-        box-shadow: 0 10px 20px -10px rgba(var(--auth-primary-rgb), .6);
-    }
 }
 
 .sidebar-item {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 12px;
-    height: 40px;
-    padding: 0 14px;
-    border: 0;
-    border-left: 2px solid transparent;
-    border-radius: 10px;
+    gap: 14px;
+    height: 44px;
+    padding: 0 0 0 18px;
+    border: 1px solid transparent;
+    border-radius: 12px;
     cursor: pointer;
     background: transparent;
-    color: #fff;
+    color: var(--plr-text-2);
     min-width: 0;
     font-family: var(--font-family);
-    transition: background .2s ease, color .2s ease, border-color .2s ease;
+    text-align: left;
+    transition: background-color var(--plr-hover) ease, color var(--plr-hover) ease, border-color var(--plr-hover) ease;
 
-    &:hover { background: rgba(255, 255, 255, .08); color: var(--color-accent-400);}
+    .sidebar-item-icon {
+        color: var(--plr-muted);
+        transition: color .3s ease;
+    }
+
+    &:hover {
+        color: var(--plr-text);
+
+        .sidebar-item-icon { color: var(--plr-text-2); }
+    }
+
+    &:not(.is-active):hover { background: acc(.07); }
+
+    &:active { scale: .98; }
 
     &.is-active {
-        border-left-color: var(--color-accent-600);
-        background: color-mix(in srgb, var(--auth-primary), transparent 80%);
-        color: var(--color-accent-400);
+        border-color: stroke(.22);
+        background: linear-gradient(180deg, acc(.2) 0%, acc(.08) 100%);
+        box-shadow: inset 0 1px 0 var(--plr-highlight), 0 10px 20px -12px shade(.7);
+        color: var(--plr-text-hi);
+
+        .sidebar-item-icon { color: var(--plr-accent); }
+
+        // the lit bar on the pill's left edge
+        &::before {
+            content: '';
+            position: absolute;
+            left: -1px;
+            top: 12px;
+            bottom: 12px;
+            width: 3px;
+            border-radius: 0 3px 3px 0;
+            background: var(--plr-accent);
+            box-shadow: 0 0 12px var(--plr-accent);
+        }
     }
 
     &.is-locked {
-        color: #7c8aa3;
+        color: var(--plr-faint);
+        cursor: default;
 
-        &:hover { background: rgba(255, 255, 255, .05); color: #7c8aa3; }
+        .sidebar-item-icon { color: var(--plr-faint); }
+
+        &:hover {
+            background: acc(.04);
+            color: var(--plr-muted);
+        }
     }
 
     svg {
@@ -295,7 +345,6 @@
         font-size: 15px;
         font-weight: 500;
         white-space: nowrap;
-        // overflow: hidden;
         text-overflow: ellipsis;
     }
 }
@@ -314,16 +363,16 @@
     height: 18px;
     padding: 2px;
     border-radius: 50%;
-    background: var(--auth-surface-bg);
-    color: var(--auth-warn);
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, .14);
+    background: var(--plr-solid);
+    color: var(--plr-warn);
+    box-shadow: 0 0 0 1px stroke(.2);
 }
 
 .sidebar-user {
     position: relative;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 14px;
     bottom: 0;
     margin-top: 12px;
     min-width: 0;
@@ -337,8 +386,8 @@
     align-items: center;
     gap: 10px;
     min-width: 0;
-    padding-top: 16px;
-    border-top: 1px solid rgba(255, 255, 255, .08);
+    padding: 12px 6px 0 10px;
+    border-top: 1px solid stroke(.12);
 }
 
 .sidebar-avatar {
@@ -346,18 +395,18 @@
     width: 36px;
     height: 36px;
     border-radius: 50%;
-    background: var(--auth-primary-grad);
+    background: var(--plr-primary);
     display: grid;
     place-items: center;
-    color: #fff;
+    color: var(--plr-on-primary);
     font-size: 13px;
     font-weight: 700;
     flex-shrink: 0;
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, .9);
 }
 
 /* status pip on the avatar — same surface fill + hairline ring as the nav lock pip
-   (.sidebar-item-lock), so the two read as one family. Colours are theme tokens, so
-   admin tracks the accent. */
+   (.sidebar-item-lock), so the two read as one family. */
 .sidebar-avatar-badge {
     position: absolute;
     right: -5px;
@@ -368,8 +417,8 @@
     border-radius: 50%;
     display: grid;
     place-items: center;
-    background: var(--auth-surface-bg);
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, .14);
+    background: var(--plr-solid);
+    box-shadow: 0 0 0 1px stroke(.2);
 
     svg {
         width: 15px;
@@ -377,17 +426,16 @@
         stroke-width: 2.5;
     }
 
-    &.is-pending { color: var(--auth-warn); }
-    &.is-verified { color: var(--auth-primary); }
-    &.is-admin { color: var(--auth-primary); }
-    &.is-verifying { color: var(--auth-primary); }
+    &.is-pending { color: var(--plr-warn); }
+    &.is-verified { color: var(--plr-ok); }
+    &.is-admin { color: var(--plr-accent); }
+    &.is-verifying { color: var(--plr-accent); }
 }
 
 .sidebar-user-info {
     flex: 1;
     min-width: 0;
     overflow: hidden;
-    transition: background .1s ease, color .1s ease;
 
     p {
         margin: 0;
@@ -398,42 +446,18 @@
 }
 
 .sidebar-user-name {
-    font-size: 13.5px;
+    font-size: 14px;
     font-weight: 600;
-    color: #eef1f6;
+    color: var(--plr-text);
 }
 
 .sidebar-user-role {
     font-size: 12px;
-    color: #8b98b3;
+    line-height: 17px;
+    color: var(--plr-muted);
 }
 
-.sidebar-logout {
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    border: 1px solid rgba(255, 255, 255, .16);
-    background: transparent;
-    backdrop-filter: blur(10px);
-    color: #fff;
-    display: grid;
-    place-items: center;
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: background .1s ease, color .1s ease;
-
-    &:hover {
-        color: var(--color-accent-400);
-    }
-
-    svg {
-        width: 19px;
-        height: 19px;
-        flex-shrink: 0;
-    }
-}
-
-/* ---------------- logout confirm modal ---------------- */
+/* ---------------- logout confirm modal (opened from Settings) ---------------- */
 @keyframes logout-confirm-overlay-in {
     from { opacity: 0; }
     to   { opacity: 1; }
@@ -452,27 +476,29 @@
     align-items: center;
     justify-content: center;
     padding: 32px;
-    background: rgba(8, 16, 32, .62);
+    background: var(--plr-dialog-scrim);
+    -webkit-backdrop-filter: blur(4px);
     backdrop-filter: blur(4px);
     animation: logout-confirm-overlay-in .25s ease both;
 }
 
 .sidebar-logout-confirm {
-    width: 320px;
+    width: 340px;
     max-width: 100%;
     padding: 22px;
-    border-radius: 16px;
-    background: var(--auth-panel-bg);
-    border: 1px solid rgba(255, 255, 255, .1);
-    box-shadow: 0 40px 90px -30px rgba(0, 0, 0, .6);
+    border-radius: 18px;
+    background: var(--plr-pop);
+    border: 1px solid edge(.16);
+    box-shadow: 0 40px 90px -30px shade(.8), inset 0 1px 0 var(--plr-highlight);
+    -webkit-backdrop-filter: blur(12px);
     backdrop-filter: blur(12px);
-    animation: logout-confirm-in .3s cubic-bezier(.2, .7, .2, 1) both;
+    animation: logout-confirm-in .3s var(--plr-spring) both;
 
     p {
         margin: 0 0 16px;
-        font-size: 13px;
-        color: #cfd7e6;
-        line-height: 1.4;
+        font-size: 14px;
+        color: var(--plr-text-2);
+        line-height: 1.45;
     }
 }
 
@@ -484,31 +510,36 @@
 .sidebar-logout-cancel,
 .sidebar-logout-confirm-btn {
     flex: 1;
-    padding: 8px 0;
-    border: 0;
-    border-radius: 9px;
-    font-size: 12.5px;
+    height: 40px;
+    padding: 0;
+    border-radius: 999px;
+    font-size: 13px;
     font-weight: 700;
     cursor: pointer;
-    transition: transform .15s ease, box-shadow .15s ease, background .15s ease;
+    transition: transform var(--plr-press) ease, box-shadow var(--plr-hover) ease, background-color var(--plr-hover) ease, border-color var(--plr-hover) ease;
 }
 
 .sidebar-logout-cancel {
-    border: 1px solid rgba(255, 255, 255, .14);
-    background: transparent;
-    color: #cfd7e6;
+    border: 1px solid stroke(.28);
+    background: ink(.3);
+    color: var(--plr-text);
 
-    &:hover { background: rgba(255, 255, 255, .08); }
+    &:hover {
+        border-color: stroke(.6);
+        background: ink(.55);
+        color: var(--plr-text-hi);
+    }
 }
 
 .sidebar-logout-confirm-btn {
-    background: linear-gradient(180deg, #f16565, #e13f3f);
+    border: 0;
+    background: linear-gradient(180deg, #ef7272, #d94848);
     color: #fff;
-    box-shadow: 0 10px 20px -10px rgba(225, 63, 63, .6);
+    box-shadow: 0 8px 20px -8px rgba(217, 72, 72, .6);
 
     &:hover {
         transform: translateY(-1px);
-        box-shadow: 0 14px 26px -10px rgba(225, 63, 63, .7);
+        box-shadow: 0 12px 24px -8px rgba(217, 72, 72, .7);
     }
 }
 
@@ -536,10 +567,15 @@
     align-items: center;
     justify-content: center;
     gap: 18px;
-    background:
-        radial-gradient(900px 600px at 80% -10%, rgba(var(--auth-glow-rgb), .16), transparent 60%),
-        var(--auth-brand-grad);
+    background: var(--plr-page);
     animation: logout-overlay-in .3s ease both;
+
+    // the same hex backdrop as the app behind it (filtered in Dark)
+    &::before {
+        @include backdrop;
+    }
+
+    > * { position: relative; }
 }
 
 .logout-overlay-mark {
@@ -548,9 +584,11 @@
     border-radius: 16px;
     display: grid;
     place-items: center;
-    background: rgba(255, 255, 255, .06);
-    border: 1px solid rgba(255, 255, 255, .12);
-    animation: logout-mark-in .4s cubic-bezier(.2, .7, .2, 1) .05s both;
+    background: glass(.5);
+    border: 1px solid edge(.16);
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
+    animation: logout-mark-in .4s var(--plr-spring) .05s both;
 
     img {
         width: 30px;
@@ -563,8 +601,8 @@
     width: 26px;
     height: 26px;
     border-radius: 50%;
-    border: 2.5px solid rgba(255, 255, 255, .16);
-    border-top-color: var(--color-accent-400);
+    border: 2.5px solid stroke(.16);
+    border-top-color: var(--plr-accent);
     animation: logout-spin .7s linear infinite;
 }
 
@@ -572,7 +610,7 @@
     margin: 0;
     font-size: 14px;
     font-weight: 500;
-    color: #cfd7e6;
+    color: var(--plr-text-2);
     letter-spacing: .2px;
 }
 
@@ -607,7 +645,7 @@
         left: 0;
         width: 264px;
         margin-top: 0;
-        padding: 16px 18px 24px; // horizontal + bottom spacing the panel's own padding used to provide
+        padding: 16px 12px 24px; // horizontal + bottom spacing the panel's own padding used to provide
     }
 
     .sidebar.is-collapsed .sidebar-user {
@@ -627,16 +665,13 @@
         .sidebar-item span:not(.sidebar-item-icon),
         .sidebar-status,
         .sidebar-score,
-        .sidebar-user-info,
-        .sidebar-logout {
+        .sidebar-user-info {
             display: none;
         }
 
         // .sidebar-user is fixed (see the tablet breakpoint above) and
         // otherwise inherits its 264px "full panel" width from there —
-        // hiding the name/role/logout above didn't shrink the bar itself,
-        // just its content, so the border-top divider line kept stretching
-        // out past the narrow icon rail.
+        // the divider line would stretch past the narrow icon rail.
         .sidebar-user {
             width: 85px;
         }
@@ -648,6 +683,7 @@
         width: 0;
         padding-left: 0;
         padding-right: 0;
+        border-right: 0;
         overflow: hidden;
     }
 
@@ -655,9 +691,7 @@
     // anchored to the viewport rather than to .sidebar — so the width:0 +
     // overflow:hidden above never reaches it; without this the avatar keeps
     // floating over the page even while "closed". Faded via opacity/
-    // visibility rather than display:none, which can't transition and made
-    // the avatar pop in/out instantly instead of animating with the rest of
-    // the .2s open/close motion.
+    // visibility rather than display:none, which can't transition.
     .sidebar .sidebar-user {
         transition: opacity .4s ease, visibility .4s ease;
     }
@@ -670,20 +704,27 @@
     }
 
     // one toggle for both states: fixed to the viewport (which also escapes
-    // the closed rail's zero-width overflow clip — only transform/filter on
-    // an ancestor would re-anchor a fixed element, overflow doesn't) and
-    // sliding its `left` in step with the rail's width transition, so it
-    // reads as a single control riding the drawer edge instead of two
-    // different buttons in two different corners.
+    // the closed rail's zero-width overflow clip) and sliding its `left` in
+    // step with the rail's width transition, so it reads as a single control
+    // riding the drawer edge.
     .sidebar .sidebar-toggle {
         position: fixed;
-        top: 28px;
-        left: 70px; // = rail width 85px - toggle 30px + overhang 14px
+        top: 31px;
+        left: 72px; // = rail width 85px - toggle 26px + overhang 13px
         right: auto;
-        transition: left .2s ease, background .2s ease, color .2s ease;
+        transition: left .5s var(--plr-ease), background-color var(--plr-hover) ease, color var(--plr-hover) ease;
     }
 
     .sidebar.is-collapsed .sidebar-toggle {
         left: -5px;
     }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sidebar,
+    .sidebar-toggle,
+    .sidebar-item,
+    .sidebar-score-fill { transition: none; }
+
+    .sidebar-item:active { scale: 1; }
 }

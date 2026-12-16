@@ -1,3 +1,5 @@
+@use '../../core/palette' as *;
+
 /* The lending console (LoansPanel).
 
    Deliberately built out of the lending pages' own classes — .lending-loan,
@@ -24,16 +26,14 @@
         margin: 0;
         font-size: 17px;
         font-weight: 600;
-        color: #eef1f6;
+        color: var(--plr-text);
     }
 }
 
 .admin-loans-filters {
     display: flex;
     gap: 4px;
-    padding: 4px;
-    border-radius: 10px;
-    background: rgba(255, 255, 255, .04);
+    @include seg-well;
 }
 
 /* Section switch in the page header — same pill treatment as the filters, so
@@ -42,9 +42,7 @@
 .admin-sections {
     display: flex;
     gap: 4px;
-    padding: 4px;
-    border-radius: 10px;
-    background: rgba(255, 255, 255, .04);
+    @include seg-well;
     align-self: flex-start;
 }
 
@@ -58,8 +56,8 @@
     gap: 10px;
     padding: 14px 15px;
     border-radius: 14px;
-    border: 1px solid rgba(245, 185, 66, .28);
-    background: rgba(245, 185, 66, .06);
+    border: 1px solid warn(.3);
+    background: warn(.06);
 }
 
 .admin-outbox-head {
@@ -71,7 +69,7 @@
         margin: 0;
         font-size: 14px;
         font-weight: 600;
-        color: #eef1f6;
+        color: var(--plr-text);
     }
 }
 
@@ -90,14 +88,15 @@
     gap: 12px;
     flex-wrap: wrap;
     padding: 10px 0;
-    border-bottom: 1px solid rgba(255, 255, 255, .06);
+    border-bottom: 1px solid stroke(.1);
 
     &:last-child { border-bottom: 0; }
 
     .lending-btn-primary {
         flex-shrink: 0;
         width: auto;
-        padding: 8px 16px;
+        min-height: 38px;
+        padding: 0 18px;
         font-size: 13px;
     }
 }
@@ -110,13 +109,13 @@
     border: none;
     background: transparent;
     cursor: pointer;
-    color: #8492ac;
+    color: var(--plr-faint);
     font-size: 12px;
     padding: 8px 2px;
     text-decoration: underline;
     text-underline-offset: 3px;
 
-    &:hover { color: #dfe6f2; }
+    &:hover { color: var(--plr-text-2); }
 }
 
 .admin-outbox-paste {
@@ -146,7 +145,7 @@
     flex-direction: column;
     gap: 2px;
 
-    b { font-size: 13.5px; color: #eef1f6; }
+    b { font-size: 13.5px; color: var(--plr-text); }
     span { font-size: 12px; }
 }
 
@@ -158,10 +157,10 @@
     gap: 4px;
     padding: 10px 12px;
     border-radius: 10px;
-    background: rgba(255, 255, 255, .03);
+    background: tint(.09);
 
     p { font-size: 12.5px; }
-    b { color: #8492ac; margin-right: 2px; }
+    b { color: var(--plr-faint); margin-right: 2px; }
 }
 
 /* ---- a loan's transaction record ---- */
@@ -175,7 +174,7 @@
     gap: 2px;
     padding: 10px 12px;
     border-radius: 10px;
-    background: rgba(255, 255, 255, .03);
+    background: tint(.09);
 
     > .lending-stat-label { margin-bottom: 4px; }
 }
@@ -187,7 +186,7 @@
     gap: 12px;
     flex-wrap: wrap;
     padding: 6px 0;
-    border-bottom: 1px solid rgba(255, 255, 255, .05);
+    border-bottom: 1px solid stroke(.08);
 
     &:last-child { border-bottom: 0; }
 }
@@ -199,7 +198,7 @@
     flex-direction: column;
     gap: 1px;
 
-    b { font-size: 12.5px; font-weight: 600; color: #dfe6f2; }
+    b { font-size: 12.5px; font-weight: 600; color: var(--plr-text-2); }
     span { font-size: 11.5px; }
 }
 
@@ -210,7 +209,7 @@
     flex-shrink: 0;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 11.5px;
-    color: #66748d;
+    color: var(--plr-faint);
 }
 
 /* ---- the default control ---- */
@@ -221,9 +220,10 @@
 .admin-default-btn {
     padding: 4px 11px;
     border-radius: 999px;
-    border: 1px solid rgba(255, 125, 125, .3);
+    border: 1px solid bad(.3);
     background: transparent;
-    color: #ff8f8f;
+    font-family: inherit;
+    color: var(--plr-bad);
     font-size: 11px;
     font-weight: 700;
     letter-spacing: .03em;
@@ -233,8 +233,8 @@
     transition: background .15s ease, border-color .15s ease;
 
     &:hover:not(:disabled) {
-        background: rgba(255, 125, 125, .14);
-        border-color: rgba(255, 125, 125, .5);
+        background: bad(.14);
+        border-color: bad(.5);
     }
 
     &:disabled { opacity: .4; cursor: not-allowed; }
@@ -242,10 +242,11 @@
     /* the confirm step's commit button — the same colour, filled in, because
        by then it is the primary action of the dialog */
     &.is-solid {
-        padding: 10px 18px;
+        height: 44px;
+        padding: 0 20px;
         font-size: 12px;
-        background: rgba(255, 125, 125, .16);
-        border-color: rgba(255, 125, 125, .45);
+        background: bad(.16);
+        border-color: bad(.45);
     }
 }
 
@@ -257,8 +258,9 @@
     align-items: center;
     justify-content: center;
     padding: 20px;
-    background: rgba(6, 9, 17, .72);
-    backdrop-filter: blur(3px);
+    background: var(--plr-dialog-scrim);
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
 }
 
 .admin-default-card {
@@ -267,16 +269,16 @@
     flex-direction: column;
     gap: 11px;
     padding: 22px;
-    border-radius: 16px;
-    border: 1px solid rgba(255, 255, 255, .1);
-    background: var(--auth-panel-bg, #141b2d);
-    box-shadow: 0 26px 60px -20px rgba(0, 0, 0, .8);
+    border-radius: 18px;
+    border: 1px solid edge(.16);
+    background: var(--plr-pop);
+    box-shadow: 0 30px 80px -30px shade(.8), inset 0 1px 0 var(--plr-highlight);
 
     h3 {
         margin: 0;
         font-size: 17px;
         font-weight: 600;
-        color: #eef1f6;
+        color: var(--plr-text);
     }
 }
 
@@ -286,7 +288,7 @@
     gap: 10px;
     margin-top: 4px;
 
-    .lending-btn { width: auto; padding: 10px 18px; }
+    .lending-btn { width: auto; padding: 0 20px; }
 }
 
 /* ---- interest history (InterestPanel) ----
@@ -317,11 +319,11 @@
         height: 40px;
         min-height: 40px;
         padding: 0;
-        border-radius: 10px;
+        border-radius: 12px;
 
         &:hover:not(:disabled) {
-            border-color: var(--auth-primary);
-            color: #eef1f6;
+            border-color: var(--plr-accent);
+            color: var(--plr-text);
         }
     }
 
@@ -333,7 +335,7 @@
     flex-direction: column;
     gap: 2px;
 
-    b { font-size: 15px; color: #eef1f6; }
+    b { font-size: 15px; color: var(--plr-text); }
 }
 
 .admin-interest-table {

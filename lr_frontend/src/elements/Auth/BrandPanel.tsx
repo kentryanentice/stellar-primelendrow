@@ -11,8 +11,6 @@ interface BrandPanelProps {
 export default function BrandPanel({ busy }: BrandPanelProps) {
     return (
         <div className='auth-brand'>
-            <img className='auth-brand-bg' src='/pictures/hexagon.png' alt='' />
-
             <div className='auth-brand-inner'>
                 <div className='auth-brand-top'>
                     <Link
@@ -28,7 +26,7 @@ export default function BrandPanel({ busy }: BrandPanelProps) {
                 </div>
 
                 <div className='auth-brand-head'>
-                    <h2>Capital that moves at your pace.</h2>
+                    <h2><span className='auth-brand-accent'>Capital</span> that moves at your <span className='auth-brand-accent'>pace.</span></h2>
                     <p>KYC, lending, borrowing, repayment, and portfolio insight, unified in one elegant workspace.</p>
                 </div>
 

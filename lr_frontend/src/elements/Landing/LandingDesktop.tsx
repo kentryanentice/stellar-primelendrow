@@ -1,5 +1,6 @@
 import type { CSSProperties, RefObject } from 'react'
 import { Link } from 'react-router-dom'
+import ThemeSwitcher from '../ThemeSwitcher'
 import LandingDocuments from './LandingDocuments'
 import type { LandingValues } from './useLandingPresentation'
 
@@ -8,50 +9,51 @@ type Props = { v: LandingValues; root: RefObject<HTMLDivElement | null> }
 // Layout and illustrations follow the supplied desktop reference.
 export default function LandingDesktop({ v, root }: Props) {
     return (
-<div style={{"minHeight": "100vh", "overflow": "clip", "fontFamily": "'Quicksand', ui-sans-serif, system-ui, sans-serif", "color": "#eef9fe", "background": "#3b455c", "WebkitFontSmoothing": "antialiased"}} className="landing landing--desktop" ref={root}>
+<div style={{"minHeight": "100vh", "overflow": "clip", "fontFamily": "'Quicksand', ui-sans-serif, system-ui, sans-serif", "color": "var(--plr-text)", "background": "var(--plr-page)", "WebkitFontSmoothing": "antialiased"}} className="landing landing--desktop" ref={root}>
 <div className="plr-hero-bg" aria-hidden="true" style={{"position": "fixed", "inset": "0", "zIndex": "0"}}>
 
 </div>
 <header className={"plr-in-header plr-header " + v.headerState} style={{"position": "fixed", "top": "0", "left": "0", "right": "0", "zIndex": "20", "minHeight": "58px", "boxSizing": "border-box", "padding": "0 24px 0 26.5px", "display": "flex", "flexWrap": "wrap", "alignItems": "center", "justifyContent": "space-between", "columnGap": "16px"}}>
-<div className="plr-header-bg" aria-hidden="true" style={{"position": "absolute", "inset": "0", "borderBottom": "1px solid rgba(110, 180, 215, 0.16)", "boxShadow": "0 10px 30px -12px rgba(5, 9, 24, 0.5)", "background": "rgba(16, 36, 52, 0.5)", "backdropFilter": "blur(18px) saturate(140%)", "WebkitBackdropFilter": "blur(18px) saturate(140%)"}}>
+<div className="plr-header-bg" aria-hidden="true" style={{"position": "absolute", "inset": "0", "borderBottom": "1px solid var(--plr-card-edge)", "boxShadow": "0 10px 30px -12px rgba(var(--plr-shade-rgb), calc(0.5 * var(--plr-shade-k)))", "background": "var(--plr-card-bg)", "backdropFilter": "blur(18px) saturate(140%)", "WebkitBackdropFilter": "blur(18px) saturate(140%)"}}>
 
 </div>
 <a href="#" style={{"position": "relative", "display": "flex", "alignItems": "center", "gap": "8px", "textDecoration": "none", "fontSize": "16px", "fontWeight": "500", "letterSpacing": "0"}}>
 <img src="/pictures/landing-logo.png" alt="" width="34" height="27.5" style={{"display": "block", "width": "34px", "height": "27.5px"}} />
-<span style={{"color": "#ffffff", "fontSize": "16px"}}>Prime<span style={{"color": "var(--landing-accent)"}}>LendRow</span></span>
+<span style={{"color": "var(--plr-text-hi)", "fontSize": "16px"}}>Prime<span style={{"color": "var(--landing-accent)"}}>LendRow</span></span>
 </a>
 <nav aria-label="Sections" className="plr-sections" style={{"position": "absolute", "left": "50%", "top": "0", "bottom": "0", "translate": "-50% 0", "display": "flex", "alignItems": "center", "gap": "2px"}}>
-<a href="#plr-verification" className={"plr-navlink " + v.nav.verify} onClick={v.onNav} aria-current={v.cur.verify} style={{"padding": "7px 12px", "borderRadius": "999px", "fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "#c2cdd7", "textDecoration": "none"}}>Verify</a>
-<a href="#plr-lend" className={"plr-navlink " + v.nav.lend} onClick={v.onNav} aria-current={v.cur.lend} style={{"padding": "7px 12px", "borderRadius": "999px", "fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "#c2cdd7", "textDecoration": "none"}}>Lend</a>
-<a href="#plr-borrow" className={"plr-navlink " + v.nav.borrow} onClick={v.onNav} aria-current={v.cur.borrow} style={{"padding": "7px 12px", "borderRadius": "999px", "fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "#c2cdd7", "textDecoration": "none"}}>Borrow</a>
-<a href="#plr-pay" className={"plr-navlink " + v.nav.pay} onClick={v.onNav} aria-current={v.cur.pay} style={{"padding": "7px 12px", "borderRadius": "999px", "fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "#c2cdd7", "textDecoration": "none"}}>Pay</a>
-<a href="#plr-interest" className={"plr-navlink " + v.nav.interest} onClick={v.onNav} aria-current={v.cur.interest} style={{"padding": "7px 12px", "borderRadius": "999px", "fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "#c2cdd7", "textDecoration": "none"}}>Interest</a>
-<a href="#plr-faq" className={"plr-navlink " + v.nav.faq} onClick={v.onNav} aria-current={v.cur.faq} style={{"padding": "7px 12px", "borderRadius": "999px", "fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "#c2cdd7", "textDecoration": "none"}}>FAQ</a>
+<a href="#plr-verification" className={"plr-navlink " + v.nav.verify} onClick={v.onNav} aria-current={v.cur.verify} style={{"padding": "7px 12px", "borderRadius": "999px", "fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "var(--plr-text-2)", "textDecoration": "none"}}>Verify</a>
+<a href="#plr-lend" className={"plr-navlink " + v.nav.lend} onClick={v.onNav} aria-current={v.cur.lend} style={{"padding": "7px 12px", "borderRadius": "999px", "fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "var(--plr-text-2)", "textDecoration": "none"}}>Lend</a>
+<a href="#plr-borrow" className={"plr-navlink " + v.nav.borrow} onClick={v.onNav} aria-current={v.cur.borrow} style={{"padding": "7px 12px", "borderRadius": "999px", "fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "var(--plr-text-2)", "textDecoration": "none"}}>Borrow</a>
+<a href="#plr-pay" className={"plr-navlink " + v.nav.pay} onClick={v.onNav} aria-current={v.cur.pay} style={{"padding": "7px 12px", "borderRadius": "999px", "fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "var(--plr-text-2)", "textDecoration": "none"}}>Pay</a>
+<a href="#plr-interest" className={"plr-navlink " + v.nav.interest} onClick={v.onNav} aria-current={v.cur.interest} style={{"padding": "7px 12px", "borderRadius": "999px", "fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "var(--plr-text-2)", "textDecoration": "none"}}>Interest</a>
+<a href="#plr-faq" className={"plr-navlink " + v.nav.faq} onClick={v.onNav} aria-current={v.cur.faq} style={{"padding": "7px 12px", "borderRadius": "999px", "fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "var(--plr-text-2)", "textDecoration": "none"}}>FAQ</a>
 </nav>
 <nav aria-label="Primary" style={{"position": "relative", "display": "flex", "alignItems": "center", "gap": "10px"}}>
 <Link className="plr-btn" style={{"display": "inline-flex", "alignItems": "center", "justifyContent": "center", "height": "27px", "padding": "0 15px", "borderRadius": "999px", "background": "linear-gradient(180deg, #3f6ee9 0%, #2f54d4 100%)", "color": "#ffffff", "fontSize": "12px", "fontWeight": "700", "textDecoration": "none", "boxShadow": "0 4px 14px rgba(50, 90, 230, 0.35)"}} to="/auth">Get Started</Link>
+<ThemeSwitcher className="plr-theme-switch" />
 </nav>
 </header>
 <main style={{"position": "relative"}}>
 <section id="plr-top" className="plr-screen plr-split" style={{"position": "relative", "display": "grid", "gridTemplateColumns": "repeat(2, minmax(0, 1fr))", "alignItems": "center", "columnGap": "48px", "rowGap": "48px", "boxSizing": "border-box", "padding": "142px clamp(20px, 4.95vw, 95px) 72px"}}>
 <div style={{"position": "relative", "minWidth": "0", "display": "flex", "flexDirection": "column", "alignItems": "flex-start"}}>
-<h1 className="plr-in-h1" style={{"margin": "0", "maxWidth": "620px", "fontSize": "56px", "fontWeight": "400", "lineHeight": "1.08", "letterSpacing": "0", "color": "#eef9fe"}}><span style={{"color": "var(--landing-accent)"}}>Capital</span> that moves at your <span style={{"color": "var(--landing-accent)"}}>pace.</span></h1>
-<p className="plr-in-sub" style={{"margin": "15px 0 0", "maxWidth": "400px", "fontSize": "15px", "fontWeight": "400", "lineHeight": "20px", "color": "#bbc6d1"}}>KYC, lending, borrowing, repayment, and portfolio insight, unified in one elegant workspace for borrowers and lenders alike.</p>
+<h1 className="plr-in-h1" style={{"margin": "0", "maxWidth": "620px", "fontSize": "56px", "fontWeight": "400", "lineHeight": "1.08", "letterSpacing": "0", "color": "var(--plr-text)"}}><span style={{"color": "var(--landing-accent)"}}>Capital</span> that moves at your <span style={{"color": "var(--landing-accent)"}}>pace.</span></h1>
+<p className="plr-in-sub" style={{"margin": "15px 0 0", "maxWidth": "400px", "fontSize": "15px", "fontWeight": "400", "lineHeight": "20px", "color": "var(--plr-text-3)"}}>KYC, lending, borrowing, repayment, and portfolio insight, unified in one elegant workspace for borrowers and lenders alike.</p>
 <div style={{"marginTop": "26px", "display": "flex", "flexWrap": "wrap", "gap": "10px"}}>
 <a href="#" onClick={v.openDocs} aria-haspopup="dialog" className="plr-in-cta plr-btn" style={{"display": "inline-flex", "alignItems": "center", "justifyContent": "center", "height": "33px", "padding": "0 22px", "boxSizing": "border-box", "borderRadius": "999px", "background": "linear-gradient(180deg, #3f6ee9 0%, #2f54d4 100%)", "color": "#ffffff", "fontSize": "12px", "fontWeight": "700", "textDecoration": "none", "boxShadow": "0 6px 18px rgba(50, 90, 230, 0.45)"}}>Read Docs</a>
-<Link className="plr-in-cta2 plr-btn-ghost" style={{"display": "inline-flex", "alignItems": "center", "justifyContent": "center", "height": "33px", "padding": "0 22px", "boxSizing": "border-box", "borderRadius": "999px", "border": "1px solid rgba(163, 184, 241, 0.35)", "background": "rgba(20, 28, 53, 0.35)", "color": "#c2cdd7", "fontSize": "12px", "fontWeight": "600", "textDecoration": "none"}} to="/records">View Records</Link>
+<Link className="plr-in-cta2 plr-btn-ghost" style={{"display": "inline-flex", "alignItems": "center", "justifyContent": "center", "height": "33px", "padding": "0 22px", "boxSizing": "border-box", "borderRadius": "999px", "border": "1px solid rgba(var(--plr-accent-rgb), calc(0.35 * var(--plr-accent-k)))", "background": "rgba(var(--plr-ink-rgb), calc(0.35 * var(--plr-ink-k)))", "color": "var(--plr-text-2)", "fontSize": "12px", "fontWeight": "600", "textDecoration": "none"}} to="/records">View Records</Link>
 </div>
 </div>
 <div className="plr-card-wrap" style={{"position": "relative", "width": "416px", "maxWidth": "100%", "justifySelf": "center"}}>
-<section className="plr-card" aria-label="Loan products" style={{"position": "relative", "boxSizing": "border-box", "width": "100%", "padding": "28px", "borderRadius": "18px", "border": "1px solid rgba(110, 180, 215, 0.16)", "background": "rgba(16, 36, 52, 0.5)", "backgroundClip": "padding-box", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "0 1px 2px rgba(5, 9, 24, 0.25), 0 12px 24px -10px rgba(6, 10, 26, 0.4), 0 32px 64px -28px rgba(6, 10, 26, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.09)", "display": "flex", "flexDirection": "column", "gap": "18px", "color": "#eef9fe"}}>
+<section className="plr-card" aria-label="Loan products" style={{"position": "relative", "boxSizing": "border-box", "width": "100%", "padding": "28px", "borderRadius": "18px", "border": "1px solid var(--plr-card-edge)", "background": "var(--plr-card-bg)", "backgroundClip": "padding-box", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "var(--plr-card-shadow-lg)", "display": "flex", "flexDirection": "column", "gap": "18px", "color": "var(--plr-text)"}}>
 <div className="plr-reveal" style={{"display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "12px", "animationDelay": "520ms"}}>
 <span style={{"fontSize": "12px", "fontWeight": "600", "lineHeight": "16px", "letterSpacing": "0.08em", "textTransform": "uppercase", "color": "var(--landing-accent)"}}>Loan products</span>
-<span style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "#c5cfdb", "padding": "4px 10px", "borderRadius": "999px", "border": "1px solid rgba(190, 207, 245, 0.2)", "background": "rgba(163, 184, 241, 0.06)"}}>Stellar-native</span>
+<span style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "var(--plr-text-2)", "padding": "4px 10px", "borderRadius": "999px", "border": "1px solid rgba(var(--plr-stroke-rgb), calc(0.2 * var(--plr-stroke-k)))", "background": "rgba(var(--plr-accent-rgb), calc(0.06 * var(--plr-accent-k)))"}}>Stellar-native</span>
 </div>
-<h2 className="plr-reveal" style={{"margin": "0", "fontSize": "23px", "fontWeight": "500", "lineHeight": "28px", "color": "#eef9fe", "animationDelay": "590ms"}}>Three ways to borrow</h2>
+<h2 className="plr-reveal" style={{"margin": "0", "fontSize": "23px", "fontWeight": "500", "lineHeight": "28px", "color": "var(--plr-text)", "animationDelay": "590ms"}}>Three ways to borrow</h2>
 <ul style={{"margin": "0", "padding": "0", "listStyle": "none", "display": "flex", "flexDirection": "column", "gap": "10px"}}>
-<li className="plr-reveal plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "rgba(120, 145, 215, 0.09)", "backgroundClip": "padding-box", "border": "1px solid rgba(190, 207, 245, 0.14)", "animationDelay": "660ms"}}>
-<span className="plr-row-icon" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "rgba(163, 184, 241, 0.16)", "color": "var(--landing-accent)"}}>
+<li className="plr-reveal plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "var(--plr-tile-bg)", "backgroundClip": "padding-box", "border": "1px solid var(--plr-line)", "animationDelay": "660ms"}}>
+<span className="plr-row-icon" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "var(--plr-accent-soft)", "color": "var(--landing-accent)"}}>
 <svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
 <rect x="2" y="3" width="12" height="9.5" rx="2">
 
@@ -65,12 +67,12 @@ export default function LandingDesktop({ v, root }: Props) {
 </svg>
 </span>
 <div style={{"display": "flex", "flexDirection": "column", "gap": "2px", "minWidth": "0"}}>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>Deposit-backed</span>
-<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "#c5cfdb"}}>Secured by your own deposits</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>Deposit-backed</span>
+<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "var(--plr-text-2)"}}>Secured by your own deposits</span>
 </div>
 </li>
-<li className="plr-reveal plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "rgba(120, 145, 215, 0.09)", "backgroundClip": "padding-box", "border": "1px solid rgba(190, 207, 245, 0.14)", "animationDelay": "730ms"}}>
-<span className="plr-row-icon" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "rgba(163, 184, 241, 0.16)", "color": "var(--landing-accent)"}}>
+<li className="plr-reveal plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "var(--plr-tile-bg)", "backgroundClip": "padding-box", "border": "1px solid var(--plr-line)", "animationDelay": "730ms"}}>
+<span className="plr-row-icon" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "var(--plr-accent-soft)", "color": "var(--landing-accent)"}}>
 <svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
 <ellipse cx="8" cy="4.5" rx="5" ry="2">
 
@@ -84,12 +86,12 @@ export default function LandingDesktop({ v, root }: Props) {
 </svg>
 </span>
 <div style={{"display": "flex", "flexDirection": "column", "gap": "2px", "minWidth": "0"}}>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>XLM collateral-backed</span>
-<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "#c5cfdb"}}>XLM worth 120% of the loan</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>XLM collateral-backed</span>
+<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "var(--plr-text-2)"}}>XLM worth 120% of the loan</span>
 </div>
 </li>
-<li className="plr-reveal plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "rgba(120, 145, 215, 0.09)", "backgroundClip": "padding-box", "border": "1px solid rgba(190, 207, 245, 0.14)", "animationDelay": "800ms"}}>
-<span className="plr-row-icon" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "rgba(163, 184, 241, 0.16)", "color": "var(--landing-accent)"}}>
+<li className="plr-reveal plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "var(--plr-tile-bg)", "backgroundClip": "padding-box", "border": "1px solid var(--plr-line)", "animationDelay": "800ms"}}>
+<span className="plr-row-icon" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "var(--plr-accent-soft)", "color": "var(--landing-accent)"}}>
 <svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
 <circle cx="6" cy="5" r="2.5">
 
@@ -103,22 +105,22 @@ export default function LandingDesktop({ v, root }: Props) {
 </svg>
 </span>
 <div style={{"display": "flex", "flexDirection": "column", "gap": "2px", "minWidth": "0"}}>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>Guarantor-backed</span>
-<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "#c5cfdb"}}>Doubles your limit at every tier</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>Guarantor-backed</span>
+<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "var(--plr-text-2)"}}>Doubles your limit at every tier</span>
 </div>
 </li>
 </ul>
-<div className="plr-reveal" style={{"paddingTop": "16px", "borderTop": "1px solid rgba(190, 207, 245, 0.14)", "display": "flex", "flexDirection": "column", "gap": "10px", "animationDelay": "870ms"}}>
+<div className="plr-reveal" style={{"paddingTop": "16px", "borderTop": "1px solid var(--plr-line)", "display": "flex", "flexDirection": "column", "gap": "10px", "animationDelay": "870ms"}}>
 <div style={{"display": "flex", "alignItems": "baseline", "justifyContent": "space-between", "gap": "12px", "fontSize": "15px"}}>
-<span style={{"fontSize": "12px", "lineHeight": "16px", "color": "#c5cfdb"}}>Credit score</span>
-<span style={{"fontSize": "12px", "fontWeight": "600", "lineHeight": "16px", "color": "#eef9fe"}}>50–150 scale</span>
+<span style={{"fontSize": "12px", "lineHeight": "16px", "color": "var(--plr-text-2)"}}>Credit score</span>
+<span style={{"fontSize": "12px", "fontWeight": "600", "lineHeight": "16px", "color": "var(--plr-text)"}}>50–150 scale</span>
 </div>
-<div aria-hidden="true" style={{"position": "relative", "height": "5px", "borderRadius": "999px", "background": "rgba(255, 255, 255, 0.08)", "overflow": "hidden"}}>
-<div className="plr-bar" style={{"position": "absolute", "inset": "0", "borderRadius": "inherit", "background": "linear-gradient(90deg, rgba(163, 184, 241, 0.35) 0%, var(--landing-accent) 100%)"}}>
+<div aria-hidden="true" style={{"position": "relative", "height": "5px", "borderRadius": "999px", "background": "rgba(var(--plr-veil-rgb), calc(0.08 * var(--plr-veil-k)))", "overflow": "hidden"}}>
+<div className="plr-bar" style={{"position": "absolute", "inset": "0", "borderRadius": "inherit", "background": "linear-gradient(90deg, rgba(var(--plr-accent-rgb), calc(0.35 * var(--plr-accent-k))) 0%, var(--landing-accent) 100%)"}}>
 
 </div>
 </div>
-<div aria-hidden="true" style={{"display": "flex", "justifyContent": "space-between", "fontSize": "12px", "lineHeight": "16px", "color": "#b7c1cc"}}>
+<div aria-hidden="true" style={{"display": "flex", "justifyContent": "space-between", "fontSize": "12px", "lineHeight": "16px", "color": "var(--plr-text-3)"}}>
 <span>50</span>
 <span>100</span>
 <span>150</span>
@@ -127,7 +129,7 @@ export default function LandingDesktop({ v, root }: Props) {
 </section>
 </div>
 <div className={"plr-hint-wrap " + v.hintState} style={{"position": "absolute", "left": "0", "right": "0", "bottom": "22px", "display": "flex", "justifyContent": "center", "pointerEvents": "none"}}>
-<a href="#plr-verification" className="plr-in-hint plr-hint" style={{"pointerEvents": "auto", "display": "flex", "justifyContent": "center", "alignItems": "center", "gap": "7px", "padding": "4px 8px", "fontSize": "12px", "lineHeight": "16px", "color": "#a5b0bb", "textDecoration": "none", "transition": "color 220ms ease"}}>
+<a href="#plr-verification" className="plr-in-hint plr-hint" style={{"pointerEvents": "auto", "display": "flex", "justifyContent": "center", "alignItems": "center", "gap": "7px", "padding": "4px 8px", "fontSize": "12px", "lineHeight": "16px", "color": "var(--plr-muted)", "textDecoration": "none", "transition": "color 220ms ease"}}>
 <svg aria-hidden="true" width="7" height="11" viewBox="0 0 7 11" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round">
 <path d="M3.5 0.5V10M0.8 7.3L3.5 10L6.2 7.3">
 
@@ -141,8 +143,8 @@ export default function LandingDesktop({ v, root }: Props) {
 <div className="plr-vgrid" style={{"display": "grid", "gridTemplateColumns": "minmax(0, 5fr) minmax(0, 7fr)", "columnGap": "56px", "boxSizing": "border-box", "padding": "0 clamp(20px, 4.95vw, 95px) 96px"}}>
 <div className="plr-vcol-l" style={{"position": "relative", "minWidth": "0"}}>
 <div className="plr-vintro">
-<h2 id="plr-verif-title" className="plr-v-h2" style={{"margin": "0", "maxWidth": "620px", "fontSize": "56px", "fontWeight": "400", "lineHeight": "1.08", "letterSpacing": "0", "color": "#eef9fe"}}>Verified in <span style={{"color": "var(--landing-accent)"}}>minutes,</span> not <span style={{"color": "var(--landing-accent)"}}>days.</span></h2>
-<p className="plr-v-sub" style={{"margin": "14px 0 0", "maxWidth": "420px", "fontSize": "15px", "fontWeight": "400", "lineHeight": "20px", "color": "#bbc6d1"}}>Five guided steps pair OCR, live document scanning, and selfie liveness, so lenders trust exactly who they fund, without the paperwork.</p>
+<h2 id="plr-verif-title" className="plr-v-h2" style={{"margin": "0", "maxWidth": "620px", "fontSize": "56px", "fontWeight": "400", "lineHeight": "1.08", "letterSpacing": "0", "color": "var(--plr-text)"}}>Verified in <span style={{"color": "var(--landing-accent)"}}>minutes,</span> not <span style={{"color": "var(--landing-accent)"}}>days.</span></h2>
+<p className="plr-v-sub" style={{"margin": "14px 0 0", "maxWidth": "420px", "fontSize": "15px", "fontWeight": "400", "lineHeight": "20px", "color": "var(--plr-text-3)"}}>Five guided steps pair OCR, live document scanning, and selfie liveness, so lenders trust exactly who they fund, without the paperwork.</p>
 <Link to="/verification" className="plr-v-cta plr-btn" style={{"marginTop": "26px", "display": "inline-flex", "alignItems": "center", "justifyContent": "center", "height": "33px", "padding": "0 22px", "boxSizing": "border-box", "borderRadius": "999px", "background": "linear-gradient(180deg, #3f6ee9 0%, #2f54d4 100%)", "color": "#ffffff", "fontSize": "12px", "fontWeight": "700", "textDecoration": "none", "boxShadow": "0 6px 18px rgba(50, 90, 230, 0.45)"}}>Start Verification</Link>
 </div>
 <div id="plr-vblocks" className={"plr-vblocks " + v.vDirCls}>
@@ -298,8 +300,8 @@ export default function LandingDesktop({ v, root }: Props) {
 <div className="plr-vstick">
 <div id="plr-vstage-area" className="plr-vstage-area">
 <ol className="plr-steps" aria-label="Verification steps" style={{"position": "relative", "width": "416px", "maxWidth": "100%", "justifySelf": "center", "margin": "0", "padding": "0", "listStyle": "none", "display": "grid", "gridTemplateColumns": "repeat(2, minmax(0, 1fr))", "gap": "12px"}}>
-<li className="plr-v-step plr-step" style={{"boxSizing": "border-box", "minHeight": "144px", "padding": "20px 16px 18px", "borderRadius": "12px", "border": "1px solid rgba(110, 180, 215, 0.16)", "background": "rgba(16, 36, 52, 0.5)", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "0 10px 30px -14px rgba(6, 10, 26, 0.35)", "display": "flex", "flexDirection": "column"}}>
-<span style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "letterSpacing": "0.04em", "color": "#95a3b4"}}>01</span>
+<li className="plr-v-step plr-step" style={{"boxSizing": "border-box", "minHeight": "144px", "padding": "20px 16px 18px", "borderRadius": "12px", "border": "1px solid var(--plr-card-edge)", "background": "var(--plr-card-bg)", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "var(--plr-drop-sm)", "display": "flex", "flexDirection": "column"}}>
+<span style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "letterSpacing": "0.04em", "color": "var(--plr-faint)"}}>01</span>
 <svg className="plr-step-icon" aria-hidden="true" width="19" height="19" viewBox="0 0 16 16" fill="none" stroke={v.accent} strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" style={{"marginTop": "12px", "display": "block"}}>
 <rect x="0.75" y="2.5" width="14.5" height="11" rx="1.75">
 
@@ -314,21 +316,21 @@ export default function LandingDesktop({ v, root }: Props) {
 
 </path>
 </svg>
-<h3 style={{"margin": "8px 0 0", "fontSize": "15px", "fontWeight": "500", "lineHeight": "20px", "color": "#eef9fe"}}>Upload your ID</h3>
-<p style={{"margin": "5px 0 0", "fontSize": "12px", "fontWeight": "300", "lineHeight": "16px", "color": "#a6b4c0"}}>Submit a government ID and OCR extracts your details instantly.</p>
+<h3 style={{"margin": "8px 0 0", "fontSize": "15px", "fontWeight": "500", "lineHeight": "20px", "color": "var(--plr-text)"}}>Upload your ID</h3>
+<p style={{"margin": "5px 0 0", "fontSize": "12px", "fontWeight": "300", "lineHeight": "16px", "color": "var(--plr-muted)"}}>Submit a government ID and OCR extracts your details instantly.</p>
 </li>
-<li className="plr-v-step plr-step" style={{"boxSizing": "border-box", "minHeight": "144px", "padding": "20px 16px 18px", "borderRadius": "12px", "border": "1px solid rgba(110, 180, 215, 0.16)", "background": "rgba(16, 36, 52, 0.5)", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "0 10px 30px -14px rgba(6, 10, 26, 0.35)", "display": "flex", "flexDirection": "column"}}>
-<span style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "letterSpacing": "0.04em", "color": "#95a3b4"}}>02</span>
+<li className="plr-v-step plr-step" style={{"boxSizing": "border-box", "minHeight": "144px", "padding": "20px 16px 18px", "borderRadius": "12px", "border": "1px solid var(--plr-card-edge)", "background": "var(--plr-card-bg)", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "var(--plr-drop-sm)", "display": "flex", "flexDirection": "column"}}>
+<span style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "letterSpacing": "0.04em", "color": "var(--plr-faint)"}}>02</span>
 <svg className="plr-step-icon" aria-hidden="true" width="19" height="19" viewBox="0 0 16 16" fill="none" stroke={v.accent} strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" style={{"marginTop": "12px", "display": "block"}}>
 <path d="M1.5 5V3A1.5 1.5 0 0 1 3 1.5H5M11 1.5h2A1.5 1.5 0 0 1 14.5 3v2M14.5 11v2a1.5 1.5 0 0 1-1.5 1.5h-2M5 14.5H3A1.5 1.5 0 0 1 1.5 13v-2">
 
 </path>
 </svg>
-<h3 style={{"margin": "8px 0 0", "fontSize": "15px", "fontWeight": "500", "lineHeight": "20px", "color": "#eef9fe"}}>Live document scan</h3>
-<p style={{"margin": "5px 0 0", "fontSize": "12px", "fontWeight": "300", "lineHeight": "16px", "color": "#a6b4c0"}}>A quick id scan cross-checks your document in real time.</p>
+<h3 style={{"margin": "8px 0 0", "fontSize": "15px", "fontWeight": "500", "lineHeight": "20px", "color": "var(--plr-text)"}}>Live document scan</h3>
+<p style={{"margin": "5px 0 0", "fontSize": "12px", "fontWeight": "300", "lineHeight": "16px", "color": "var(--plr-muted)"}}>A quick id scan cross-checks your document in real time.</p>
 </li>
-<li className="plr-v-step plr-step" style={{"boxSizing": "border-box", "minHeight": "144px", "padding": "20px 16px 18px", "borderRadius": "12px", "border": "1px solid rgba(110, 180, 215, 0.16)", "background": "rgba(16, 36, 52, 0.5)", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "0 10px 30px -14px rgba(6, 10, 26, 0.35)", "display": "flex", "flexDirection": "column"}}>
-<span style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "letterSpacing": "0.04em", "color": "#95a3b4"}}>03</span>
+<li className="plr-v-step plr-step" style={{"boxSizing": "border-box", "minHeight": "144px", "padding": "20px 16px 18px", "borderRadius": "12px", "border": "1px solid var(--plr-card-edge)", "background": "var(--plr-card-bg)", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "var(--plr-drop-sm)", "display": "flex", "flexDirection": "column"}}>
+<span style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "letterSpacing": "0.04em", "color": "var(--plr-faint)"}}>03</span>
 <svg className="plr-step-icon" aria-hidden="true" width="19" height="19" viewBox="0 0 16 16" fill="none" stroke={v.accent} strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" style={{"marginTop": "12px", "display": "block"}}>
 <path d="M1.5 5.5A1.5 1.5 0 0 1 3 4h1.8l1.1-1.6h4.2L11.2 4H13a1.5 1.5 0 0 1 1.5 1.5V12A1.5 1.5 0 0 1 13 13.5H3A1.5 1.5 0 0 1 1.5 12z">
 
@@ -337,11 +339,11 @@ export default function LandingDesktop({ v, root }: Props) {
 
 </circle>
 </svg>
-<h3 style={{"margin": "8px 0 0", "fontSize": "15px", "fontWeight": "500", "lineHeight": "20px", "color": "#eef9fe"}}>Selfie liveness</h3>
-<p style={{"margin": "5px 0 0", "fontSize": "12px", "fontWeight": "300", "lineHeight": "16px", "color": "#a6b4c0"}}>A simple blink check proves it’s really you behind the screen.</p>
+<h3 style={{"margin": "8px 0 0", "fontSize": "15px", "fontWeight": "500", "lineHeight": "20px", "color": "var(--plr-text)"}}>Selfie liveness</h3>
+<p style={{"margin": "5px 0 0", "fontSize": "12px", "fontWeight": "300", "lineHeight": "16px", "color": "var(--plr-muted)"}}>A simple blink check proves it’s really you behind the screen.</p>
 </li>
-<li className="plr-v-step plr-step" style={{"boxSizing": "border-box", "minHeight": "144px", "padding": "20px 16px 18px", "borderRadius": "12px", "border": "1px solid rgba(110, 180, 215, 0.16)", "background": "rgba(16, 36, 52, 0.5)", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "0 10px 30px -14px rgba(6, 10, 26, 0.35)", "display": "flex", "flexDirection": "column"}}>
-<span style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "letterSpacing": "0.04em", "color": "#95a3b4"}}>04</span>
+<li className="plr-v-step plr-step" style={{"boxSizing": "border-box", "minHeight": "144px", "padding": "20px 16px 18px", "borderRadius": "12px", "border": "1px solid var(--plr-card-edge)", "background": "var(--plr-card-bg)", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "var(--plr-drop-sm)", "display": "flex", "flexDirection": "column"}}>
+<span style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "letterSpacing": "0.04em", "color": "var(--plr-faint)"}}>04</span>
 <svg className="plr-step-icon" aria-hidden="true" width="19" height="19" viewBox="0 0 16 16" fill="none" stroke={v.accent} strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" style={{"marginTop": "12px", "display": "block"}}>
 <path d="M13 5.5V3.75A1.75 1.75 0 0 0 11.25 2h-8A1.75 1.75 0 0 0 1.5 3.75v8.5A1.75 1.75 0 0 0 3.25 14h8A1.75 1.75 0 0 0 13 12.25V10.5">
 
@@ -353,23 +355,23 @@ export default function LandingDesktop({ v, root }: Props) {
 
 </circle>
 </svg>
-<h3 style={{"margin": "8px 0 0", "fontSize": "15px", "fontWeight": "500", "lineHeight": "20px", "color": "#eef9fe"}}>Link your wallet</h3>
-<p style={{"margin": "5px 0 0", "fontSize": "12px", "fontWeight": "300", "lineHeight": "16px", "color": "#a6b4c0"}}>Connect your Varial wallet for payouts.</p>
+<h3 style={{"margin": "8px 0 0", "fontSize": "15px", "fontWeight": "500", "lineHeight": "20px", "color": "var(--plr-text)"}}>Link your wallet</h3>
+<p style={{"margin": "5px 0 0", "fontSize": "12px", "fontWeight": "300", "lineHeight": "16px", "color": "var(--plr-muted)"}}>Connect your Varial wallet for payouts.</p>
 </li>
-<li className="plr-v-step plr-step" style={{"boxSizing": "border-box", "minHeight": "144px", "padding": "20px 16px 18px", "borderRadius": "12px", "border": "1px solid rgba(110, 180, 215, 0.16)", "background": "rgba(16, 36, 52, 0.5)", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "0 10px 30px -14px rgba(6, 10, 26, 0.35)", "display": "flex", "flexDirection": "column"}}>
-<span style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "letterSpacing": "0.04em", "color": "#95a3b4"}}>05</span>
+<li className="plr-v-step plr-step" style={{"boxSizing": "border-box", "minHeight": "144px", "padding": "20px 16px 18px", "borderRadius": "12px", "border": "1px solid var(--plr-card-edge)", "background": "var(--plr-card-bg)", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "var(--plr-drop-sm)", "display": "flex", "flexDirection": "column"}}>
+<span style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "letterSpacing": "0.04em", "color": "var(--plr-faint)"}}>05</span>
 <svg className="plr-step-icon" aria-hidden="true" width="19" height="19" viewBox="0 0 16 16" fill="none" stroke={v.accent} strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" style={{"marginTop": "12px", "display": "block"}}>
 <path d="M1.5 3.5h10M1.5 7.5h8M1.5 11.5h5.5M9.5 11.5l1.6 1.6 3.4-3.4">
 
 </path>
 </svg>
-<h3 style={{"margin": "8px 0 0", "fontSize": "15px", "fontWeight": "500", "lineHeight": "20px", "color": "#eef9fe"}}>Review &amp; submit</h3>
-<p style={{"margin": "5px 0 0", "fontSize": "12px", "fontWeight": "300", "lineHeight": "16px", "color": "#a6b4c0"}}>Confirm everything in one summary and you’re verified.</p>
+<h3 style={{"margin": "8px 0 0", "fontSize": "15px", "fontWeight": "500", "lineHeight": "20px", "color": "var(--plr-text)"}}>Review &amp; submit</h3>
+<p style={{"margin": "5px 0 0", "fontSize": "12px", "fontWeight": "300", "lineHeight": "16px", "color": "var(--plr-muted)"}}>Confirm everything in one summary and you’re verified.</p>
 </li>
 </ol>
 <div className="plr-vstage" aria-hidden="true">
 <div className="plr-vghost">
-<span style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "letterSpacing": "0.04em", "color": "#95a3b4"}}>01</span>
+<span style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "letterSpacing": "0.04em", "color": "var(--plr-faint)"}}>01</span>
 <svg className="plr-step-icon" aria-hidden="true" width="19" height="19" viewBox="0 0 16 16" fill="none" stroke={v.accent} strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" style={{"marginTop": "12px", "display": "block"}}>
 <rect x="0.75" y="2.5" width="14.5" height="11" rx="1.75">
 
@@ -384,8 +386,8 @@ export default function LandingDesktop({ v, root }: Props) {
 
 </path>
 </svg>
-<h3 style={{"margin": "8px 0 0", "fontSize": "15px", "fontWeight": "500", "lineHeight": "20px", "color": "#eef9fe"}}>Upload your ID</h3>
-<p style={{"margin": "5px 0 0", "fontSize": "12px", "fontWeight": "300", "lineHeight": "16px", "color": "#a6b4c0"}}>Submit a government ID and OCR extracts your details instantly.</p>
+<h3 style={{"margin": "8px 0 0", "fontSize": "15px", "fontWeight": "500", "lineHeight": "20px", "color": "var(--plr-text)"}}>Upload your ID</h3>
+<p style={{"margin": "5px 0 0", "fontSize": "12px", "fontWeight": "300", "lineHeight": "16px", "color": "var(--plr-muted)"}}>Submit a government ID and OCR extracts your details instantly.</p>
 </div>
 <div className="plr-vstage-in">
 <div className="plr-vhd">
@@ -422,24 +424,24 @@ export default function LandingDesktop({ v, root }: Props) {
 <div className="plr-vupl">
 <div className="plr-vupl-st">
 <span className="plr-vupl-a">Checking image quality</span>
-<span className="plr-vupl-b"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#6fd6a5" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+<span className="plr-vupl-b"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" style={{"stroke": "var(--plr-ok)"}} strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
 <path d="M20 6 9 17l-5-5">
 
 </path>
 </svg>Image is clear</span>
 </div>
 <span className="plr-vqc">
-<span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#6fd6a5" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+<span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" style={{"stroke": "var(--plr-ok)"}} strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
 <path d="M20 6 9 17l-5-5">
 
 </path>
 </svg>Sharp</span>
-<span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#6fd6a5" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+<span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" style={{"stroke": "var(--plr-ok)"}} strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
 <path d="M20 6 9 17l-5-5">
 
 </path>
 </svg>No glare</span>
-<span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#6fd6a5" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+<span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" style={{"stroke": "var(--plr-ok)"}} strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
 <path d="M20 6 9 17l-5-5">
 
 </path>
@@ -510,7 +512,7 @@ export default function LandingDesktop({ v, root }: Props) {
 </span>
 </span>
 <span className="plr-vfck">
-<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6fd6a5" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+<svg width="15" height="15" viewBox="0 0 24 24" fill="none" style={{"stroke": "var(--plr-ok)"}} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
 <path d="M20 6 9 17l-5-5">
 
 </path>
@@ -528,7 +530,7 @@ export default function LandingDesktop({ v, root }: Props) {
 </span>
 </span>
 <span className="plr-vfck">
-<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6fd6a5" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+<svg width="15" height="15" viewBox="0 0 24 24" fill="none" style={{"stroke": "var(--plr-ok)"}} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
 <path d="M20 6 9 17l-5-5">
 
 </path>
@@ -546,7 +548,7 @@ export default function LandingDesktop({ v, root }: Props) {
 </span>
 </span>
 <span className="plr-vfck">
-<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6fd6a5" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+<svg width="15" height="15" viewBox="0 0 24 24" fill="none" style={{"stroke": "var(--plr-ok)"}} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
 <path d="M20 6 9 17l-5-5">
 
 </path>
@@ -564,7 +566,7 @@ export default function LandingDesktop({ v, root }: Props) {
 </span>
 </span>
 <span className="plr-vfck">
-<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6fd6a5" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+<svg width="15" height="15" viewBox="0 0 24 24" fill="none" style={{"stroke": "var(--plr-ok)"}} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
 <path d="M20 6 9 17l-5-5">
 
 </path>
@@ -626,7 +628,7 @@ export default function LandingDesktop({ v, root }: Props) {
 </svg>
 <div className="plr-vpills">
 <span className="plr-vpa">Blink once</span>
-<span className="plr-vpb"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#6fd6a5" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+<span className="plr-vpb"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" style={{"stroke": "var(--plr-ok)"}} strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
 <path d="M20 6 9 17l-5-5">
 
 </path>
@@ -754,19 +756,19 @@ export default function LandingDesktop({ v, root }: Props) {
 </section>
 <section id="plr-lend" className={"plr-screen plr-split plr-sec " + v.sec.lend} aria-labelledby="plr-lend-title" style={{"position": "relative", "display": "grid", "gridTemplateColumns": "repeat(2, minmax(0, 1fr))", "alignItems": "center", "columnGap": "48px", "rowGap": "48px", "boxSizing": "border-box", "padding": "82px clamp(20px, 4.95vw, 95px) 84px"}}>
 <div style={{"position": "relative", "minWidth": "0", "display": "flex", "flexDirection": "column", "alignItems": "flex-start"}}>
-<h2 id="plr-lend-title" className="plr-s-h2" style={{"margin": "0", "maxWidth": "620px", "fontSize": "56px", "fontWeight": "400", "lineHeight": "1.08", "letterSpacing": "0", "color": "#eef9fe"}}>Put idle capital <span style={{"color": "var(--landing-accent)"}}>to work.</span></h2>
-<p className="plr-s-sub" style={{"margin": "14px 0 0", "maxWidth": "420px", "fontSize": "15px", "fontWeight": "400", "lineHeight": "20px", "color": "#bbc6d1"}}>Deposit with PayPal or Stripe. Money that isn’t being used can be withdrawn anytime.</p>
+<h2 id="plr-lend-title" className="plr-s-h2" style={{"margin": "0", "maxWidth": "620px", "fontSize": "56px", "fontWeight": "400", "lineHeight": "1.08", "letterSpacing": "0", "color": "var(--plr-text)"}}>Put idle capital <span style={{"color": "var(--landing-accent)"}}>to work.</span></h2>
+<p className="plr-s-sub" style={{"margin": "14px 0 0", "maxWidth": "420px", "fontSize": "15px", "fontWeight": "400", "lineHeight": "20px", "color": "var(--plr-text-3)"}}>Deposit with PayPal or Stripe. Money that isn’t being used can be withdrawn anytime.</p>
 <Link to="/lending" className="plr-s-cta plr-btn" style={{"marginTop": "26px", "display": "inline-flex", "alignItems": "center", "justifyContent": "center", "height": "33px", "padding": "0 22px", "boxSizing": "border-box", "borderRadius": "999px", "background": "linear-gradient(180deg, #3f6ee9 0%, #2f54d4 100%)", "color": "#ffffff", "fontSize": "12px", "fontWeight": "700", "textDecoration": "none", "boxShadow": "0 6px 18px rgba(50, 90, 230, 0.45)"}}>Start Lending</Link>
 </div>
 <div className="plr-card-wrap" style={{"position": "relative", "width": "416px", "maxWidth": "100%", "justifySelf": "center"}}>
-<div className="plr-panel" style={{"position": "relative", "boxSizing": "border-box", "width": "100%", "padding": "28px", "borderRadius": "18px", "border": "1px solid rgba(110, 180, 215, 0.16)", "background": "rgba(16, 36, 52, 0.5)", "backgroundClip": "padding-box", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "0 1px 2px rgba(5, 9, 24, 0.25), 0 12px 24px -10px rgba(6, 10, 26, 0.4), 0 32px 64px -28px rgba(6, 10, 26, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.09)", "display": "flex", "flexDirection": "column", "gap": "18px", "color": "#eef9fe"}}>
+<div className="plr-panel" style={{"position": "relative", "boxSizing": "border-box", "width": "100%", "padding": "28px", "borderRadius": "18px", "border": "1px solid var(--plr-card-edge)", "background": "var(--plr-card-bg)", "backgroundClip": "padding-box", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "var(--plr-card-shadow-lg)", "display": "flex", "flexDirection": "column", "gap": "18px", "color": "var(--plr-text)"}}>
 <div className="plr-s-item" style={{"display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "12px", "animationDelay": "400ms"}}>
 <span style={{"fontSize": "12px", "fontWeight": "600", "lineHeight": "16px", "letterSpacing": "0.08em", "textTransform": "uppercase", "color": "var(--landing-accent)"}}>How lending works</span>
-<span style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "#c5cfdb", "padding": "4px 10px", "borderRadius": "999px", "border": "1px solid rgba(190, 207, 245, 0.2)", "background": "rgba(163, 184, 241, 0.06)"}}>Pooled deposits</span>
+<span style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "var(--plr-text-2)", "padding": "4px 10px", "borderRadius": "999px", "border": "1px solid rgba(var(--plr-stroke-rgb), calc(0.2 * var(--plr-stroke-k)))", "background": "rgba(var(--plr-accent-rgb), calc(0.06 * var(--plr-accent-k)))"}}>Pooled deposits</span>
 </div>
 <ul style={{"margin": "0", "padding": "0", "listStyle": "none", "display": "flex", "flexDirection": "column", "gap": "10px"}}>
-<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "rgba(120, 145, 215, 0.09)", "backgroundClip": "padding-box", "border": "1px solid rgba(190, 207, 245, 0.14)", "animationDelay": "470ms"}}>
-<span className="plr-row-icon" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "rgba(163, 184, 241, 0.16)", "color": "var(--landing-accent)"}}>
+<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "var(--plr-tile-bg)", "backgroundClip": "padding-box", "border": "1px solid var(--plr-line)", "animationDelay": "470ms"}}>
+<span className="plr-row-icon" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "var(--plr-accent-soft)", "color": "var(--landing-accent)"}}>
 <svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
 <path d="M8 2l6 3-6 3-6-3z">
 
@@ -780,12 +782,12 @@ export default function LandingDesktop({ v, root }: Props) {
 </svg>
 </span>
 <div style={{"display": "flex", "flexDirection": "column", "gap": "2px", "minWidth": "0"}}>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>Deposit</span>
-<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "#c5cfdb"}}>Add money to the pool with PayPal or Stripe.</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>Deposit</span>
+<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "var(--plr-text-2)"}}>Add money to the pool with PayPal or Stripe.</span>
 </div>
 </li>
-<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "rgba(120, 145, 215, 0.09)", "backgroundClip": "padding-box", "border": "1px solid rgba(190, 207, 245, 0.14)", "animationDelay": "540ms"}}>
-<span className="plr-row-icon" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "rgba(163, 184, 241, 0.16)", "color": "var(--landing-accent)"}}>
+<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "var(--plr-tile-bg)", "backgroundClip": "padding-box", "border": "1px solid var(--plr-line)", "animationDelay": "540ms"}}>
+<span className="plr-row-icon" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "var(--plr-accent-soft)", "color": "var(--landing-accent)"}}>
 <svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
 <rect x="3" y="7" width="10" height="7" rx="1.5">
 
@@ -796,12 +798,12 @@ export default function LandingDesktop({ v, root }: Props) {
 </svg>
 </span>
 <div style={{"display": "flex", "flexDirection": "column", "gap": "2px", "minWidth": "0"}}>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>Locked while in use</span>
-<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "#c5cfdb"}}>Money that’s loaned out, backing a loan, or pledged stays put.</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>Locked while in use</span>
+<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "var(--plr-text-2)"}}>Money that’s loaned out, backing a loan, or pledged stays put.</span>
 </div>
 </li>
-<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "rgba(120, 145, 215, 0.09)", "backgroundClip": "padding-box", "border": "1px solid rgba(190, 207, 245, 0.14)", "animationDelay": "610ms"}}>
-<span className="plr-row-icon" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "rgba(163, 184, 241, 0.16)", "color": "var(--landing-accent)"}}>
+<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "var(--plr-tile-bg)", "backgroundClip": "padding-box", "border": "1px solid var(--plr-line)", "animationDelay": "610ms"}}>
+<span className="plr-row-icon" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "var(--plr-accent-soft)", "color": "var(--landing-accent)"}}>
 <svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
 <path d="M8 10V2.5">
 
@@ -815,12 +817,12 @@ export default function LandingDesktop({ v, root }: Props) {
 </svg>
 </span>
 <div style={{"display": "flex", "flexDirection": "column", "gap": "2px", "minWidth": "0"}}>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>Withdraw the rest</span>
-<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "#c5cfdb"}}>Anything not in use is yours to withdraw.</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>Withdraw the rest</span>
+<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "var(--plr-text-2)"}}>Anything not in use is yours to withdraw.</span>
 </div>
 </li>
 </ul>
-<p className="plr-s-item" style={{"margin": "0", "paddingTop": "16px", "borderTop": "1px solid rgba(190, 207, 245, 0.14)", "display": "flex", "alignItems": "center", "gap": "8px", "fontSize": "12px", "lineHeight": "16px", "color": "#c5cfdb", "animationDelay": "680ms"}}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke={v.accent} strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" style={{"flex": "0 0 14px"}}>
+<p className="plr-s-item" style={{"margin": "0", "paddingTop": "16px", "borderTop": "1px solid var(--plr-line)", "display": "flex", "alignItems": "center", "gap": "8px", "fontSize": "12px", "lineHeight": "16px", "color": "var(--plr-text-2)", "animationDelay": "680ms"}}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke={v.accent} strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" style={{"flex": "0 0 14px"}}>
 <path d="M3 2.5h8.5A1.5 1.5 0 0 1 13 4v9.5H4.5A1.5 1.5 0 0 1 3 12z">
 
 </path>
@@ -833,42 +835,42 @@ export default function LandingDesktop({ v, root }: Props) {
 </section>
 <section id="plr-borrow" className={"plr-screen plr-split plr-sec " + v.sec.borrow} aria-labelledby="plr-borrow-title" style={{"position": "relative", "display": "grid", "gridTemplateColumns": "repeat(2, minmax(0, 1fr))", "alignItems": "center", "columnGap": "48px", "rowGap": "48px", "boxSizing": "border-box", "padding": "82px clamp(20px, 4.95vw, 95px) 84px"}}>
 <div style={{"position": "relative", "minWidth": "0", "display": "flex", "flexDirection": "column", "alignItems": "flex-start"}}>
-<h2 id="plr-borrow-title" className="plr-s-h2" style={{"margin": "0", "maxWidth": "620px", "fontSize": "56px", "fontWeight": "400", "lineHeight": "1.08", "letterSpacing": "0", "color": "#eef9fe"}}>Borrow against <span style={{"color": "var(--landing-accent)"}}>what you have.</span></h2>
-<p className="plr-s-sub" style={{"margin": "14px 0 0", "maxWidth": "420px", "fontSize": "15px", "fontWeight": "400", "lineHeight": "20px", "color": "#bbc6d1"}}>Borrow against your deposit, with XLM collateral, or with a guarantor’s backing.</p>
+<h2 id="plr-borrow-title" className="plr-s-h2" style={{"margin": "0", "maxWidth": "620px", "fontSize": "56px", "fontWeight": "400", "lineHeight": "1.08", "letterSpacing": "0", "color": "var(--plr-text)"}}>Borrow against <span style={{"color": "var(--landing-accent)"}}>what you have.</span></h2>
+<p className="plr-s-sub" style={{"margin": "14px 0 0", "maxWidth": "420px", "fontSize": "15px", "fontWeight": "400", "lineHeight": "20px", "color": "var(--plr-text-3)"}}>Borrow against your deposit, with XLM collateral, or with a guarantor’s backing.</p>
 <Link to="/borrow" className="plr-s-cta plr-btn" style={{"marginTop": "26px", "display": "inline-flex", "alignItems": "center", "justifyContent": "center", "height": "33px", "padding": "0 22px", "boxSizing": "border-box", "borderRadius": "999px", "background": "linear-gradient(180deg, #3f6ee9 0%, #2f54d4 100%)", "color": "#ffffff", "fontSize": "12px", "fontWeight": "700", "textDecoration": "none", "boxShadow": "0 6px 18px rgba(50, 90, 230, 0.45)"}}>Start Borrowing</Link>
 </div>
 <div className="plr-card-wrap" style={{"position": "relative", "width": "416px", "maxWidth": "100%", "justifySelf": "center"}}>
-<div className="plr-panel" style={{"position": "relative", "boxSizing": "border-box", "width": "100%", "padding": "28px", "borderRadius": "18px", "border": "1px solid rgba(110, 180, 215, 0.16)", "background": "rgba(16, 36, 52, 0.5)", "backgroundClip": "padding-box", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "0 1px 2px rgba(5, 9, 24, 0.25), 0 12px 24px -10px rgba(6, 10, 26, 0.4), 0 32px 64px -28px rgba(6, 10, 26, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.09)", "display": "flex", "flexDirection": "column", "gap": "18px", "color": "#eef9fe"}}>
+<div className="plr-panel" style={{"position": "relative", "boxSizing": "border-box", "width": "100%", "padding": "28px", "borderRadius": "18px", "border": "1px solid var(--plr-card-edge)", "background": "var(--plr-card-bg)", "backgroundClip": "padding-box", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "var(--plr-card-shadow-lg)", "display": "flex", "flexDirection": "column", "gap": "18px", "color": "var(--plr-text)"}}>
 <div className="plr-s-item" style={{"display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "12px", "animationDelay": "400ms"}}>
 <span style={{"fontSize": "12px", "fontWeight": "600", "lineHeight": "16px", "letterSpacing": "0.08em", "textTransform": "uppercase", "color": "var(--landing-accent)"}}>How borrowing works</span>
 </div>
 <ol style={{"margin": "0", "padding": "0", "listStyle": "none", "display": "flex", "flexDirection": "column", "gap": "10px"}}>
-<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "rgba(120, 145, 215, 0.09)", "backgroundClip": "padding-box", "border": "1px solid rgba(190, 207, 245, 0.14)", "animationDelay": "470ms"}}>
-<span className="plr-row-icon" aria-hidden="true" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "rgba(163, 184, 241, 0.16)", "fontSize": "12px", "fontWeight": "700", "lineHeight": "16px", "color": "var(--landing-accent)"}}>01</span>
+<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "var(--plr-tile-bg)", "backgroundClip": "padding-box", "border": "1px solid var(--plr-line)", "animationDelay": "470ms"}}>
+<span className="plr-row-icon" aria-hidden="true" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "var(--plr-accent-soft)", "fontSize": "12px", "fontWeight": "700", "lineHeight": "16px", "color": "var(--landing-accent)"}}>01</span>
 <div style={{"display": "flex", "flexDirection": "column", "gap": "2px", "minWidth": "0"}}>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>Choose your backing</span>
-<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "#c5cfdb"}}>Your deposit, XLM worth 120% of the loan, or a guarantor.</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>Choose your backing</span>
+<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "var(--plr-text-2)"}}>Your deposit, XLM worth 120% of the loan, or a guarantor.</span>
 </div>
 </li>
-<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "rgba(120, 145, 215, 0.09)", "backgroundClip": "padding-box", "border": "1px solid rgba(190, 207, 245, 0.14)", "animationDelay": "540ms"}}>
-<span className="plr-row-icon" aria-hidden="true" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "rgba(163, 184, 241, 0.16)", "fontSize": "12px", "fontWeight": "700", "lineHeight": "16px", "color": "var(--landing-accent)"}}>02</span>
+<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "var(--plr-tile-bg)", "backgroundClip": "padding-box", "border": "1px solid var(--plr-line)", "animationDelay": "540ms"}}>
+<span className="plr-row-icon" aria-hidden="true" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "var(--plr-accent-soft)", "fontSize": "12px", "fontWeight": "700", "lineHeight": "16px", "color": "var(--landing-accent)"}}>02</span>
 <div style={{"display": "flex", "flexDirection": "column", "gap": "2px", "minWidth": "0"}}>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>See your limit</span>
-<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "#c5cfdb"}}>Your tier sets your limit. A guarantor doubles it.</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>See your limit</span>
+<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "var(--plr-text-2)"}}>Your tier sets your limit. A guarantor doubles it.</span>
 </div>
 </li>
-<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "rgba(120, 145, 215, 0.09)", "backgroundClip": "padding-box", "border": "1px solid rgba(190, 207, 245, 0.14)", "animationDelay": "610ms"}}>
-<span className="plr-row-icon" aria-hidden="true" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "rgba(163, 184, 241, 0.16)", "fontSize": "12px", "fontWeight": "700", "lineHeight": "16px", "color": "var(--landing-accent)"}}>03</span>
+<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "var(--plr-tile-bg)", "backgroundClip": "padding-box", "border": "1px solid var(--plr-line)", "animationDelay": "610ms"}}>
+<span className="plr-row-icon" aria-hidden="true" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "var(--plr-accent-soft)", "fontSize": "12px", "fontWeight": "700", "lineHeight": "16px", "color": "var(--landing-accent)"}}>03</span>
 <div style={{"display": "flex", "flexDirection": "column", "gap": "2px", "minWidth": "0"}}>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>Get your loan</span>
-<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "#c5cfdb"}}>Borrow any amount up to your limit.</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>Get your loan</span>
+<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "var(--plr-text-2)"}}>Borrow any amount up to your limit.</span>
 </div>
 </li>
-<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "rgba(120, 145, 215, 0.09)", "backgroundClip": "padding-box", "border": "1px solid rgba(190, 207, 245, 0.14)", "animationDelay": "680ms"}}>
-<span className="plr-row-icon" aria-hidden="true" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "rgba(163, 184, 241, 0.16)", "fontSize": "12px", "fontWeight": "700", "lineHeight": "16px", "color": "var(--landing-accent)"}}>04</span>
+<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "var(--plr-tile-bg)", "backgroundClip": "padding-box", "border": "1px solid var(--plr-line)", "animationDelay": "680ms"}}>
+<span className="plr-row-icon" aria-hidden="true" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "var(--plr-accent-soft)", "fontSize": "12px", "fontWeight": "700", "lineHeight": "16px", "color": "var(--landing-accent)"}}>04</span>
 <div style={{"display": "flex", "flexDirection": "column", "gap": "2px", "minWidth": "0"}}>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>Repay and grow your score</span>
-<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "#c5cfdb"}}>Your 50–150 score updates at the end of each term.</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>Repay and grow your score</span>
+<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "var(--plr-text-2)"}}>Your 50–150 score updates at the end of each term.</span>
 </div>
 </li>
 </ol>
@@ -877,19 +879,19 @@ export default function LandingDesktop({ v, root }: Props) {
 </section>
 <section id="plr-pay" className={"plr-screen plr-split plr-sec " + v.sec.pay} aria-labelledby="plr-pay-title" style={{"position": "relative", "display": "grid", "gridTemplateColumns": "repeat(2, minmax(0, 1fr))", "alignItems": "center", "columnGap": "48px", "rowGap": "48px", "boxSizing": "border-box", "padding": "82px clamp(20px, 4.95vw, 95px) 84px"}}>
 <div style={{"position": "relative", "minWidth": "0", "display": "flex", "flexDirection": "column", "alignItems": "flex-start"}}>
-<h2 id="plr-pay-title" className="plr-s-h2" style={{"margin": "0", "maxWidth": "620px", "fontSize": "56px", "fontWeight": "400", "lineHeight": "1.08", "letterSpacing": "0", "color": "#eef9fe"}}>Repayments, <span style={{"color": "var(--landing-accent)"}}>kept simple.</span></h2>
-<p className="plr-s-sub" style={{"margin": "14px 0 0", "maxWidth": "420px", "fontSize": "15px", "fontWeight": "400", "lineHeight": "20px", "color": "#bbc6d1"}}>Pay with PayPal or Stripe. Interest is charged only on what you still owe.</p>
+<h2 id="plr-pay-title" className="plr-s-h2" style={{"margin": "0", "maxWidth": "620px", "fontSize": "56px", "fontWeight": "400", "lineHeight": "1.08", "letterSpacing": "0", "color": "var(--plr-text)"}}>Repayments, <span style={{"color": "var(--landing-accent)"}}>kept simple.</span></h2>
+<p className="plr-s-sub" style={{"margin": "14px 0 0", "maxWidth": "420px", "fontSize": "15px", "fontWeight": "400", "lineHeight": "20px", "color": "var(--plr-text-3)"}}>Pay with PayPal or Stripe. Interest is charged only on what you still owe.</p>
 <Link className="plr-s-cta plr-btn" style={{"marginTop": "26px", "display": "inline-flex", "alignItems": "center", "justifyContent": "center", "height": "33px", "padding": "0 22px", "boxSizing": "border-box", "borderRadius": "999px", "background": "linear-gradient(180deg, #3f6ee9 0%, #2f54d4 100%)", "color": "#ffffff", "fontSize": "12px", "fontWeight": "700", "textDecoration": "none", "boxShadow": "0 6px 18px rgba(50, 90, 230, 0.45)"}} to="/records">View Records</Link>
 </div>
 <div className="plr-card-wrap" style={{"position": "relative", "width": "416px", "maxWidth": "100%", "justifySelf": "center"}}>
-<div className="plr-panel" style={{"position": "relative", "boxSizing": "border-box", "width": "100%", "padding": "28px", "borderRadius": "18px", "border": "1px solid rgba(110, 180, 215, 0.16)", "background": "rgba(16, 36, 52, 0.5)", "backgroundClip": "padding-box", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "0 1px 2px rgba(5, 9, 24, 0.25), 0 12px 24px -10px rgba(6, 10, 26, 0.4), 0 32px 64px -28px rgba(6, 10, 26, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.09)", "display": "flex", "flexDirection": "column", "gap": "18px", "color": "#eef9fe"}}>
+<div className="plr-panel" style={{"position": "relative", "boxSizing": "border-box", "width": "100%", "padding": "28px", "borderRadius": "18px", "border": "1px solid var(--plr-card-edge)", "background": "var(--plr-card-bg)", "backgroundClip": "padding-box", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "var(--plr-card-shadow-lg)", "display": "flex", "flexDirection": "column", "gap": "18px", "color": "var(--plr-text)"}}>
 <div className="plr-s-item" style={{"display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "12px", "animationDelay": "400ms"}}>
 <span style={{"fontSize": "12px", "fontWeight": "600", "lineHeight": "16px", "letterSpacing": "0.08em", "textTransform": "uppercase", "color": "var(--landing-accent)"}}>Repayments</span>
-<span style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "#c5cfdb", "padding": "4px 10px", "borderRadius": "999px", "border": "1px solid rgba(190, 207, 245, 0.2)", "background": "rgba(163, 184, 241, 0.06)"}}>PayPal · Stripe</span>
+<span style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "var(--plr-text-2)", "padding": "4px 10px", "borderRadius": "999px", "border": "1px solid rgba(var(--plr-stroke-rgb), calc(0.2 * var(--plr-stroke-k)))", "background": "rgba(var(--plr-accent-rgb), calc(0.06 * var(--plr-accent-k)))"}}>PayPal · Stripe</span>
 </div>
 <ul style={{"margin": "0", "padding": "0", "listStyle": "none", "display": "flex", "flexDirection": "column", "gap": "10px"}}>
-<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "rgba(120, 145, 215, 0.09)", "backgroundClip": "padding-box", "border": "1px solid rgba(190, 207, 245, 0.14)", "animationDelay": "470ms"}}>
-<span className="plr-row-icon" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "rgba(163, 184, 241, 0.16)", "color": "var(--landing-accent)"}}>
+<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "var(--plr-tile-bg)", "backgroundClip": "padding-box", "border": "1px solid var(--plr-line)", "animationDelay": "470ms"}}>
+<span className="plr-row-icon" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "var(--plr-accent-soft)", "color": "var(--landing-accent)"}}>
 <svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
 <rect x="1.5" y="3.5" width="13" height="9" rx="1.75">
 
@@ -900,12 +902,12 @@ export default function LandingDesktop({ v, root }: Props) {
 </svg>
 </span>
 <div style={{"display": "flex", "flexDirection": "column", "gap": "2px", "minWidth": "0"}}>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>Pay with PayPal or Stripe</span>
-<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "#c5cfdb"}}>No wallet to connect.</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>Pay with PayPal or Stripe</span>
+<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "var(--plr-text-2)"}}>No wallet to connect.</span>
 </div>
 </li>
-<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "rgba(120, 145, 215, 0.09)", "backgroundClip": "padding-box", "border": "1px solid rgba(190, 207, 245, 0.14)", "animationDelay": "540ms"}}>
-<span className="plr-row-icon" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "rgba(163, 184, 241, 0.16)", "color": "var(--landing-accent)"}}>
+<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "var(--plr-tile-bg)", "backgroundClip": "padding-box", "border": "1px solid var(--plr-line)", "animationDelay": "540ms"}}>
+<span className="plr-row-icon" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "var(--plr-accent-soft)", "color": "var(--landing-accent)"}}>
 <svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
 <ellipse cx="8" cy="4.5" rx="5" ry="2">
 
@@ -919,12 +921,12 @@ export default function LandingDesktop({ v, root }: Props) {
 </svg>
 </span>
 <div style={{"display": "flex", "flexDirection": "column", "gap": "2px", "minWidth": "0"}}>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>Deposit or XLM-backed loans</span>
-<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "#c5cfdb"}}>2% to 1% interest per month.</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>Deposit or XLM-backed loans</span>
+<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "var(--plr-text-2)"}}>2% to 1% interest per month.</span>
 </div>
 </li>
-<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "rgba(120, 145, 215, 0.09)", "backgroundClip": "padding-box", "border": "1px solid rgba(190, 207, 245, 0.14)", "animationDelay": "610ms"}}>
-<span className="plr-row-icon" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "rgba(163, 184, 241, 0.16)", "color": "var(--landing-accent)"}}>
+<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "var(--plr-tile-bg)", "backgroundClip": "padding-box", "border": "1px solid var(--plr-line)", "animationDelay": "610ms"}}>
+<span className="plr-row-icon" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "var(--plr-accent-soft)", "color": "var(--landing-accent)"}}>
 <svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
 <circle cx="6" cy="5" r="2.5">
 
@@ -938,12 +940,12 @@ export default function LandingDesktop({ v, root }: Props) {
 </svg>
 </span>
 <div style={{"display": "flex", "flexDirection": "column", "gap": "2px", "minWidth": "0"}}>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>Guarantor-backed loans</span>
-<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "#c5cfdb"}}>6% to 3% interest per month.</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>Guarantor-backed loans</span>
+<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "var(--plr-text-2)"}}>6% to 3% interest per month.</span>
 </div>
 </li>
-<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "rgba(120, 145, 215, 0.09)", "backgroundClip": "padding-box", "border": "1px solid rgba(190, 207, 245, 0.14)", "animationDelay": "680ms"}}>
-<span className="plr-row-icon" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "rgba(163, 184, 241, 0.16)", "color": "var(--landing-accent)"}}>
+<li className="plr-s-item plr-row" style={{"display": "flex", "alignItems": "center", "gap": "14px", "padding": "12px", "borderRadius": "12px", "background": "var(--plr-tile-bg)", "backgroundClip": "padding-box", "border": "1px solid var(--plr-line)", "animationDelay": "680ms"}}>
+<span className="plr-row-icon" style={{"flex": "0 0 36px", "height": "36px", "display": "grid", "placeItems": "center", "borderRadius": "11px", "background": "var(--plr-accent-soft)", "color": "var(--landing-accent)"}}>
 <svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
 <path d="M2 4l4 4 3-3 5 6">
 
@@ -954,8 +956,8 @@ export default function LandingDesktop({ v, root }: Props) {
 </svg>
 </span>
 <div style={{"display": "flex", "flexDirection": "column", "gap": "2px", "minWidth": "0"}}>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>Interest shrinks as you pay</span>
-<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "#c5cfdb"}}>It’s charged on your remaining principal.</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>Interest shrinks as you pay</span>
+<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "var(--plr-text-2)"}}>It’s charged on your remaining principal.</span>
 </div>
 </li>
 </ul>
@@ -964,15 +966,15 @@ export default function LandingDesktop({ v, root }: Props) {
 </section>
 <section id="plr-interest" className={"plr-screen plr-split plr-sec " + v.sec.interest} aria-labelledby="plr-interest-title" style={{"position": "relative", "display": "grid", "gridTemplateColumns": "repeat(2, minmax(0, 1fr))", "alignItems": "center", "columnGap": "48px", "rowGap": "48px", "boxSizing": "border-box", "padding": "82px clamp(20px, 4.95vw, 95px) 84px"}}>
 <div style={{"position": "relative", "minWidth": "0", "display": "flex", "flexDirection": "column", "alignItems": "flex-start"}}>
-<h2 id="plr-interest-title" className="plr-s-h2" style={{"margin": "0", "maxWidth": "620px", "fontSize": "56px", "fontWeight": "400", "lineHeight": "1.08", "letterSpacing": "0", "color": "#eef9fe"}}>Where interest <span style={{"color": "var(--landing-accent)"}}>goes.</span></h2>
-<p className="plr-s-sub" style={{"margin": "14px 0 0", "maxWidth": "420px", "fontSize": "15px", "fontWeight": "400", "lineHeight": "20px", "color": "#bbc6d1"}}>Each interest payment is split the same way. Depositors earn mostly from XLM-backed loans, on the part of their money that was lent.</p>
+<h2 id="plr-interest-title" className="plr-s-h2" style={{"margin": "0", "maxWidth": "620px", "fontSize": "56px", "fontWeight": "400", "lineHeight": "1.08", "letterSpacing": "0", "color": "var(--plr-text)"}}>Where interest <span style={{"color": "var(--landing-accent)"}}>goes.</span></h2>
+<p className="plr-s-sub" style={{"margin": "14px 0 0", "maxWidth": "420px", "fontSize": "15px", "fontWeight": "400", "lineHeight": "20px", "color": "var(--plr-text-3)"}}>Each interest payment is split the same way. Depositors earn mostly from XLM-backed loans, on the part of their money that was lent.</p>
 <a href="#" onClick={v.openDocsInterest} aria-haspopup="dialog" className="plr-s-cta plr-btn" style={{"marginTop": "26px", "display": "inline-flex", "alignItems": "center", "justifyContent": "center", "height": "33px", "padding": "0 22px", "boxSizing": "border-box", "borderRadius": "999px", "background": "linear-gradient(180deg, #3f6ee9 0%, #2f54d4 100%)", "color": "#ffffff", "fontSize": "12px", "fontWeight": "700", "textDecoration": "none", "boxShadow": "0 6px 18px rgba(50, 90, 230, 0.45)"}}>Read Docs</a>
 </div>
 <div className="plr-card-wrap" style={{"position": "relative", "width": "416px", "maxWidth": "100%", "justifySelf": "center"}}>
-<div className="plr-panel" style={{"position": "relative", "boxSizing": "border-box", "width": "100%", "padding": "28px", "borderRadius": "18px", "border": "1px solid rgba(110, 180, 215, 0.16)", "background": "rgba(16, 36, 52, 0.5)", "backgroundClip": "padding-box", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "0 1px 2px rgba(5, 9, 24, 0.25), 0 12px 24px -10px rgba(6, 10, 26, 0.4), 0 32px 64px -28px rgba(6, 10, 26, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.09)", "display": "flex", "flexDirection": "column", "gap": "18px", "color": "#eef9fe"}}>
+<div className="plr-panel" style={{"position": "relative", "boxSizing": "border-box", "width": "100%", "padding": "28px", "borderRadius": "18px", "border": "1px solid var(--plr-card-edge)", "background": "var(--plr-card-bg)", "backgroundClip": "padding-box", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "var(--plr-card-shadow-lg)", "display": "flex", "flexDirection": "column", "gap": "18px", "color": "var(--plr-text)"}}>
 <div className="plr-s-item" style={{"display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "12px", "animationDelay": "400ms"}}>
 <span style={{"fontSize": "12px", "fontWeight": "600", "lineHeight": "16px", "letterSpacing": "0.08em", "textTransform": "uppercase", "color": "var(--landing-accent)"}}>Interest split</span>
-<span style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "#c5cfdb", "padding": "4px 10px", "borderRadius": "999px", "border": "1px solid rgba(190, 207, 245, 0.2)", "background": "rgba(163, 184, 241, 0.06)"}}>Every payment</span>
+<span style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "var(--plr-text-2)", "padding": "4px 10px", "borderRadius": "999px", "border": "1px solid rgba(var(--plr-stroke-rgb), calc(0.2 * var(--plr-stroke-k)))", "background": "rgba(var(--plr-accent-rgb), calc(0.06 * var(--plr-accent-k)))"}}>Every payment</span>
 </div>
 <div className="plr-s-item" aria-hidden="true" style={{"display": "flex", "gap": "3px", "height": "8px", "animationDelay": "450ms"}}>
 <span style={{"flex": "40 1 0", "borderRadius": "999px", "background": "#5b8def"}}>
@@ -994,40 +996,40 @@ export default function LandingDesktop({ v, root }: Props) {
 
 </span>
 <span style={{"flex": "1", "minWidth": "0", "display": "flex", "flexDirection": "column", "gap": "2px"}}>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>Depositors</span>
-<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "#c5cfdb"}}>Mostly from XLM-backed loans, shared by how much of each one’s money was lent.</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>Depositors</span>
+<span style={{"fontSize": "12px", "lineHeight": "18px", "color": "var(--plr-text-2)"}}>Mostly from XLM-backed loans, shared by how much of each one’s money was lent.</span>
 </span>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>40%</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>40%</span>
 </li>
-<li className="plr-s-item" style={{"display": "flex", "alignItems": "center", "gap": "12px", "padding": "11px 0", "borderTop": "1px solid rgba(190, 207, 245, 0.1)", "animationDelay": "560ms"}}>
+<li className="plr-s-item" style={{"display": "flex", "alignItems": "center", "gap": "12px", "padding": "11px 0", "borderTop": "1px solid var(--plr-line-soft)", "animationDelay": "560ms"}}>
 <span aria-hidden="true" style={{"flex": "0 0 10px", "width": "10px", "height": "10px", "borderRadius": "50%", "background": "#e27a3f"}}>
 
 </span>
 <span style={{"flex": "1", "minWidth": "0", "display": "flex", "flexDirection": "column", "gap": "2px"}}>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>Lending reserve</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>Lending reserve</span>
 </span>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>20%</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>20%</span>
 </li>
-<li className="plr-s-item" style={{"display": "flex", "alignItems": "center", "gap": "12px", "padding": "11px 0", "borderTop": "1px solid rgba(190, 207, 245, 0.1)", "animationDelay": "620ms"}}>
+<li className="plr-s-item" style={{"display": "flex", "alignItems": "center", "gap": "12px", "padding": "11px 0", "borderTop": "1px solid var(--plr-line-soft)", "animationDelay": "620ms"}}>
 <span aria-hidden="true" style={{"flex": "0 0 10px", "width": "10px", "height": "10px", "borderRadius": "50%", "background": "#43b07a"}}>
 
 </span>
 <span style={{"flex": "1", "minWidth": "0", "display": "flex", "flexDirection": "column", "gap": "2px"}}>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>Platform</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>Platform</span>
 </span>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>10%</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>10%</span>
 </li>
-<li className="plr-s-item" style={{"display": "flex", "alignItems": "center", "gap": "12px", "padding": "11px 0", "borderTop": "1px solid rgba(190, 207, 245, 0.1)", "animationDelay": "680ms"}}>
+<li className="plr-s-item" style={{"display": "flex", "alignItems": "center", "gap": "12px", "padding": "11px 0", "borderTop": "1px solid var(--plr-line-soft)", "animationDelay": "680ms"}}>
 <span aria-hidden="true" style={{"flex": "0 0 10px", "width": "10px", "height": "10px", "borderRadius": "50%", "background": "#e05a87"}}>
 
 </span>
 <span style={{"flex": "1", "minWidth": "0", "display": "flex", "flexDirection": "column", "gap": "2px"}}>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>Recovery fund</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>Recovery fund</span>
 </span>
-<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "#eef9fe"}}>30%</span>
+<span style={{"fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "color": "var(--plr-text)"}}>30%</span>
 </li>
 </ul>
-<p className="plr-s-item" style={{"margin": "0", "paddingTop": "14px", "borderTop": "1px solid rgba(190, 207, 245, 0.14)", "display": "flex", "alignItems": "flex-start", "gap": "8px", "fontSize": "12px", "lineHeight": "18px", "color": "#c5cfdb", "animationDelay": "760ms"}}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke={v.accent} strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" style={{"flex": "0 0 14px", "marginTop": "2px"}}>
+<p className="plr-s-item" style={{"margin": "0", "paddingTop": "14px", "borderTop": "1px solid var(--plr-line)", "display": "flex", "alignItems": "flex-start", "gap": "8px", "fontSize": "12px", "lineHeight": "18px", "color": "var(--plr-text-2)", "animationDelay": "760ms"}}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke={v.accent} strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" style={{"flex": "0 0 14px", "marginTop": "2px"}}>
 <path d="M6 7.2a2.4 2.4 0 1 0 0-4.8 2.4 2.4 0 0 0 0 4.8z">
 
 </path>
@@ -1043,18 +1045,18 @@ export default function LandingDesktop({ v, root }: Props) {
 </section>
 <section id="plr-faq" className={"plr-screen plr-split plr-sec " + v.sec.faq} aria-labelledby="plr-faq-title" style={{"position": "relative", "display": "grid", "gridTemplateColumns": "repeat(2, minmax(0, 1fr))", "alignItems": "center", "columnGap": "48px", "rowGap": "48px", "boxSizing": "border-box", "padding": "82px clamp(20px, 4.95vw, 95px) 84px"}}>
 <div style={{"position": "relative", "minWidth": "0", "display": "flex", "flexDirection": "column", "alignItems": "flex-start"}}>
-<h2 id="plr-faq-title" className="plr-s-h2" style={{"margin": "0", "maxWidth": "620px", "fontSize": "56px", "fontWeight": "400", "lineHeight": "1.08", "letterSpacing": "0", "color": "#eef9fe"}}>Questions, <span style={{"color": "var(--landing-accent)"}}>answered.</span></h2>
-<p className="plr-s-sub" style={{"margin": "14px 0 0", "maxWidth": "420px", "fontSize": "15px", "fontWeight": "400", "lineHeight": "20px", "color": "#bbc6d1"}}>Short answers to what members ask most. The docs cover the details.</p>
+<h2 id="plr-faq-title" className="plr-s-h2" style={{"margin": "0", "maxWidth": "620px", "fontSize": "56px", "fontWeight": "400", "lineHeight": "1.08", "letterSpacing": "0", "color": "var(--plr-text)"}}>Questions, <span style={{"color": "var(--landing-accent)"}}>answered.</span></h2>
+<p className="plr-s-sub" style={{"margin": "14px 0 0", "maxWidth": "420px", "fontSize": "15px", "fontWeight": "400", "lineHeight": "20px", "color": "var(--plr-text-3)"}}>Short answers to what members ask most. The docs cover the details.</p>
 <a href="#" onClick={v.openDocs} aria-haspopup="dialog" className="plr-s-cta plr-btn" style={{"marginTop": "26px", "display": "inline-flex", "alignItems": "center", "justifyContent": "center", "height": "33px", "padding": "0 22px", "boxSizing": "border-box", "borderRadius": "999px", "background": "linear-gradient(180deg, #3f6ee9 0%, #2f54d4 100%)", "color": "#ffffff", "fontSize": "12px", "fontWeight": "700", "textDecoration": "none", "boxShadow": "0 6px 18px rgba(50, 90, 230, 0.45)"}}>Read Docs</a>
 </div>
 <div className="plr-card-wrap" style={{"position": "relative", "width": "416px", "maxWidth": "100%", "justifySelf": "center"}}>
-<div className="plr-panel" style={{"position": "relative", "boxSizing": "border-box", "width": "100%", "padding": "24px 22px", "borderRadius": "18px", "border": "1px solid rgba(110, 180, 215, 0.16)", "background": "rgba(16, 36, 52, 0.5)", "backgroundClip": "padding-box", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "0 1px 2px rgba(5, 9, 24, 0.25), 0 12px 24px -10px rgba(6, 10, 26, 0.4), 0 32px 64px -28px rgba(6, 10, 26, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.09)", "display": "flex", "flexDirection": "column", "color": "#eef9fe"}}>
+<div className="plr-panel" style={{"position": "relative", "boxSizing": "border-box", "width": "100%", "padding": "24px 22px", "borderRadius": "18px", "border": "1px solid var(--plr-card-edge)", "background": "var(--plr-card-bg)", "backgroundClip": "padding-box", "backdropFilter": "blur(8px) saturate(120%)", "WebkitBackdropFilter": "blur(8px) saturate(120%)", "boxShadow": "var(--plr-card-shadow-lg)", "display": "flex", "flexDirection": "column", "color": "var(--plr-text)"}}>
 <div className="plr-s-item" style={{"padding": "0 6px 12px", "animationDelay": "400ms"}}>
 <span style={{"fontSize": "12px", "fontWeight": "600", "lineHeight": "16px", "letterSpacing": "0.08em", "textTransform": "uppercase", "color": "var(--landing-accent)"}}>Frequently asked</span>
 </div>
-<div className="plr-s-item" style={{"borderTop": "1px solid rgba(190, 207, 245, 0.12)", "animationDelay": "470ms"}}>
+<div className="plr-s-item" style={{"borderTop": "1px solid rgba(var(--plr-stroke-rgb), calc(0.12 * var(--plr-stroke-k)))", "animationDelay": "470ms"}}>
 <h3 style={{"margin": "0"}}>
-<button type="button" id="plr-faq-q1" className="plr-faq-q" aria-expanded={v.faq.o1} aria-controls="plr-faq-a1" onClick={v.onFaq1} style={{"width": "100%", "display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "12px", "padding": "14px 6px", "border": "0", "borderRadius": "10px", "background": "transparent", "color": "#eef9fe", "fontFamily": "inherit", "fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "textAlign": "left", "cursor": "pointer"}}>Who can join PrimeLendRow?<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke={v.accent} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{"flex": "0 0 14px"}}>
+<button type="button" id="plr-faq-q1" className="plr-faq-q" aria-expanded={v.faq.o1} aria-controls="plr-faq-a1" onClick={v.onFaq1} style={{"width": "100%", "display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "12px", "padding": "14px 6px", "border": "0", "borderRadius": "10px", "background": "transparent", "color": "var(--plr-text)", "fontFamily": "inherit", "fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "textAlign": "left", "cursor": "pointer"}}>Who can join PrimeLendRow?<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke={v.accent} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{"flex": "0 0 14px"}}>
 <path d="M4 6l4 4 4-4">
 
 </path>
@@ -1062,13 +1064,13 @@ export default function LandingDesktop({ v, root }: Props) {
 </h3>
 <div id="plr-faq-a1" className={"plr-faq-a " + v.faq.c1} role="region" aria-labelledby="plr-faq-q1">
 <div className="plr-faq-a-in">
-<p style={{"margin": "0", "padding": "0 6px 14px", "fontSize": "12px", "lineHeight": "18px", "color": "#c5cfdb"}}>Membership is KYC-gated. Complete the five verification steps once to borrow or lend.</p>
+<p style={{"margin": "0", "padding": "0 6px 14px", "fontSize": "12px", "lineHeight": "18px", "color": "var(--plr-text-2)"}}>Membership is KYC-gated. Complete the five verification steps once to borrow or lend.</p>
 </div>
 </div>
 </div>
-<div className="plr-s-item" style={{"borderTop": "1px solid rgba(190, 207, 245, 0.12)", "animationDelay": "540ms"}}>
+<div className="plr-s-item" style={{"borderTop": "1px solid rgba(var(--plr-stroke-rgb), calc(0.12 * var(--plr-stroke-k)))", "animationDelay": "540ms"}}>
 <h3 style={{"margin": "0"}}>
-<button type="button" id="plr-faq-q2" className="plr-faq-q" aria-expanded={v.faq.o2} aria-controls="plr-faq-a2" onClick={v.onFaq2} style={{"width": "100%", "display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "12px", "padding": "14px 6px", "border": "0", "borderRadius": "10px", "background": "transparent", "color": "#eef9fe", "fontFamily": "inherit", "fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "textAlign": "left", "cursor": "pointer"}}>What can I borrow against?<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke={v.accent} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{"flex": "0 0 14px"}}>
+<button type="button" id="plr-faq-q2" className="plr-faq-q" aria-expanded={v.faq.o2} aria-controls="plr-faq-a2" onClick={v.onFaq2} style={{"width": "100%", "display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "12px", "padding": "14px 6px", "border": "0", "borderRadius": "10px", "background": "transparent", "color": "var(--plr-text)", "fontFamily": "inherit", "fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "textAlign": "left", "cursor": "pointer"}}>What can I borrow against?<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke={v.accent} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{"flex": "0 0 14px"}}>
 <path d="M4 6l4 4 4-4">
 
 </path>
@@ -1076,13 +1078,13 @@ export default function LandingDesktop({ v, root }: Props) {
 </h3>
 <div id="plr-faq-a2" className={"plr-faq-a " + v.faq.c2} role="region" aria-labelledby="plr-faq-q2">
 <div className="plr-faq-a-in">
-<p style={{"margin": "0", "padding": "0 6px 14px", "fontSize": "12px", "lineHeight": "18px", "color": "#c5cfdb"}}>Your deposit, XLM worth 120% of the loan, or a guarantor, who doubles your limit at every tier.</p>
+<p style={{"margin": "0", "padding": "0 6px 14px", "fontSize": "12px", "lineHeight": "18px", "color": "var(--plr-text-2)"}}>Your deposit, XLM worth 120% of the loan, or a guarantor, who doubles your limit at every tier.</p>
 </div>
 </div>
 </div>
-<div className="plr-s-item" style={{"borderTop": "1px solid rgba(190, 207, 245, 0.12)", "animationDelay": "610ms"}}>
+<div className="plr-s-item" style={{"borderTop": "1px solid rgba(var(--plr-stroke-rgb), calc(0.12 * var(--plr-stroke-k)))", "animationDelay": "610ms"}}>
 <h3 style={{"margin": "0"}}>
-<button type="button" id="plr-faq-q3" className="plr-faq-q" aria-expanded={v.faq.o3} aria-controls="plr-faq-a3" onClick={v.onFaq3} style={{"width": "100%", "display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "12px", "padding": "14px 6px", "border": "0", "borderRadius": "10px", "background": "transparent", "color": "#eef9fe", "fontFamily": "inherit", "fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "textAlign": "left", "cursor": "pointer"}}>How does my credit score change?<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke={v.accent} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{"flex": "0 0 14px"}}>
+<button type="button" id="plr-faq-q3" className="plr-faq-q" aria-expanded={v.faq.o3} aria-controls="plr-faq-a3" onClick={v.onFaq3} style={{"width": "100%", "display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "12px", "padding": "14px 6px", "border": "0", "borderRadius": "10px", "background": "transparent", "color": "var(--plr-text)", "fontFamily": "inherit", "fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "textAlign": "left", "cursor": "pointer"}}>How does my credit score change?<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke={v.accent} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{"flex": "0 0 14px"}}>
 <path d="M4 6l4 4 4-4">
 
 </path>
@@ -1090,13 +1092,13 @@ export default function LandingDesktop({ v, root }: Props) {
 </h3>
 <div id="plr-faq-a3" className={"plr-faq-a " + v.faq.c3} role="region" aria-labelledby="plr-faq-q3">
 <div className="plr-faq-a-in">
-<p style={{"margin": "0", "padding": "0 6px 14px", "fontSize": "12px", "lineHeight": "18px", "color": "#c5cfdb"}}>Scores run from 50 to 150 and only update at the end of each loan term.</p>
+<p style={{"margin": "0", "padding": "0 6px 14px", "fontSize": "12px", "lineHeight": "18px", "color": "var(--plr-text-2)"}}>Scores run from 50 to 150 and only update at the end of each loan term.</p>
 </div>
 </div>
 </div>
-<div className="plr-s-item" style={{"borderTop": "1px solid rgba(190, 207, 245, 0.12)", "animationDelay": "680ms"}}>
+<div className="plr-s-item" style={{"borderTop": "1px solid rgba(var(--plr-stroke-rgb), calc(0.12 * var(--plr-stroke-k)))", "animationDelay": "680ms"}}>
 <h3 style={{"margin": "0"}}>
-<button type="button" id="plr-faq-q4" className="plr-faq-q" aria-expanded={v.faq.o4} aria-controls="plr-faq-a4" onClick={v.onFaq4} style={{"width": "100%", "display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "12px", "padding": "14px 6px", "border": "0", "borderRadius": "10px", "background": "transparent", "color": "#eef9fe", "fontFamily": "inherit", "fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "textAlign": "left", "cursor": "pointer"}}>How do repayments work?<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke={v.accent} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{"flex": "0 0 14px"}}>
+<button type="button" id="plr-faq-q4" className="plr-faq-q" aria-expanded={v.faq.o4} aria-controls="plr-faq-a4" onClick={v.onFaq4} style={{"width": "100%", "display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "12px", "padding": "14px 6px", "border": "0", "borderRadius": "10px", "background": "transparent", "color": "var(--plr-text)", "fontFamily": "inherit", "fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "textAlign": "left", "cursor": "pointer"}}>How do repayments work?<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke={v.accent} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{"flex": "0 0 14px"}}>
 <path d="M4 6l4 4 4-4">
 
 </path>
@@ -1104,13 +1106,13 @@ export default function LandingDesktop({ v, root }: Props) {
 </h3>
 <div id="plr-faq-a4" className={"plr-faq-a " + v.faq.c4} role="region" aria-labelledby="plr-faq-q4">
 <div className="plr-faq-a-in">
-<p style={{"margin": "0", "padding": "0 6px 14px", "fontSize": "12px", "lineHeight": "18px", "color": "#c5cfdb"}}>Pay with PayPal or Stripe. Interest is charged on your remaining principal, so it drops as you pay.</p>
+<p style={{"margin": "0", "padding": "0 6px 14px", "fontSize": "12px", "lineHeight": "18px", "color": "var(--plr-text-2)"}}>Pay with PayPal or Stripe. Interest is charged on your remaining principal, so it drops as you pay.</p>
 </div>
 </div>
 </div>
-<div className="plr-s-item" style={{"borderTop": "1px solid rgba(190, 207, 245, 0.12)", "animationDelay": "750ms"}}>
+<div className="plr-s-item" style={{"borderTop": "1px solid rgba(var(--plr-stroke-rgb), calc(0.12 * var(--plr-stroke-k)))", "animationDelay": "750ms"}}>
 <h3 style={{"margin": "0"}}>
-<button type="button" id="plr-faq-q5" className="plr-faq-q" aria-expanded={v.faq.o5} aria-controls="plr-faq-a5" onClick={v.onFaq5} style={{"width": "100%", "display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "12px", "padding": "14px 6px", "border": "0", "borderRadius": "10px", "background": "transparent", "color": "#eef9fe", "fontFamily": "inherit", "fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "textAlign": "left", "cursor": "pointer"}}>How do lenders earn?<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke={v.accent} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{"flex": "0 0 14px"}}>
+<button type="button" id="plr-faq-q5" className="plr-faq-q" aria-expanded={v.faq.o5} aria-controls="plr-faq-a5" onClick={v.onFaq5} style={{"width": "100%", "display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "12px", "padding": "14px 6px", "border": "0", "borderRadius": "10px", "background": "transparent", "color": "var(--plr-text)", "fontFamily": "inherit", "fontSize": "15px", "fontWeight": "600", "lineHeight": "20px", "textAlign": "left", "cursor": "pointer"}}>How do lenders earn?<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke={v.accent} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{"flex": "0 0 14px"}}>
 <path d="M4 6l4 4 4-4">
 
 </path>
@@ -1118,7 +1120,7 @@ export default function LandingDesktop({ v, root }: Props) {
 </h3>
 <div id="plr-faq-a5" className={"plr-faq-a " + v.faq.c5} role="region" aria-labelledby="plr-faq-q5">
 <div className="plr-faq-a-in">
-<p style={{"margin": "0", "padding": "0 6px 14px", "fontSize": "12px", "lineHeight": "18px", "color": "#c5cfdb"}}>Depositors get 40% of interest, mostly from XLM-backed loans, shared by how much of each one’s money was lent.</p>
+<p style={{"margin": "0", "padding": "0 6px 14px", "fontSize": "12px", "lineHeight": "18px", "color": "var(--plr-text-2)"}}>Depositors get 40% of interest, mostly from XLM-backed loans, shared by how much of each one’s money was lent.</p>
 </div>
 </div>
 </div>
@@ -1126,12 +1128,12 @@ export default function LandingDesktop({ v, root }: Props) {
 </div>
 </section>
 </main>
-<footer className={"plr-footer " + v.footerState} style={{"position": "relative", "zIndex": "1", "minHeight": "58px", "boxSizing": "border-box", "padding": "0 24px 0 26.5px", "display": "flex", "flexWrap": "wrap", "alignItems": "center", "justifyContent": "space-between", "columnGap": "16px", "borderTop": "1px solid rgba(110, 180, 215, 0.16)", "background": "rgba(16, 36, 52, 0.5)", "backdropFilter": "blur(18px) saturate(140%)", "WebkitBackdropFilter": "blur(18px) saturate(140%)"}}>
-<p style={{"margin": "0", "fontSize": "12px", "fontWeight": "400", "lineHeight": "16px", "color": "#95a3b4"}}>© 2026 PrimeLendRow. All rights reserved.</p>
+<footer className={"plr-footer " + v.footerState} style={{"position": "relative", "zIndex": "1", "minHeight": "58px", "boxSizing": "border-box", "padding": "0 24px 0 26.5px", "display": "flex", "flexWrap": "wrap", "alignItems": "center", "justifyContent": "space-between", "columnGap": "16px", "borderTop": "1px solid var(--plr-card-edge)", "background": "var(--plr-card-bg)", "backdropFilter": "blur(18px) saturate(140%)", "WebkitBackdropFilter": "blur(18px) saturate(140%)"}}>
+<p style={{"margin": "0", "fontSize": "12px", "fontWeight": "400", "lineHeight": "16px", "color": "var(--plr-faint)"}}>© 2026 PrimeLendRow. All rights reserved.</p>
 <nav aria-label="Footer" style={{"display": "flex", "alignItems": "center", "gap": "20px"}}>
-<a href="#" onClick={v.openDocs} aria-haspopup="dialog" className="plr-link" style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "#c2cdd7", "textDecoration": "none"}}>Docs</a>
-<a href="#" onClick={v.openTerms} aria-haspopup="dialog" className="plr-link" style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "#c2cdd7", "textDecoration": "none"}}>Terms</a>
-<a href="#" onClick={v.openPrivacy} aria-haspopup="dialog" className="plr-link" style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "#c2cdd7", "textDecoration": "none"}}>Privacy</a>
+<a href="#" onClick={v.openDocs} aria-haspopup="dialog" className="plr-link" style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "var(--plr-text-2)", "textDecoration": "none"}}>Docs</a>
+<a href="#" onClick={v.openTerms} aria-haspopup="dialog" className="plr-link" style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "var(--plr-text-2)", "textDecoration": "none"}}>Terms</a>
+<a href="#" onClick={v.openPrivacy} aria-haspopup="dialog" className="plr-link" style={{"fontSize": "12px", "fontWeight": "500", "lineHeight": "16px", "color": "var(--plr-text-2)", "textDecoration": "none"}}>Privacy</a>
 </nav>
 </footer>
 <LandingDocuments v={v} mobile={false} />

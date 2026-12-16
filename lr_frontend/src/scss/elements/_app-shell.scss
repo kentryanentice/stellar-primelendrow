@@ -1,17 +1,27 @@
 @use '../core/globals';
 @use '../core/styles';
+@use '../core/palette' as *;
 
 .app-shell {
+    position: relative;
     display: flex;
     min-height: 100vh;
-    background: var(--color-bg);
+    background: var(--plr-page);
+
+    // the hex backdrop: its own fixed layer, painted once, so nothing that
+    // animates above it ever repaints it
+    &::before {
+        @include backdrop;
+    }
 }
 
 .app-shell-main {
+    position: relative;
+    z-index: 1;
     flex: 1;
     min-width: 0;
     margin-left: 264px;
-    transition: margin-left .25s ease;
+    transition: margin-left .5s var(--plr-ease);
 
     &.is-collapsed {
         margin-left: 80px;
@@ -26,4 +36,8 @@
             margin-left: 0;
         }
     }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .app-shell-main { transition: none; }
 }

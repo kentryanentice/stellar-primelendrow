@@ -1,3 +1,5 @@
+@use '../../core/palette' as *;
+
 .admin-page {
     max-width: 1200px;
     margin: 0 auto;
@@ -36,51 +38,47 @@
         margin: 0 0 4px;
         font-family: var(--auth-font-display);
         font-weight: 500;
-        font-size: 26px;
-        color: #eef1f6;
+        font-size: 32px;
+        line-height: 40px;
+        color: var(--plr-text);
     }
 
     p {
         margin: 0;
-        font-size: 13.5px;
-        color: #9fadc6;
+        font-size: 15px;
+        line-height: 22px;
+        color: var(--plr-muted);
         max-width: 480px;
     }
 }
 
+// the design's warn chip: a blinking dot and the count waiting
 .admin-pending-pill {
     display: inline-flex;
     align-items: center;
-    gap: 9px;
+    gap: 8px;
     margin-top: 14px;
-    padding: 7px 14px;
+    height: 34px;
+    padding: 0 14px;
     border-radius: 999px;
-    background: rgba(var(--auth-primary-rgb), .14);
-    border: 1px solid rgba(var(--auth-primary-rgb), .32);
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: .04em;
-    color: var(--color-accent-400);
+    background: acc(.08);
+    border: 1px solid acc(.3);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--plr-text);
+    white-space: nowrap;
 
-    svg { width: 15px; height: 15px; }
+    svg { width: 15px; height: 15px; color: var(--plr-accent); }
 }
 
 .admin-refresh {
     flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
+    @include btn-ghost(40px);
+    padding: 0 16px;
     gap: 7px;
-    padding: 9px 14px;
-    border-radius: 10px;
-    border: 1px solid rgba(255, 255, 255, .14);
-    background: rgba(255, 255, 255, .03);
-    color: #cfd7e6;
     font-size: 13px;
     font-weight: 600;
-    cursor: pointer;
-    transition: background .15s ease;
 
-    &:hover:not(:disabled) { background: rgba(255, 255, 255, .07); }
     &:disabled { opacity: .6; cursor: default; }
 
     svg {
@@ -99,7 +97,7 @@
     margin: 0;
     font-size: 13px;
     line-height: 1.5;
-    color: #9fadc6;
+    color: var(--plr-muted);
 }
 
 /* the big centered "loading…" / "couldn't load" states — a modifier on
@@ -120,8 +118,8 @@
     width: 32px;
     height: 32px;
     border-radius: 50%;
-    border: 3px solid color-mix(in srgb, var(--color-accent-600), transparent 75%);
-    border-top-color: var(--color-accent-600);
+    border: 3px solid rgba(var(--plr-accent-rgb), .22);
+    border-top-color: var(--plr-accent);
     animation: loader-spin .8s linear infinite;
 }
 
@@ -142,8 +140,8 @@
     border-radius: 18px;
     display: grid;
     place-items: center;
-    background: rgba(60, 196, 90, .12);
-    color: var(--auth-success);
+    background: ok(.12);
+    color: var(--plr-ok);
 
     svg { width: 28px; height: 28px; }
 }
@@ -153,5 +151,5 @@
     font-family: var(--auth-font-display);
     font-size: 17px;
     font-weight: 600;
-    color: #eef3ff;
+    color: var(--plr-text);
 }
