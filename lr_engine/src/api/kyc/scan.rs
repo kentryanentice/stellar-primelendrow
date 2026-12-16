@@ -1,0 +1,383 @@
+use super::{
+    evidence::{Attestation, Mode, Outcome, Verifier},
+    shared::*,
+    submit::{check_message, wallet_message},
+};
+use crate::{
+    api::users::shared::{E, require_user},
+    infra::crypto,
+};
+use axum::{
+    Extension, Json,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+};
+use chrono::Utc;
+use lr_kyc_engine::{Engine, Error, Identity};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+use std::{path::PathBuf, sync::OnceLock};
+use tokio::sync::{Mutex, MutexGuard};
+use uuid::Uuid;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scan {
+    id_image: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Receipt {
+    mode: Mode,
+    attempt: Uuid,
+    image_hash: [u8; 32],
+    identity: Identity,
+}
+
+#[derive(Serialize)]
+pub struct Scanned {
+    paper_ephilid: bool,
+    verification_mode: Mode,
+    attempt: Uuid,
+    turn: &'static str,
+    poses: [&'static str; 3],
+    receipt: String,
+    identity: Identity,
+    expires_at: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Verify {
+    attempt: Uuid,
+    receipt: String,
+    id_image: String,
+    captures: [String; 3],
+    attestation: Option<Attestation>,
+}
+
+#[derive(Serialize)]
+pub struct Verified {
+    activation_eligible: bool,
+    message: String,
+    expires_at: i64,
+}
+
+// Inference is CPU intensive. Never run it on an async executor or queue
+// unbounded numbers of decoded documents behind a worker.
+struct Runtime {
+    engine: Mutex<Engine>,
+    verifier: Verifier,
+    threshold: f32,
+}
+static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+
+pub async fn initialize(pool: &PgPool) -> Result<&'static str, &'static str> {
+    let verifier = Verifier::configured()?;
+    let threshold = std::env::var("KYC_FACE_THRESHOLD")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .filter(|t| (0.363..1.).contains(t))
+        .ok_or("Set KYC_FACE_THRESHOLD from 0.363 up to but excluding 1")?;
+    if !crypto::is_configured() {
+        return Err("Check KYC_ENC_KEY");
+    }
+    if crypto::kyc_index(b"").is_none() {
+        return Err("Check KYC_HASH_SECRET");
+    }
+    sqlx::query("SELECT a.wallet_nonce, k.member_reference FROM public.kyc_attempts a, public.kyc_submissions k LIMIT 0")
+        .execute(pool).await.map_err(|_|"Check the database connection and migration 057")?;
+    let dir = std::env::var_os("KYC_MODEL_DIR")
+        .map(PathBuf::from)
+        .ok_or("Set KYC_MODEL_DIR")?;
+    let engine = tokio::task::spawn_blocking(move || Engine::load(&dir))
+        .await
+        .map_err(|_| "KYC inference worker failed to start")?
+        .map_err(
+            |_| "Unable to load KYC models. Check KYC_MODEL_DIR and run bash scripts/kyc_models.sh",
+        )?;
+    let status = match verifier.mode() {
+        Mode::Local => {
+            "Local KYC checks ready. Wallet testing enabled. Account activation disabled."
+        }
+        Mode::Signed => {
+            "Local KYC ready. Signed issuer and capture evidence required for activation."
+        }
+        Mode::Service => "KYC ready. The configured HTTPS verifier is required for activation.",
+    };
+    RUNTIME
+        .set(Runtime {
+            engine: Mutex::new(engine),
+            verifier,
+            threshold,
+        })
+        .map_err(|_| "KYC already initialized")?;
+    Ok(status)
+}
+
+pub(super) fn mode() -> Option<Mode> {
+    RUNTIME.get().map(|runtime| runtime.verifier.mode())
+}
+
+fn reserve() -> Result<(&'static Runtime, MutexGuard<'static, Engine>), E> {
+    let runtime = RUNTIME.get().ok_or(UNAVAILABLE)?;
+    let worker = runtime.engine.try_lock().map_err(|_| BUSY)?;
+    Ok((runtime, worker))
+}
+
+async fn run<T: Send + 'static>(
+    mut engine: MutexGuard<'static, Engine>,
+    f: impl FnOnce(&mut Engine) -> Result<T, E> + Send + 'static,
+) -> Result<T, E> {
+    tokio::task::spawn_blocking(move || f(&mut engine))
+        .await
+        .map_err(|_| UNAVAILABLE)?
+}
+
+fn failure(err: Error) -> E {
+    match err {
+        Error::Configuration => UNAVAILABLE,
+        Error::Rejected(issue) => (StatusCode::UNPROCESSABLE_ENTITY, issue.message),
+        Error::Image => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Use a clear, upright photo with the entire ID visible.",
+        ),
+        Error::Document => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "We could not read a valid Philippine ID. Check the dates, focus and lighting.",
+        ),
+        Error::Face => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "We could not verify one clear face. Please scan your ID again.",
+        ),
+        Error::Motion => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Please scan again and follow the head-turn prompts in order.",
+        ),
+        Error::Presentation => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "We couldn’t confirm a live face. Use even lighting and keep your full face in view, then scan again.",
+        ),
+    }
+}
+
+pub(super) async fn begin(
+    pool: &PgPool,
+    user: Uuid,
+    session: &[u8],
+    left: bool,
+    now: i64,
+) -> Result<Uuid, E> {
+    let mut tx = pool.begin().await.map_err(db)?;
+    // Serialize concurrent requests before counting. Even unreadable scans
+    // consume an attempt, across tabs, sign-ins and application replicas.
+    sqlx::query_scalar::<_,Uuid>(
+        "SELECT id FROM public.users WHERE id=$1 AND role IN ('Pending','User')
+         AND NOT EXISTS (SELECT 1 FROM public.kyc_submissions WHERE user_id=$1 AND status!='rejected')
+         FOR UPDATE")
+        .bind(user).fetch_optional(&mut *tx).await.map_err(db)?.ok_or(EXPIRED)?;
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.kyc_attempts WHERE user_id=$1 AND started_at>$2",
+    )
+    .bind(user)
+    .bind(now - 900)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db)?;
+    if count >= 5 {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many ID scans. Wait 15 minutes and try again.",
+        ));
+    }
+    sqlx::query("UPDATE public.kyc_attempts SET state='spent' WHERE user_id=$1 AND state!='spent'")
+        .bind(user)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO public.kyc_attempts(id,user_id,session_hash,turn_left,started_at,expires_at,state)
+        VALUES($1,$2,$3,$4,$5,$6,'scanning')")
+        .bind(id).bind(user).bind(session).bind(left).bind(now).bind(now+300)
+        .execute(&mut *tx).await.map_err(db)?;
+    tx.commit().await.map_err(db)?;
+    Ok(id)
+}
+
+pub async fn scan(
+    Extension(pool): Extension<PgPool>,
+    headers: HeaderMap,
+    Json(input): Json<Scan>,
+) -> Result<Response, E> {
+    let user = require_user(&pool, &headers).await?;
+    let (runtime, worker) = reserve()?;
+    let left = rand::random();
+    let now = Utc::now().timestamp();
+    let attempt = begin(&pool, user, &binding(&headers)?, left, now).await?;
+    let result = run(worker, move |engine| {
+        let (image, _, _) = decode_image(&input.id_image).map_err(|_| INVALID)?;
+        let (identity, paper_ephilid) =
+            match engine.scan_with_source(&image, Utc::now().date_naive()) {
+                Ok(identity) => identity,
+                Err(Error::Rejected(issue)) => return Ok(Err(issue)),
+                Err(err) => return Err(failure(err)),
+            };
+        let payload = Receipt {
+            mode: runtime.verifier.mode(),
+            attempt,
+            image_hash: Sha256::digest(&image).into(),
+            identity,
+        };
+        let json = serde_json::to_string(&payload).map_err(|_| UNAVAILABLE)?;
+        let receipt = hex::encode(crypto::seal(&json).map_err(|_| UNAVAILABLE)?);
+        Ok(Ok(Scanned {
+            paper_ephilid,
+            verification_mode: runtime.verifier.mode(),
+            attempt,
+            turn: if left { "left" } else { "right" },
+            poses: runtime.verifier.mode().challenge(left).poses(),
+            receipt,
+            identity: payload.identity,
+            expires_at: now + 300,
+        }))
+    })
+    .await;
+    if !matches!(result, Ok(Ok(_))) {
+        sqlx::query(
+            "UPDATE public.kyc_attempts SET state='spent' WHERE id=$1 AND state='scanning'",
+        )
+        .bind(attempt)
+        .execute(&pool)
+        .await
+        .map_err(db)?;
+    }
+    let result = match result? {
+        Ok(scan) => scan,
+        Err(issue) => return Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(issue)).into_response()),
+    };
+    let rows=sqlx::query("UPDATE public.kyc_attempts SET state='capture' WHERE id=$1 AND state='scanning' AND expires_at>$2")
+        .bind(attempt).bind(Utc::now().timestamp()).execute(&pool).await.map_err(db)?;
+    if rows.rows_affected() != 1 {
+        return Err(EXPIRED);
+    }
+    Ok(Json(result).into_response())
+}
+
+pub async fn verify(
+    Extension(pool): Extension<PgPool>,
+    headers: HeaderMap,
+    Json(input): Json<Verify>,
+) -> Result<Json<Verified>, E> {
+    let user = require_user(&pool, &headers).await?;
+    let (runtime, worker) = reserve()?;
+    let attestation = input.attestation;
+    let id = input.attempt;
+    // Consume BEFORE inference. Failed challenges cannot be retried with different frames.
+    let left:bool=sqlx::query_scalar("UPDATE public.kyc_attempts SET state='checking'
+        WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND state='capture' AND expires_at>$4 RETURNING turn_left")
+        .bind(id).bind(user).bind(binding(&headers)?).bind(Utc::now().timestamp())
+        .fetch_optional(&pool).await.map_err(db)?.ok_or(EXPIRED)?;
+    let threshold = runtime.threshold;
+    let (identity, document, frames) = run(worker, move |engine| {
+        if input.receipt.len() > 8192 {
+            return Err(INVALID);
+        }
+        let sealed = hex::decode(input.receipt).map_err(|_| INVALID)?;
+        let receipt: Receipt = serde_json::from_str(&crypto::open(&sealed).map_err(|_| INVALID)?)
+            .map_err(|_| INVALID)?;
+        let (document, _, _) = decode_image(&input.id_image).map_err(|_| INVALID)?;
+        if receipt.mode != runtime.verifier.mode()
+            || receipt.attempt != id
+            || Sha256::digest(&document)[..] != receipt.image_hash
+        {
+            return Err(INVALID);
+        }
+        if receipt.identity.expiry.as_deref().is_some_and(|date| {
+            date.parse::<chrono::NaiveDate>()
+                .ok()
+                .is_none_or(|d| d < Utc::now().date_naive())
+        }) {
+            return Err(INVALID);
+        }
+        let [a, b, c] = input
+            .captures
+            .map(|frame| decode_image(&frame).map(|v| v.0).map_err(|_| INVALID));
+        let frames = [a?, b?, c?];
+        engine
+            .compare(
+                &document,
+                &frames,
+                runtime.verifier.mode().challenge(left),
+                threshold,
+            )
+            .map_err(failure)?;
+        Ok((receipt.identity, document, frames))
+    })
+    .await?;
+    let outcome = runtime
+        .verifier
+        .check(id, left, &identity, &document, &frames, attestation)
+        .await?;
+    issue_wallet_challenge(&pool, id, &identity.id_number, &identity.id_type, outcome).await
+}
+
+pub(super) async fn issue_wallet_challenge(
+    pool: &PgPool,
+    id: Uuid,
+    number: &str,
+    kind: &str,
+    outcome: Outcome,
+) -> Result<Json<Verified>, E> {
+    let now = Utc::now().timestamp();
+    let nonce = Uuid::new_v4();
+    let expires_at = now + 300;
+    let (rows, message, activation_eligible) = match outcome {
+        // No document/subject indexes, no verified state. A local check can
+        // only redeem a purpose-specific, non-enrolling wallet signature.
+        Outcome::Checked => {
+            let rows = sqlx::query(
+                "UPDATE public.kyc_attempts SET wallet_nonce=$2,expires_at=$3
+                WHERE id=$1 AND state='checking' AND wallet_nonce IS NULL AND expires_at>$4",
+            )
+            .bind(id)
+            .bind(nonce)
+            .bind(expires_at)
+            .bind(now)
+            .execute(pool)
+            .await
+            .map_err(db)?;
+            (rows, check_message(id, nonce, expires_at), false)
+        }
+        Outcome::Authenticated { subject } => {
+            let doc_hash = crypto::blind_index(number).ok_or(UNAVAILABLE)?;
+            let subject_hash =
+                crypto::kyc_index(format!("PrimeLendRow/person/v1\0{subject}").as_bytes())
+                    .ok_or(UNAVAILABLE)?;
+            let rows = sqlx::query(
+                "UPDATE public.kyc_attempts SET state='verified',doc_type=$2,doc_hash=$3,
+                subject_hash=$4,wallet_nonce=$5,expires_at=$6 WHERE id=$1 AND state='checking'
+                AND expires_at>$7 AND wallet_nonce IS NULL",
+            )
+            .bind(id)
+            .bind(kind)
+            .bind(doc_hash)
+            .bind(subject_hash)
+            .bind(nonce)
+            .bind(expires_at)
+            .bind(now)
+            .execute(pool)
+            .await
+            .map_err(db)?;
+            (rows, wallet_message(id, nonce, expires_at), true)
+        }
+    };
+    if rows.rows_affected() != 1 {
+        return Err(EXPIRED);
+    }
+    Ok(Json(Verified {
+        activation_eligible,
+        message,
+        expires_at,
+    }))
+}

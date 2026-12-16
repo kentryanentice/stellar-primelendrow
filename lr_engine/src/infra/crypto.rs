@@ -67,24 +67,22 @@ pub fn open(sealed: &[u8]) -> Result<String, &'static str> {
 /// Deterministic HMAC-SHA256 blind index over the normalized ID number
 /// (uppercased, non-alphanumerics stripped, so "1234-5678" and "1234 5678"
 /// collide as intended). Lets the unique index reject the same government ID
-/// on a second account without the database ever seeing the number. Keyed
-/// with `KYC_HASH_SECRET`; an empty key still hashes (never plaintext), but
-/// only a real secret makes offline enumeration of ID numbers infeasible.
-pub fn blind_index(id_number: &str) -> String {
-    static SECRET: OnceLock<Vec<u8>> = OnceLock::new();
-    let secret = SECRET.get_or_init(|| {
-        std::env::var("KYC_HASH_SECRET")
-            .unwrap_or_default()
-            .into_bytes()
-    });
+/// on a second account without the database ever seeing the number.
+pub fn blind_index(id_number: &str) -> Option<String> {
     let normalized: String = id_number
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
         .map(|c| c.to_ascii_uppercase())
         .collect();
-    // fully-qualified: aes-gcm's KeyInit also has a new_from_slice
+    // Keep the existing namespace so a legacy document cannot be reused.
+    kyc_index(normalized.as_bytes())
+}
+
+pub fn kyc_index(data: &[u8]) -> Option<String> {
+    let secret = std::env::var("KYC_HASH_SECRET").ok()?;
+    if secret.trim().len()<32 {return None}
     let mut mac =
-        <Hmac<Sha256> as Mac>::new_from_slice(secret).expect("HMAC accepts any key length");
-    mac.update(normalized.as_bytes());
-    hex::encode(mac.finalize().into_bytes())
+        <Hmac<Sha256> as Mac>::new_from_slice(secret.as_bytes()).ok()?;
+    mac.update(data);
+    Some(hex::encode(mac.finalize().into_bytes()))
 }

@@ -1,3 +1,3 @@
-import type useKYCFunctions from '../../functions/KYC/KYCFunctions'
+import type useEnrollment from './useEnrollment'
 
-export type KYCState = ReturnType<typeof useKYCFunctions>
+export type KYCState = ReturnType<typeof useEnrollment>

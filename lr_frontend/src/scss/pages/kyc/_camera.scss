@@ -23,6 +23,13 @@
     background: var(--auth-surface-bg);
     object-fit: cover;
     transform: scaleX(-1);
+    &--id {
+        transform: none;
+        object-fit: contain;
+        aspect-ratio: auto;
+        max-width: 600px;
+        max-height: 60vh;
+    }
 }
 
 /* oval face guide: dims everything outside the mold via the oversized box-shadow */
@@ -113,4 +120,28 @@
 .kyc-camera-actions {
     display: flex;
     gap: 10px;
+}
+
+.kyc-face-prompt {
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+    text-align: center;
+    strong { display: flex; align-items: center; gap: 8px; font-size: 18px; }
+    svg { color: var(--color-accent-400); flex-shrink: 0; }
+    span { font-size: 14px; }
+}
+
+.kyc-face-progress {
+    display: flex;
+    gap: 6px;
+    width: min(100%, 420px);
+    span { flex: 1; height: 4px; border-radius: 2px; background: rgba(128, 142, 164, .25); }
+    .current { background: var(--color-accent-400); }
+    .done { background: var(--auth-success); }
+}
+
+@keyframes kyc-face-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: no-preference) {
+    .kyc-face-spinner { animation: kyc-face-spin 1s linear infinite; }
 }

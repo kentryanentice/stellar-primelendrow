@@ -1,42 +1,26 @@
-import type { KYCState } from './types'
 import { truncateAddress } from '../../functions/Wallet/wallet'
+import type { KYCState } from './types'
 
-type ReviewStepProps = Pick<KYCState,
-    'firstName' | 'middleName' | 'lastName' | 'idNumber' | 'dob' | 'matched' | 'matchScore' | 'livenessVerified' | 'walletAddress' | 'goToStep'
->
-
-export default function ReviewStep({ firstName, middleName, lastName, idNumber, dob, matched, matchScore, livenessVerified, walletAddress, goToStep }: ReviewStepProps) {
-    const rows: [string, string][] = [
-        ['First name', firstName],
-        ['Middle name', middleName],
-        ['Last name', lastName],
-        ['ID number', idNumber],
+export default function ReviewStep({ scan, proof, walletAddress }: Pick<KYCState, 'scan' | 'proof' | 'walletAddress'>) {
+    if (!scan || !proof || !walletAddress) return null
+    const { first_name, middle_name, last_name, id_number, dob } = scan.identity
+    const rows = [
+        ['Name', [first_name, middle_name, last_name].filter(Boolean).join(' ')],
+        ['ID number', `•••• ${id_number.slice(-4)}`],
         ['Date of birth', dob],
-        ['Face match', matched ? `Matched ${matchScore}%` : 'Not yet verified'],
-        ['Liveness', livenessVerified ? 'Confirmed' : 'Needs manual review'],
-        ['Stellar wallet', walletAddress ? `Connected — ${truncateAddress(walletAddress)}` : 'Not connected'],
+        proof.activation_eligible ? ['Document, face and liveness', 'Verified'] : ['Face and liveness', 'Passed'],
+        ['Stellar wallet', truncateAddress(walletAddress)],
     ]
-
     return (
         <div className='kyc-review'>
-            <div className='kyc-review-head'>
-                <p>Information review</p>
-                <button type='button' onClick={() => goToStep(2)}>Edit</button>
-            </div>
             <div className='kyc-review-rows'>
                 {rows.map(([label, value]) => (
-                    <div key={label} className='kyc-review-row'>
-                        <span>{label}</span>
-                        <span>{value || '—'}</span>
-                    </div>
+                    <div key={label} className='kyc-review-row'><span>{label}</span><span>{value}</span></div>
                 ))}
             </div>
-            {walletAddress && (
-                <p className='kyc-review-note'>
-                    When you submit, your wallet asks you to sign a short message proving it’s yours.
-                    It doesn’t move any funds.
-                </p>
-            )}
+            <p className='kyc-review-note'>{proof.activation_eligible
+                ? 'Sign to link your wallet. No funds will move.'
+                : 'Signing only confirms ownership. Your account stays pending and your wallet stays unlinked.'}</p>
         </div>
     )
 }

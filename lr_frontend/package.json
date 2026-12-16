@@ -12,7 +12,7 @@
     "build:public": "tsc -p tsconfig.public.json && tsc -p tsconfig.node.json && vite build --mode public",
     "build:lan": "tsc -b && vite build --mode lan",
     "lint": "eslint .",
-    "test:liveness": "node --test tests/blinkDetection.test.mjs",
+    "test:liveness": "node --test tests/blinkDetection.test.mjs tests/faceChallenge.test.mjs",
     "preview": "vite preview",
     "deploy": "npm run build && wrangler pages deploy dist --project-name=primelendrow"
   },

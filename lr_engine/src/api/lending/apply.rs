@@ -609,12 +609,14 @@ pub async fn apply(
                 total_pledged += pledge;
                 // A guarantor must be a real, KYC-verified member — the same
                 // gate the borrower passed.
-                let matches: Vec<(Uuid, String)> = sqlx::query_as(
-                    "SELECT id, role FROM public.users WHERE lower(btrim(username)) = lower(btrim($1)) LIMIT 2",
+                let matches: Vec<(Uuid, bool)> = sqlx::query_as(
+                    "SELECT u.id, u.role='Admin' OR (u.role='User' AND EXISTS (
+                         SELECT 1 FROM public.kyc_submissions k WHERE k.user_id=u.id AND k.status='approved'
+                     )) FROM public.users u WHERE lower(btrim(username)) = lower(btrim($1)) LIMIT 2",
                 )
                 .bind(ask.username.trim()).fetch_all(&mut *tx).await.map_err(|e| db_err(e,"guarantor lookup"))?;
                 let gid = match matches.as_slice() {
-                    [(id, role)] if matches!(role.as_str(), "User" | "Admin") => *id,
+                    [(id, true)] => *id,
                     _ => return Err((StatusCode::UNPROCESSABLE_ENTITY,
                         "This username does not identify one verified guarantor. Confirm it before continuing.")),
                 };

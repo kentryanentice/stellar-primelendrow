@@ -63,7 +63,9 @@ pub async fn session_handler(
 
     // separate runtime-checked query (not folded into the query! above) so
     // this needs no offline sqlx-data regeneration — display-only field
-    let created_at: i64 = sqlx::query_scalar("SELECT created_at FROM public.users WHERE id = $1")
+    let (created_at, approved): (i64, bool) = sqlx::query_as(
+        "SELECT created_at, EXISTS(SELECT 1 FROM public.kyc_submissions
+         WHERE user_id=$1 AND status='approved') FROM public.users WHERE id = $1")
         .bind(row.id)
         .fetch_one(&pool)
         .await
@@ -99,7 +101,7 @@ pub async fn session_handler(
             id: row.id,
             username: row.username,
             email: row.email,
-            role: row.role,
+            role: if row.role == "User" && !approved { "Pending".into() } else { row.role },
             created_at,
             expires_at: row.expires_at,
         })),

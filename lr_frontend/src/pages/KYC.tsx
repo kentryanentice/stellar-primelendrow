@@ -1,7 +1,8 @@
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ShieldQuestion, BadgeCheck } from 'lucide-react'
 import { useSession } from '../providers/useSession'
-import useKYCFunctions from '../functions/KYC/KYCFunctions'
+import useEnrollment from '../elements/KYC/useEnrollment'
 import Stepper from '../elements/KYC/Stepper'
 import IdUploadStep from '../elements/KYC/IdUploadStep'
 import IdScanStep from '../elements/KYC/IdScanStep'
@@ -10,32 +11,36 @@ import WalletStep from '../elements/KYC/WalletStep'
 import ReviewStep from '../elements/KYC/ReviewStep'
 import SuccessScreen from '../elements/KYC/SuccessScreen'
 
-const STEP_COPY: Record<number, [string, string]> = {
-    1: ['Upload your ID', 'Take a clear photo of your government-issued ID, or upload one from your device.'],
-    2: ['Scanning your ID', 'We’ll pull your details automatically — double check them before continuing.'],
-    3: ['Take a selfie', 'We’ll compare it to the photo on your ID to confirm it’s really you.'],
-    4: ['Connect your wallet', 'Link a Stellar wallet to manage funds.'],
-    5: ['Review your information', 'Make sure everything looks right before you submit.'],
+function TimeLeft({ expires }: { expires: number }) {
+    const [now, setNow] = useState(Date.now)
+    useEffect(() => {
+        const timer = window.setInterval(() => setNow(Date.now()), 1000)
+        return () => window.clearInterval(timer)
+    }, [])
+    const seconds = Math.max(0, Math.ceil(expires - now / 1000))
+    return <span className='kyc-time-left' role='timer'>{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')} left</span>
 }
 
 function KYC() {
+    const { user } = useSession()
+    return <Enrollment key={user?.id} />
+}
+
+function Enrollment() {
     const navigate = useNavigate()
     const { user } = useSession()
-    const kyc = useKYCFunctions()
-    const { step, canContinue, advance, back, finish, scanning, scanned, scanId, comparing, matched, compareFaces, submitting, signingWallet } = kyc
+    const kyc = useEnrollment()
+    const { step, canContinue, advance, back, finish, busy, scan, scanId, proof, compareFaces } = kyc
 
     if (step === 6) {
         return (
             <main className='kyc'>
-                <SuccessScreen matchScore={kyc.matchScore} onDone={() => navigate('/dashboard')} />
+                <SuccessScreen activated={kyc.activated} onDone={() => navigate('/dashboard')} />
             </main>
         )
     }
 
-    // Nothing left to submit: a rejected submission is the only path back into
-    // this wizard (submit.rs blocks anything else with a 409 anyway) — this
-    // just avoids walking someone through five steps only to hit that wall.
-    if (user?.role === 'Verifying' || user?.role === 'User') {
+    if (user?.role === 'Verifying' || user?.role === 'User' || user?.role === 'Admin') {
         const verifying = user.role === 'Verifying'
         return (
             <main className='kyc'>
@@ -44,11 +49,7 @@ function KYC() {
                         {verifying ? <ShieldQuestion /> : <BadgeCheck />}
                     </div>
                     <h2>{verifying ? 'Verification already submitted' : 'You’re already verified'}</h2>
-                    <p>
-                        {verifying
-                            ? 'Your identity verification is under review. We’ll let you know once a decision is made — you can check the status anytime in Settings.'
-                            : 'Your identity has already been verified — there’s nothing more to do here.'}
-                    </p>
+                    {verifying && <p>Track your status in Settings.</p>}
                     <button
                         type='button'
                         className='kyc-btn-primary'
@@ -61,40 +62,72 @@ function KYC() {
         )
     }
 
-    const [title, subtitle] = STEP_COPY[step]
+    if (kyc.mode === 'loading' || kyc.mode === 'unavailable') {
+        return (
+            <main className='kyc'>
+                <div className='kyc-guard' role='status'>
+                    <div className='kyc-guard-icon'><ShieldQuestion /></div>
+                    <h2>{kyc.mode === 'loading' ? 'Checking availability…' : 'Identity verification is temporarily unavailable'}</h2>
+                    {kyc.mode === 'unavailable' && <>
+                        <p>Try again later.</p>
+                        <button type='button' className='kyc-btn-primary' onClick={() => navigate('/settings')}>Go to Settings</button>
+                    </>}
+                </div>
+            </main>
+        )
+    }
+
+    const canActivate = kyc.mode !== 'local'
+    const autoCapture = step === 3 && kyc.mode !== 'signed' && !proof && (kyc.captures.length < 3 || busy === 'verify')
+    const expires = proof?.expires_at ?? scan?.expires_at
+    const titles = {
+        1: 'Choose your ID',
+        2: scan ? 'Check your ID details' : 'Scan your ID',
+        3: kyc.mode === 'signed' ? 'Verify your signed capture' : 'Face verification',
+        4: canActivate ? 'Connect your wallet' : 'Confirm wallet ownership',
+        5: 'Review your details',
+    }
 
     let primaryLabel = 'Continue'
     let primaryAction = advance
     let primaryDisabled = !canContinue
 
-    if (step === 2 && !scanned) {
-        primaryLabel = scanning ? 'Scanning…' : 'Scan ID'
+    if (step === 2 && kyc.scanIssue) {
+        primaryLabel = 'Choose another photo'
+        primaryAction = kyc.resetId
+        primaryDisabled = !!busy
+    } else if (step === 2 && !scan) {
+        primaryLabel = busy ? 'Scanning…' : 'Scan ID'
         primaryAction = scanId
-        primaryDisabled = scanning || !kyc.idImageUrl
-    } else if (step === 3 && !matched) {
-        primaryLabel = comparing ? 'Comparing…' : 'Compare faces'
+        primaryDisabled = !!busy || !kyc.idImageUrl
+    } else if (step === 3 && !proof) {
+        primaryLabel = busy === 'upload' ? 'Loading…' : busy ? 'Checking…' : kyc.mode === 'signed' ? 'Verify' : 'Retry check'
         primaryAction = compareFaces
-        primaryDisabled = comparing || !kyc.selfieImageUrl
+        primaryDisabled = !!busy || kyc.captures.length !== 3
     } else if (step === 5) {
-        primaryLabel = signingWallet ? 'Confirm in your wallet…' : submitting ? 'Submitting…' : 'Submit'
+        primaryLabel = busy === 'sign' ? 'Confirm in your wallet…' : busy ? 'Submitting…' : canActivate ? 'Sign and finish' : 'Confirm ownership'
         primaryAction = finish
-        primaryDisabled = submitting
+        primaryDisabled = !!busy || !proof || !kyc.walletAddress
     }
 
     return (
         <main className='kyc'>
             <div className='kyc-wrap'>
-                <h1 className='kyc-title'>Identity Verification</h1>
-                <p className='kyc-lede'>Drafts may include ID and selfie images on this device. Sign out to clear them.
-                    After 24 hours of inactivity, the app clears expired drafts while open or on your next visit.</p>
+                <h1 className='kyc-title'>Identity verification</h1>
+                {!canActivate && step === 1 && <p className='kyc-lede'>These checks won’t activate your account or link a wallet.</p>}
 
                 <div className='kyc-layout'>
                     <Stepper step={kyc.step} maxStep={kyc.maxStep} goToStep={kyc.goToStep} />
 
                     <section className='kyc-main'>
-                        <p className='kyc-step-count'>Step {step}/5</p>
-                        <h2 className='kyc-step-title'>{title}</h2>
-                        <p className='kyc-step-subtitle'>{subtitle}</p>
+                        <p className='kyc-step-count'>
+                            Step {step} of 5
+                            {expires && <TimeLeft key={expires} expires={expires} />}
+                        </p>
+                        <h2 className='kyc-step-title'>{kyc.scanIssue ? 'ID scan unsuccessful' : titles[step]}</h2>
+                        {step === 1 && !kyc.idImageUrl && !kyc.cameraTarget && (
+                            <p className='kyc-step-subtitle'>Philippine National ID, printed ePhilID, driver’s license or passport photo page.</p>
+                        )}
 
                         <div className='kyc-card'>
                             {step === 1 && <IdUploadStep {...kyc} />}
@@ -105,10 +138,10 @@ function KYC() {
                         </div>
 
                         <div className='kyc-actions'>
-                            {step > 1 && <button type='button' className='kyc-btn-outline' onClick={back}>Back</button>}
-                            <button type='button' className='kyc-btn-primary' disabled={primaryDisabled} onClick={primaryAction}>
+                            {step > 1 && !kyc.scanIssue && <button type='button' className='kyc-btn-outline' disabled={!!busy} onClick={back}>Back</button>}
+                            {!autoCapture && <button type='button' className='kyc-btn-primary' disabled={primaryDisabled} onClick={primaryAction}>
                                 {primaryLabel}
-                            </button>
+                            </button>}
                         </div>
                     </section>
                 </div>

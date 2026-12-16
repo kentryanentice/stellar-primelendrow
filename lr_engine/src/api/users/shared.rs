@@ -121,7 +121,9 @@ pub async fn require_verified_user(pool: &PgPool, headers: &HeaderMap) -> Result
            JOIN public.users u ON u.id = s.user_id
           WHERE s.id = $1
             AND s.expires_at > $2
-            AND u.role IN ('User', 'Admin')",
+            AND (u.role = 'Admin' OR (u.role = 'User' AND EXISTS (
+                SELECT 1 FROM public.kyc_submissions k WHERE k.user_id=u.id AND k.status='approved'
+            )))",
     )
     .bind(sid)
     .bind(now)

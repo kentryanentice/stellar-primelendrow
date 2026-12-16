@@ -13,7 +13,8 @@ export default function IdUploadStep({
     if (cameraTarget === 'id') {
         return (
             <div className='kyc-camera'>
-                <video ref={videoRef} autoPlay playsInline muted className='kyc-camera-video' />
+                <p className='kyc-preview-sub'>Show all four corners and avoid glare.</p>
+                <video ref={videoRef} autoPlay playsInline muted className='kyc-camera-video kyc-camera-video--id' />
                 <div className='kyc-camera-actions'>
                     <button type='button' className='kyc-btn-ghost' onClick={closeCamera}>Cancel</button>
                     <button type='button' className='kyc-btn-primary' onClick={captureId}>Capture</button>
@@ -31,7 +32,7 @@ export default function IdUploadStep({
                 <div>
                     <p className='kyc-preview-title'>ID captured</p>
                     <p className='kyc-preview-sub'>{idSource === 'upload' ? idFileName : 'Captured with camera'}</p>
-                    <button type='button' className='kyc-btn-outline' onClick={resetId}>Retake / choose another</button>
+                    <button type='button' className='kyc-btn-outline' onClick={resetId}>Change photo</button>
                 </div>
             </div>
         )
@@ -39,16 +40,21 @@ export default function IdUploadStep({
 
     return (
         <div className='kyc-dropzone-grid'>
-            <label className='kyc-dropzone'>
+            <label className='kyc-dropzone' onDragOver={e => e.preventDefault()} onDrop={e => {
+                e.preventDefault()
+                void handleIdFile(e.dataTransfer.files[0])
+            }}>
                 <CloudUpload />
-                <span className='kyc-dropzone-title'>Upload an ID</span>
-                <span className='kyc-dropzone-sub'>Drag &amp; drop or click to browse</span>
-                <input type='file' accept='image/*' onChange={handleIdFile} hidden />
+                <span className='kyc-dropzone-title'>Upload photo</span>
+                <span className='kyc-dropzone-sub'>JPG, PNG or WebP · Up to 8 MB</span>
+                <input type='file' accept='image/jpeg,image/png,image/webp' onChange={e => {
+                    void handleIdFile(e.target.files?.[0])
+                    e.target.value = ''
+                }} hidden />
             </label>
             <button type='button' className='kyc-dropzone' onClick={() => openCamera('id')}>
                 <Camera />
-                <span className='kyc-dropzone-title'>Take a photo of an ID</span>
-                <span className='kyc-dropzone-sub'>Use your camera to capture your ID</span>
+                <span className='kyc-dropzone-title'>Take a photo</span>
             </button>
         </div>
     )

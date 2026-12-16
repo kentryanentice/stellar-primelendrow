@@ -194,7 +194,9 @@ pub(super) async fn open_session(
     };
 
     let user: Option<(String, String, String, i64)> = sqlx::query_as(
-        "SELECT username, email, role, created_at FROM public.users WHERE id = $1",
+        "SELECT username, email, CASE WHEN role='User' AND NOT EXISTS (
+             SELECT 1 FROM public.kyc_submissions WHERE user_id=$1 AND status='approved'
+         ) THEN 'Pending' ELSE role END, created_at FROM public.users WHERE id = $1",
     )
     .bind(user_id)
     .fetch_optional(pool)

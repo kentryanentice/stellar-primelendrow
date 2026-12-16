@@ -98,8 +98,7 @@ const verifySteps = (kyc: KycStatus): TimelineStep[] => {
     if (kyc.status === 'approved') {
         return [
             submitted,
-            { title: 'Reviewed by our team', time: formatDate(kyc.reviewed_at), state: 'done' },
-            { title: 'Approved', time: formatDate(kyc.reviewed_at), state: 'done' },
+            { title: 'Identity verified', time: formatDate(kyc.reviewed_at), state: 'done' },
         ]
     }
     if (kyc.status === 'rejected') {

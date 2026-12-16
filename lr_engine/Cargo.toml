@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+lr_kyc_engine = { path = "lr_kyc_engine" }
 axum = "0.8"
 tokio = { version = "1", features = ["full"] }
 sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "postgres", "uuid", "macros", "chrono"] }
@@ -37,3 +38,7 @@ tower = { version = "0.5", features = ["util"] }
 [[bin]]
 name = "lr_engine"
 path = "src/engine.rs"
+
+[workspace]
+members = ["lr_kyc_engine"]
+default-members = [".", "lr_kyc_engine"]

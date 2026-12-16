@@ -1,18 +1,51 @@
+use axum::http::{HeaderMap, StatusCode};
+use sha2::{Digest, Sha256};
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
+use crate::api::users::shared::{E, extract_session_id};
 use crate::infra::storage::decode_b64;
+
+pub const UNAVAILABLE: E = (
+    StatusCode::SERVICE_UNAVAILABLE,
+    "Identity verification is temporarily unavailable",
+);
+pub const INVALID: E = (
+    StatusCode::UNPROCESSABLE_ENTITY,
+    "Verification failed. Please scan your ID again.",
+);
+pub const EXPIRED: E = (
+    StatusCode::CONFLICT,
+    "Verification expired or already used. Please scan your ID again.",
+);
+pub const BUSY: E = (
+    StatusCode::TOO_MANY_REQUESTS,
+    "Verification is busy. Please try again shortly.",
+);
+
+pub fn binding(headers: &HeaderMap) -> Result<Vec<u8>, E> {
+    let id = extract_session_id(headers).ok_or(EXPIRED)?;
+    Ok(Sha256::digest(id.as_bytes()).to_vec())
+}
+pub fn db(error: sqlx::Error) -> E {
+    if error
+        .as_database_error()
+        .is_some_and(|e| e.is_unique_violation())
+    {
+        return (
+            StatusCode::CONFLICT,
+            "This identity or wallet cannot be linked",
+        );
+    }
+    // Database errors can include the values that failed a constraint.
+    tracing::error!(code=?error.as_database_error().and_then(|e|e.code()),"KYC database operation failed");
+    UNAVAILABLE
+}
 
 /// 8MB decoded per image — generous for a phone photo, small enough that two
 /// of them stay under the route body limit.
 pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 
-/// Mirrors the frontend's `IdType`.
-pub const ID_TYPES: [&str; 5] = ["philsys", "drivers-license", "passport", "postal", "unknown"];
-
-pub const MAX_NAME_LEN: usize = 100;
-pub const MAX_DOB_LEN: usize = 32;
-pub const MAX_ID_NUMBER_LEN: usize = 64;
 pub const MAX_REASON_LEN: usize = 500;
 
 /// Decode a client-supplied image (raw base64 or full `data:` URL) and sniff
