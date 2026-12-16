@@ -1,6 +1,6 @@
 /* ---------------- stepper ---------------- */
 .kyc-stepper {
-    width: 220px;
+    width: 174px;
     flex-shrink: 0;
     position: relative;
 }
@@ -62,12 +62,6 @@
     }
 }
 
-.kyc-step-text {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-}
-
 .kyc-step-label {
     font-size: 14px;
     font-weight: 600;
@@ -76,13 +70,4 @@
 
     .kyc-step.is-active & { color: #f4f7fb; }
     .kyc-step.is-done & { color: #cfd7e6; }
-}
-
-.kyc-step-sub {
-    margin-top: 2px;
-    font-size: 12px;
-    color: #5f6c85;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }

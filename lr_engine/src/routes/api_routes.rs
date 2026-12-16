@@ -19,16 +19,27 @@ const WEBHOOK_BODY_LIMIT: usize = 256 * 1024;
 /// Lending mutations are small JSON bodies (an order id, an amount, up to
 /// three guarantor asks) — same ceiling as the auth endpoints.
 const LENDING_BODY_LIMIT: usize = 16 * 1024;
-/// Two base64 images at up to 8MB decoded each (~11MB encoded), plus fields.
+/// Base64 document (8 MB) and three captures (2 MB each), plus receipt.
 const KYC_BODY_LIMIT: usize = 24 * 1024 * 1024;
 
 /// `mail_limiter` sits only on the endpoints that trigger outbound email —
 /// see its construction in `engine.rs` for the rationale and numbers.
-pub fn routes(mail_limiter: RateLimiter) -> Router {
+pub fn routes(mail_limiter: RateLimiter, kyc_limiter: RateLimiter) -> Router {
     let register_limiter = mail_limiter.clone();
     let login_code_limiter = mail_limiter.clone();
     let reset_limiter = mail_limiter;
+    let enrollment = Router::new()
+        .route("/kyc/scan", post(kyc::scan).layer(DefaultBodyLimit::max(KYC_BODY_LIMIT)))
+        .route("/kyc/verify", post(kyc::verify).layer(DefaultBodyLimit::max(KYC_BODY_LIMIT)))
+        .route("/kyc/submit", post(kyc::submit).layer(DefaultBodyLimit::max(AUTH_BODY_LIMIT)))
+        .route_layer(middleware::from_fn(move |req, next| {
+            enforce_rate_limit(kyc_limiter.clone(), req, next)
+        }))
+        .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
+            header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"),
+        ));
     let api = Router::new()
+        .merge(enrollment)
         .route(
             "/auth/register",
             post(users::register)
@@ -79,10 +90,6 @@ pub fn routes(mail_limiter: RateLimiter) -> Router {
         .route(
             "/auth/password-reset/confirm",
             post(users::password_reset_confirm).layer(DefaultBodyLimit::max(AUTH_BODY_LIMIT)),
-        )
-        .route(
-            "/kyc/submit",
-            post(kyc::submit).layer(DefaultBodyLimit::max(KYC_BODY_LIMIT)),
         )
         .route("/kyc/status", get(kyc::status))
         // Public identifiers the web app loads at runtime (see `api::config`).
@@ -312,7 +319,7 @@ mod tests {
     /// Status, whether an `Allow` header came back, and the body.
     async fn call(method: &str, path: &str) -> (StatusCode, bool, Vec<u8>) {
         let limiter = RateLimiter::new(100, 100, Duration::from_secs(60), "test".into());
-        let res = routes(limiter)
+        let res = routes(limiter.clone(), limiter)
             .oneshot(Request::builder().method(method).uri(path).body(Body::empty()).unwrap())
             .await
             .unwrap();

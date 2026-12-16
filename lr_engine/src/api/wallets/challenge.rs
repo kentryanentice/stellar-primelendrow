@@ -20,10 +20,8 @@ pub struct ChallengeResponse {
 /// stored nonce + expiry rather than trusting anything the client echoes
 /// back.
 ///
-/// Open to any signed-in member, not only verified ones: a KYC applicant
-/// proves their wallet with it before they are verified (api::kyc::submit).
-/// A challenge on its own grants nothing — connecting a wallet still
-/// requires a verified member (api::wallets::connect).
+/// Connection challenges cannot be used for KYC. Enrollment issues its own
+/// signing message after document and biometric verification.
 pub async fn challenge(
     Extension(pool): Extension<PgPool>,
     headers: HeaderMap,

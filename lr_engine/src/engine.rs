@@ -28,6 +28,19 @@ async fn main() {
     tracing_subscriber::fmt::init();
     dotenv().ok();
 
+    // Run the same read-only startup checks without starting the HTTP
+    // listener, payment workers, database sweeps or sending any evidence.
+    if env::args().nth(1).as_deref() == Some("kyc-check") {
+        match api::kyc::initialize(&init_db_pool().await).await {
+            Ok(status) => println!("{status}"),
+            Err(reason) => {
+                eprintln!("KYC unavailable. {reason}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
     // `lr_engine reconcile` prints the collateral reconciliation report and
     // exits. Read-only, and nothing below starts — no server, no sweeps.
     if env::args().nth(1).as_deref() == Some("reconcile") {
@@ -52,7 +65,8 @@ async fn main() {
     // addresses one IP can target — under the general 1000/min limit a single
     // IP could burn mail quota on ~1000 strangers a minute. Same invariant as
     // above: global (300) dwarfs per-IP (5).
-    let mail_rate_limiter = RateLimiter::new(300, 5, Duration::from_secs(60), device_secret);
+    let mail_rate_limiter = RateLimiter::new(300, 5, Duration::from_secs(60), device_secret.clone());
+    let kyc_rate_limiter = RateLimiter::new(240, 15, Duration::from_secs(60), device_secret);
 
     if env::var("OTP_HASH_SECRET").map(|v| v.is_empty()).unwrap_or(true) {
         tracing::warn!(
@@ -64,17 +78,11 @@ async fn main() {
         tracing::warn!("WORKER_SECRET is not set; the mailer worker will reject all email sends");
     }
 
-    // KYC fails closed rather than degrading: without the encryption key or a
-    // storage target, /kyc/submit returns 503 instead of storing PII in the
-    // clear or documents nowhere.
+    // New scans require encryption and independent verification. Storage is
+    // used only to access previously submitted documents.
     if !infra::crypto::is_configured() {
         tracing::warn!(
             "KYC_ENC_KEY is not set or invalid (expects 64 hex chars); KYC submissions will be refused"
-        );
-    }
-    if env::var("KYC_HASH_SECRET").map(|v| v.is_empty()).unwrap_or(true) {
-        tracing::warn!(
-            "KYC_HASH_SECRET is not set; ID-number blind indexes are keyed with an empty secret"
         );
     }
     let kyc_storage = infra::storage::SupabaseStorage::new(
@@ -84,7 +92,7 @@ async fn main() {
     );
     if !kyc_storage.is_configured() {
         tracing::warn!(
-            "SUPABASE_URL / SUPABASE_SECRET_KEY not set; KYC document uploads will be refused"
+            "Legacy KYC document storage is unavailable"
         );
     }
 
@@ -188,6 +196,10 @@ async fn main() {
         .max_age(Duration::from_secs(600));
 
     let db_pool = init_db_pool().await;
+    match api::kyc::initialize(&db_pool).await {
+        Ok(status) => tracing::info!("{status}"),
+        Err(reason) => tracing::warn!("KYC unavailable. {reason}"),
+    }
 
     infra::gc::spawn(db_pool.clone());
     // Retries payouts PayPal never received and reconciles the ones it did —
@@ -207,7 +219,7 @@ async fn main() {
     api::lending::spawn_legacy_proceeds(db_pool.clone());
 
     let tunnel_cipher = payload_cipher.clone();
-    let api = api_routes::routes(mail_rate_limiter)
+    let api = api_routes::routes(mail_rate_limiter, kyc_rate_limiter)
         // Innermost of the global layers: bodies are opened right before the
         // handlers and sealed right after, so CSRF, rate limits and CORS keep
         // working on headers exactly as before.

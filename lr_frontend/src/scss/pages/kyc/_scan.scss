@@ -40,6 +40,14 @@
 }
 
 /* ---------------- id scan form ---------------- */
+.kyc-scan-issue {
+    display: grid;
+    gap: 12px;
+    max-width: 520px;
+    line-height: 1.55;
+    p { margin: 0; }
+}
+
 .kyc-form-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;

@@ -1,7 +1,7 @@
 use axum::http::StatusCode;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::Utc;
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, VerifyingKey};
 use sha2::{Digest, Sha256};
 use sqlx::{PgExecutor, PgPool};
 use uuid::Uuid;
@@ -65,15 +65,14 @@ pub fn verify_stellar_signature(
     payload.extend_from_slice(message.as_bytes());
     let hash = Sha256::digest(&payload);
 
-    key.verify(hash.as_slice(), &sig)
+    key.verify_strict(hash.as_slice(), &sig)
         .map_err(|_| "Wallet verification failed")
 }
 
 /// The whole ownership proof: uses up the one-time challenge `nonce` issued
 /// to `user_id` by api::wallets::challenge, and checks `signature_b64` is the
-/// key behind `pubkey_bytes` signing that challenge's message. Shared by
-/// connecting a wallet (api::wallets::connect) and submitting KYC, so both
-/// accept exactly the same proof.
+/// key behind `pubkey_bytes` signing that challenge's message. Enrollment
+/// uses a separate signing message bound to the verified KYC attempt.
 ///
 /// One-time use: the delete *is* the check, same pattern as
 /// api::verified's used_nonces insert-is-the-check. A concurrent replay of

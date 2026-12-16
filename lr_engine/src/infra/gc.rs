@@ -76,6 +76,10 @@ async fn sweep(pool: &PgPool, now: i64) -> Result<(), sqlx::Error> {
         .bind(now)
         .execute(pool)
         .await?;
+    sqlx::query("DELETE FROM public.kyc_attempts WHERE started_at <= $1")
+        .bind(now - 900)
+        .execute(pool)
+        .await?;
 
     Ok(())
 }

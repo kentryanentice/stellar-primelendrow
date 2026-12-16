@@ -75,7 +75,7 @@ const RESPONSE_INFO: &[u8] = b"primelendrow payload v1 response";
 /// Ceilings on the *sealed* request body, enforced before decrypting. Each
 /// route's own plaintext limit (routes::api_routes) still applies to the
 /// opened body; these only stop a sealed blob being buffered far past what
-/// its route could ever accept. `/kyc/submit` takes 24MB; every other route
+/// its route could ever accept. KYC image requests take 24MB. Every other route
 /// that carries a body is capped at 16KB, well inside the 256KB default.
 const KYC_SUBMIT_SEALED_MAX: usize = 24 * 1024 * 1024 + IV_LEN + TAG_LEN;
 const DEFAULT_SEALED_MAX: usize = 256 * 1024 + IV_LEN + TAG_LEN;
@@ -211,7 +211,7 @@ pub async fn enforce_payload(cipher: PayloadCipher, req: Request, next: Next) ->
     let (mut parts, body) = req.into_parts();
 
     let body = if parts.headers.get(ENCRYPTED_HEADER).is_some_and(|v| v == "1") {
-        let limit = if path == "/kyc/submit" { KYC_SUBMIT_SEALED_MAX } else { DEFAULT_SEALED_MAX };
+        let limit = if matches!(path.as_str(), "/kyc/scan" | "/kyc/verify") { KYC_SUBMIT_SEALED_MAX } else { DEFAULT_SEALED_MAX };
         let Ok(sealed) = to_bytes(body, limit).await else {
             return reject(StatusCode::PAYLOAD_TOO_LARGE, "Payload too large");
         };

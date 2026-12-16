@@ -1,19 +1,12 @@
-import { Clock, CheckCircle } from 'lucide-react'
-import type { KYCState } from './types'
+import { CheckCircle } from 'lucide-react'
 
-type SuccessScreenProps = Pick<KYCState, 'matchScore'> & { onDone: () => void }
-
-export default function SuccessScreen({ matchScore, onDone }: SuccessScreenProps) {
+export default function SuccessScreen({ activated, onDone }: { activated: boolean, onDone: () => void }) {
     return (
         <div className='kyc-success'>
-            <div className='kyc-success-icon'><Clock /></div>
-            <h2>Verification submitted</h2>
-            <p>Thanks! We’ve received your details and our team is now reviewing your identity. Your account will be approved once the review is complete — you can track the status anytime under Settings.</p>
-            <div className='kyc-success-badges'>
-                <span><CheckCircle />ID submitted</span>
-                <span><CheckCircle />Selfie {matchScore}% match</span>
-                <span><CheckCircle />Wallet connected</span>
-            </div>
+            <div className='kyc-success-icon'><CheckCircle /></div>
+            <h2>{activated ? 'Identity verified' : 'Wallet ownership confirmed'}</h2>
+            <p>{activated ? 'Your Stellar wallet is linked. Your account is ready to use.'
+                : 'Your account is still pending. Your wallet wasn’t linked.'}</p>
             <button type='button' className='kyc-btn-primary' onClick={onDone}>Go to dashboard</button>
         </div>
     )

@@ -233,7 +233,7 @@ pub async fn detail(
                 id_image_path, selfie_image_path,
                 rejection_reason, created_at, reviewed_at
            FROM public.kyc_submissions
-          WHERE id = $1",
+          WHERE id = $1 AND member_reference IS NULL",
     )
     .bind(submission_id)
     .fetch_optional(&pool)

@@ -6,6 +6,8 @@ use crate::api::users::shared::{E, require_user};
 
 #[derive(Serialize)]
 pub struct KycStatusResponse {
+    verification_mode: Option<super::evidence::Mode>,
+    pub enrollment_available: bool,
     /// "none" | "verifying" | "approved" | "rejected"
     pub status: String,
     pub submitted_at: Option<i64>,
@@ -41,8 +43,15 @@ pub async fn status(
         )
     })?;
 
+    let verification_mode = super::scan::mode();
+    let enrollment_available = matches!(
+        verification_mode,
+        Some(super::evidence::Mode::Service | super::evidence::Mode::Signed)
+    );
     Ok(Json(match row {
         None => KycStatusResponse {
+            verification_mode,
+            enrollment_available,
             status: "none".into(),
             submitted_at: None,
             reviewed_at: None,
@@ -51,6 +60,8 @@ pub async fn status(
         Some((status, submitted_at, reviewed_at, rejection_reason)) => {
             let rejection_reason = (status == "rejected").then_some(rejection_reason).flatten();
             KycStatusResponse {
+                verification_mode,
+                enrollment_available,
                 status,
                 submitted_at: Some(submitted_at),
                 reviewed_at,

@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::shared::{MAX_LABEL_LEN, MAX_WALLETS_PER_USER, audit, parse_address, redeem_challenge};
+use super::shared::{MAX_LABEL_LEN, MAX_WALLETS_PER_USER, audit, parse_address};
+use super::redeem_challenge;
 use crate::api::users::shared::{E, require_verified_user};
 
 /// The wallet row the upsert returns: id, address, label, source, status,

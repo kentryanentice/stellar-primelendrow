@@ -114,10 +114,7 @@ pub async fn verify(
         ));
     }
 
-    // Re-check the access token now rather than trusting the register-time
-    // validation: up to 10 minutes pass between the two, and a token revoked
-    // (or expired, or redeemed by someone else) in that window must not still
-    // buy the elevated role. Falls back to Pending, never fails the signup.
+    // Invitations may still be redeemed, but never establish identity.
     let token_still_valid = match vc.access_token.as_deref().filter(|t| !t.is_empty()) {
         None => false,
         Some(token) => sqlx::query!(
@@ -138,7 +135,7 @@ pub async fn verify(
         })?
         .is_some(),
     };
-    let role = if token_still_valid { "User" } else { "Pending" };
+    let role = "Pending";
 
     if !super::shared::reserve_username(&mut tx, &vc.username).await
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Username check failed"))? {

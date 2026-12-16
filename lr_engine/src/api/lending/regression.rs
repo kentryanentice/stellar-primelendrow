@@ -15,6 +15,14 @@ async fn member(pool: &PgPool, role: &str) -> (Uuid, String, HeaderMap) {
     .fetch_one(pool)
     .await
     .unwrap();
+    if role == "User" {
+        sqlx::query(
+            "INSERT INTO kyc_submissions(user_id,status,id_type,first_name_enc,last_name_enc,
+                 dob_enc,id_number_enc,id_number_hash)
+             VALUES($1,'approved','passport','x','x','x','x',$2)",
+        )
+        .bind(id).bind(&username).execute(pool).await.unwrap();
+    }
     let sid = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO sessions(id,user_id,created_at,expires_at) VALUES($1,$2,0,2100000000)",
