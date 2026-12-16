@@ -81,7 +81,8 @@ Saved evidence:
 | [`lr_frontend/`](lr_frontend/) | React, TypeScript and Vite app, including public Records. |
 | [`lr_engine/`](lr_engine/) | Rust/Axum lending engine, PostgreSQL ledger and server-side rules. |
 | [`lr_contracts/collateral_vault/`](lr_contracts/collateral_vault/) | Soroban XLM custody contract, tests and build instructions. |
-| [`lr_contracts/`](lr_contracts/) | Vault and standalone registry contract code. |
+| [`lr_contracts/credit_identity_registry/`](lr_contracts/credit_identity_registry/) | Standalone Soroban contract for issuing and renewing a pseudonymous borrower reference and checking verification expiry. |
+| [`lr_contracts/`](lr_contracts/) | Vault and standalone registries, shared build setup and WASM tests. |
 
 The sprint covers Testnet custody and engine-enforced lending. Registry integration, Maya settlement, mainnet and real-peso lending belong to a later phase. Collateral is valued at issuance and seizure; continuous revaluation and margin calls are outside this scope.
 

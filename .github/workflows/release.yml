@@ -1,24 +1,12 @@
 name: Release contracts
 
-# Builds the collateral vault on GitHub's runners, publishes the wasm as a
-# GitHub release with a build attestation, and tells StellarExpert which
-# repository and commit that wasm hash came from — which is what makes the
-# explorer show "source code" on a contract deployed from it.
-#
-# The link is by wasm hash, so it only ever applies to a contract deployed
-# from THIS workflow's output (downloaded from the release). A wasm built on a
-# laptop differs — the workflow stamps `source_repo` into the contract's
-# metadata and pins its own toolchain — and will never match.
-#
-# Triggered by a tag of its own, so tagging an app release doesn't cut a
-# contract release: `git tag vault-v0.1.0 && git push origin vault-v0.1.0`.
+# The StellarExpert reusable workflow pins CLI 28.1.0. Build with the same
+# SDK-compatible CLI as CI and submit the release hash for source matching.
 on:
   push:
     tags:
       - 'vault-v*'
 
-# All three are required by the reusable workflow, and must be set here at the
-# top level: the release, and the signed attestation of what was built.
 permissions:
   id-token: write
   contents: write
@@ -26,12 +14,63 @@ permissions:
 
 jobs:
   collateral-vault:
-    uses: stellar-expert/soroban-build-workflow/.github/workflows/release.yml@main
-    with:
-      release_name: ${{ github.ref_name }}
-      release_description: 'PrimeLendRow collateral vault'
-      home_domain: 'primelendrow.com'
-      relative_path: 'lr_contracts/collateral_vault'
-      package: 'collateral-vault'
-    secrets:
-      release_token: ${{ secrets.GITHUB_TOKEN }}
+    runs-on: ubuntu-latest
+    env:
+      CONTRACT_PATH: lr_contracts/collateral_vault
+      PACKAGE: collateral-vault
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+
+      - name: Build and test the release artifact
+        working-directory: ${{ env.CONTRACT_PATH }}
+        shell: bash
+        run: |
+          bash ../install-stellar-cli.sh
+          cli=../target/stellar-cli/bin/stellar
+          "$cli" contract build --locked --optimize --package "$PACKAGE" \
+            --meta "source_repo=github:$GITHUB_REPOSITORY" --meta home_domain=primelendrow.com
+          version=$(cargo metadata --locked --format-version=1 --no-deps |
+            jq -er '.packages[] | select(.name == env.PACKAGE) | .version')
+          cli_version=$("$cli" --version | awk '$1 == "stellar" {print $2}')
+          test -n "$cli_version"
+          file="${PACKAGE}_v${version}.wasm"
+          cp target/wasm32v1-none/release/collateral_vault.wasm "$GITHUB_WORKSPACE/$file"
+          LR_CONTRACT_WASM="$GITHUB_WORKSPACE/$file" cargo test --locked
+          hash=$(sha256sum "$GITHUB_WORKSPACE/$file" | cut -d ' ' -f 1)
+          output=$(jq -cn --arg wasm "$file" --arg hash "$hash" \
+            '{wasm: $wasm, hash: $hash, relPath: env.CONTRACT_PATH, package: env.PACKAGE}')
+          {
+            echo "WASM_FILE_NAME=$file"
+            echo "WASM_HASH=$hash"
+            echo "WASM_OUTPUT=$output"
+            echo "TAG_NAME=${GITHUB_REF_NAME}_${CONTRACT_PATH//\//_}_${PACKAGE}_pkg${version}_cli${cli_version}"
+          } >> "$GITHUB_ENV"
+
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: ${{ env.WASM_FILE_NAME }}
+
+      - name: Publish attested WASM
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG_NAME" "$WASM_FILE_NAME" --target "$GITHUB_SHA" \
+            --title "$TAG_NAME" --notes "PrimeLendRow collateral vault"
+
+      # Keep the release metadata visible in the format used by StellarExpert.
+      - name: Output WASM '${{ env.WASM_OUTPUT }}'
+        run: echo "$WASM_OUTPUT"
+
+      - name: Request StellarExpert source matching
+        shell: bash
+        run: |
+          jq -cn '{repository: (env.GITHUB_SERVER_URL + "/" + env.GITHUB_REPOSITORY),
+            commitHash: env.GITHUB_SHA, jobId: env.GITHUB_JOB, runId: env.GITHUB_RUN_ID,
+            contractHash: env.WASM_HASH, relativePath: env.CONTRACT_PATH, packageName: env.PACKAGE}' |
+            curl --fail-with-body --max-time 15 -H 'Content-Type: application/json' \
+              --data-binary @- https://api.stellar.expert/explorer/public/contract-validation/match

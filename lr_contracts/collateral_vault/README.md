@@ -52,7 +52,7 @@ for the model in full.
 ## Test
 
 ```sh
-cargo test
+cargo test --locked
 ```
 
 Tests live in `src/test.rs` (kept out of `lib.rs`) and run against a mock
@@ -60,17 +60,16 @@ SEP-40 feed, so the refusals are exercised rather than described:
 release-while-open, seize-without-recorded-default, stale feed, out-of-band
 quote, under-collateralization, and admin auth on every exit.
 
-(The lockfile pins the transitive `ed25519-dalek` at 2.2.0 — 3.0.0 breaks
-`soroban-env-host`'s testutils. Don't `cargo update` it past 2.x until
-upstream catches up. Still required on soroban-sdk 27.)
-
 ## Build & deploy (testnet)
 
-Requires the [stellar CLI](https://developers.stellar.org/docs/tools/cli):
+Run from this contract's directory with [Stellar CLI 30](../README.md).
 
 ```sh
 rustup target add wasm32v1-none
-stellar contract build
+bash ../install-stellar-cli.sh
+export PATH="$PWD/../target/stellar-cli/bin:$PATH"
+stellar contract build --locked
+LR_CONTRACT_WASM=target/wasm32v1-none/release/collateral_vault.wasm cargo test --locked
 
 # the engine's admin identity (fund it on testnet with friendbot)
 stellar keys generate lr-admin --network testnet --fund

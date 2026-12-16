@@ -5,6 +5,8 @@
 //! cannot happen without a recorded default, a stale feed refuses to act, and
 //! an out-of-band quote refuses to act. The rest hold the edges around them.
 
+extern crate std;
+
 use super::*;
 use soroban_sdk::testutils::{Address as _, Ledger as _};
 use soroban_sdk::{contract, contractimpl, Symbol};
@@ -81,6 +83,17 @@ struct World<'a> {
 
 const MINTED: i128 = 1_000 * STROOPS_PER_XLM;
 
+// Exercise the release binary in CI and the native contract by default.
+fn register(env: &Env) -> Address {
+    match std::env::var_os("LR_CONTRACT_WASM") {
+        Some(path) => {
+            let wasm = std::fs::read(path).expect("read the contract WASM");
+            env.register(wasm.as_slice(), ())
+        }
+        None => env.register(CollateralVault, ()),
+    }
+}
+
 fn setup(env: &Env) -> World<'_> {
     env.mock_all_auths();
     env.ledger().set_timestamp(NOW);
@@ -94,7 +107,7 @@ fn setup(env: &Env) -> World<'_> {
     let feed = MockFeedClient::new(env, &env.register(MockFeed, ()));
     feed.set(&FEED_PRICE, &(NOW * 1000), &FEED_DECIMALS);
 
-    let vault = CollateralVaultClient::new(env, &env.register(CollateralVault, ()));
+    let vault = CollateralVaultClient::new(env, &register(env));
     vault.initialize(
         &admin,
         &sac.address(),

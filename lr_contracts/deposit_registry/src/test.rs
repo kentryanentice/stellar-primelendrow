@@ -1,12 +1,25 @@
 #![cfg(test)]
 
+extern crate std;
+
 use super::*;
 use soroban_sdk::{testutils::Address as _, BytesN, Env};
+
+// Exercise the release binary in CI and the native contract by default.
+fn register(env: &Env) -> Address {
+    match std::env::var_os("LR_CONTRACT_WASM") {
+        Some(path) => {
+            let wasm = std::fs::read(path).expect("read the contract WASM");
+            env.register(wasm.as_slice(), ())
+        }
+        None => env.register(DepositRegistry, ()),
+    }
+}
 
 fn setup(env: &Env) -> (DepositRegistryClient<'_>, Address) {
     env.mock_all_auths();
     let admin = Address::generate(env);
-    let contract_id = env.register(DepositRegistry, ());
+    let contract_id = register(env);
     let registry = DepositRegistryClient::new(env, &contract_id);
     registry.initialize(&admin);
     (registry, admin)
@@ -47,6 +60,30 @@ fn badge_moves_to_collateral_and_back() {
 
     registry.set_badge(&dep, &Badge::Available, &None);
     assert_eq!(registry.get_deposit(&dep).unwrap().badge, Badge::Available);
+}
+
+#[test]
+fn badge_event_keeps_the_backing_loan_field_when_cleared() {
+    use soroban_sdk::{
+        testutils::Events,
+        xdr::{ContractEventBody, ScVal},
+    };
+
+    let env = Env::default();
+    let (registry, _) = setup(&env);
+    let dep = id(&env, 1);
+    registry.record_deposit(&dep, &id(&env, 9), &100);
+    registry.set_badge(&dep, &Badge::Collateral, &Some(id(&env, 2)));
+    registry.set_badge(&dep, &Badge::Available, &None);
+
+    // Check the actual wire data independently of the SDK's event encoder.
+    let events = env.events().all();
+    let ContractEventBody::V0(event) = &events.events().last().unwrap().body;
+    let ScVal::Map(Some(fields)) = &event.data else {
+        panic!("expected a badge event data map");
+    };
+    let key = ScVal::Symbol("backing_loan".try_into().unwrap());
+    assert!(fields.iter().any(|f| f.key == key && f.val == ScVal::Void));
 }
 
 #[test]
@@ -121,7 +158,7 @@ fn writes_require_admin_auth() {
     let env = Env::default();
     env.mock_all_auths();
     let admin = Address::generate(&env);
-    let contract_id = env.register(DepositRegistry, ());
+    let contract_id = register(&env);
     let registry = DepositRegistryClient::new(&env, &contract_id);
     registry.initialize(&admin);
 
