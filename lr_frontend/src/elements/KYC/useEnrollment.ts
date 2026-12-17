@@ -6,6 +6,7 @@ import { clearKycDraft } from '../../functions/draftCleanup'
 import { fileToDataUrl } from '../../functions/KYC/image'
 import { CONNECT_CANCELLED, connectVarial, disconnectVarial, signChallenge } from '../../functions/Wallet/wallet'
 import { followPoses } from './faceCamera'
+import { watchDocument, type DocumentGuide } from './documentCamera'
 import type { Burst, Guidance, Prompt } from './faceChallenge'
 
 export type KYCStep = 1 | 2 | 3 | 4 | 5 | 6
@@ -67,6 +68,8 @@ export default function useEnrollment() {
     const [walletAddress, setWallet] = useState<string | null>(null)
     const [cameraTarget, setCamera] = useState<Camera | null>(null)
     const [guidance, setGuidance] = useState<Guidance | null>(null)
+    const [documentGuide, setDocumentGuide] = useState<DocumentGuide | null>(null)
+    const manualCapture = useRef<(() => void) | null>(null)
     const captureStarted = useRef(false)
     const activeCheck = useRef<AbortController | null>(null)
     const videoRef = useRef<HTMLVideoElement>(null)
@@ -91,6 +94,7 @@ export default function useEnrollment() {
             setStep(2)
         }
         setCamera(null)
+        setDocumentGuide(null)
         setGuidance(null)
         setCaptures([])
         setAttestation(null)
@@ -150,10 +154,28 @@ export default function useEnrollment() {
             }
         }
     })
-    const faceStopped = useEffectEvent((message: string) => {
+    const cameraStopped = useEffectEvent((message: string) => {
         closeCamera()
         toast.error(message)
     })
+    const documentReady = useEffectEvent((image: string) => {
+        setImage(image)
+        setFile('')
+        closeCamera()
+    })
+
+    useEffect(() => {
+        const video = videoRef.current
+        if (cameraTarget !== 'id' || !video) return
+        const controller = new AbortController()
+        activeCheck.current = controller
+        manualCapture.current = watchDocument(video, controller.signal, setDocumentGuide,
+            image => documentReady(image), message => cameraStopped(message))
+        return () => {
+            controller.abort()
+            manualCapture.current = null
+        }
+    }, [cameraTarget])
 
     useEffect(() => {
         const video = videoRef.current
@@ -162,7 +184,7 @@ export default function useEnrollment() {
         activeCheck.current = controller
         const { signal } = controller
         const cancel = (message: string) => {
-            if (!signal.aborted) faceStopped(message)
+            if (!signal.aborted) cameraStopped(message)
         }
         const timer = window.setTimeout(() => cancel('Face check timed out. Try again in brighter light.'), 60_000)
         document.addEventListener('visibilitychange', () => {
@@ -219,7 +241,9 @@ export default function useEnrollment() {
         const request = generation.current
         try {
             const media = await navigator.mediaDevices.getUserMedia({
-                video: { facingMode: target === 'id' ? 'environment' : 'user', width: { ideal: 1920 }, height: { ideal: 1080 } },
+                video: target === 'id'
+                    ? { facingMode: 'environment', width: { ideal: 2560 }, height: { ideal: 1440 } }
+                    : { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 } },
                 audio: false,
             })
             if (generation.current !== request || document.hidden) {
@@ -231,24 +255,6 @@ export default function useEnrollment() {
         } catch {
             if (generation.current === request) toast.error('Allow camera access and try again.')
         }
-    }
-
-    function captureId() {
-        if (cameraTarget !== 'id') return
-        const video = videoRef.current
-        if (!video || video.readyState < 2 || video.paused || !stream.current?.active || !video.videoWidth) {
-            toast.error('Wait for a live camera image and try again.')
-            return
-        }
-        const canvas = document.createElement('canvas')
-        const scale = Math.min(1, 2400 / Math.max(video.videoWidth, video.videoHeight))
-        canvas.width = Math.round(video.videoWidth * scale)
-        canvas.height = Math.round(video.videoHeight * scale)
-        const ctx = canvas.getContext('2d')
-        if (!ctx) return
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
-        setImage(canvas.toDataURL('image/jpeg', 0.92))
-        closeCamera()
     }
 
     async function handleIdFile(file?: File) {
@@ -289,7 +295,7 @@ export default function useEnrollment() {
         } finally { setBusy(null) }
     }
 
-    const maxStep: KYCStep = proof ? (walletAddress ? 5 : 4) : scan ? 3 : idImageUrl ? 2 : 1
+    const maxStep: KYCStep = proof ? 5 : scan ? 3 : idImageUrl ? 2 : 1
     function goToStep(n: KYCStep) {
         if (busy || n > maxStep || n === step) return
         const needsRescan = captureStarted.current || (mode !== 'signed' && captures.length === 3 && !proof)
@@ -316,6 +322,7 @@ export default function useEnrollment() {
 
     async function verifyFrames(frames: string[], receipt = scan?.receipt) {
         if (busy || !scan || proof || frames.length !== 3 || !idImageUrl) return
+        setStep(4)
         setBusy('verify')
         try {
             const result = await post<Proof>('verify', {
@@ -330,7 +337,8 @@ export default function useEnrollment() {
             setCaptures([])
             setAttestation(null)
         } catch (e) {
-            if (!(e instanceof Error && e.cause === 429)) resetId()
+            if (e instanceof Error && e.cause === 429) setStep(3)
+            else resetId()
             toast.error(e instanceof Error ? e.message : 'Could not verify your identity.')
         } finally { setBusy(null) }
     }
@@ -347,7 +355,7 @@ export default function useEnrollment() {
     }
 
     async function finish() {
-        if (busy || !proof || !scan || !walletAddress) return
+        if (busy || step !== 5 || !proof || !scan || !walletAddress) return
         setBusy('sign')
         try {
             const signed = await signChallenge(proof.message, walletAddress)
@@ -375,7 +383,7 @@ export default function useEnrollment() {
         step, maxStep, goToStep, busy, scan, scanIssue, proof, captures, mode, activated, importSignedCapture,
         canContinue: !busy && step < maxStep, advance: () => goToStep((step + 1) as KYCStep),
         back: () => goToStep((step - 1) as KYCStep), finish, scanId, compareFaces: () => verifyFrames(captures),
-        cameraTarget, videoRef, openCamera, closeCamera, captureId, guidance,
+        cameraTarget, videoRef, openCamera, closeCamera, captureId: () => manualCapture.current?.(), documentGuide, guidance,
         idImageUrl, idFileName, idSource: idFileName ? 'upload' : 'camera', handleIdFile, resetId,
         walletAddress, walletConnecting: busy === 'wallet', connectWallet,
         disconnectWallet: () => { setWallet(null); void disconnectVarial() },

@@ -1,44 +1,61 @@
-import { IdCard, Scan, Camera, Wallet, ListCheck, Check, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Check, ShieldCheck, X } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import type { KYCState } from './types'
-import type { KYCStep } from './useEnrollment'
 
-const STEPS: { key: KYCStep; label: string; icon: LucideIcon }[] = [
-    { key: 1, label: 'ID upload', icon: IdCard },
-    { key: 2, label: 'ID scan', icon: Scan },
-    { key: 3, label: 'Face check', icon: Camera },
-    { key: 4, label: 'Wallet', icon: Wallet },
-    { key: 5, label: 'Review', icon: ListCheck },
-]
+const steps = ['Upload ID', 'Scan ID', 'Liveness', 'Face match', 'Wallet']
+type Props = Pick<KYCState, 'step' | 'maxStep' | 'goToStep' | 'busy' | 'back' | 'mode'>
 
-type StepperProps = Pick<KYCState, 'step' | 'maxStep' | 'goToStep'>
-
-export default function Stepper({ step, maxStep, goToStep }: StepperProps) {
+export function VerificationHeader({ step, back, busy }: Pick<Props, 'step' | 'back' | 'busy'>) {
+    const logo = <img src='/pictures/primelendrow.webp' width='32' height='26' alt='' />
     return (
-        <aside className='kyc-stepper'>
-            <div className='kyc-stepper-line' />
-            <div className='kyc-stepper-list'>
-                {STEPS.map(s => {
-                    const isDone = s.key < step
-                    const isActive = s.key === step
-                    const clickable = s.key <= maxStep
-                    const Icon = s.icon
-                    return (
-                        <button
-                            key={s.key}
-                            type='button'
-                            aria-label={s.label}
-                            aria-current={isActive ? 'step' : undefined}
-                            disabled={!clickable}
-                            onClick={() => goToStep(s.key)}
-                            className={`kyc-step${isActive ? ' is-active' : ''}${isDone ? ' is-done' : ''}`}
-                        >
-                            <span className='kyc-step-circle'>
-                                {isDone ? <Check /> : <Icon />}
-                            </span>
-                            <span className='kyc-step-text kyc-step-label'>{s.label}</span>
-                        </button>
-                    )
-                })}
+        <header className='kyc-header'>
+            <Link className='kyc-brand' to='/dashboard' aria-label='PrimeLendRow dashboard'>
+                {logo}<span>Prime<b>LendRow</b></span>
+            </Link>
+            <Link className='kyc-btn-ghost kyc-exit' to='/dashboard'>Exit</Link>
+            <div className='kyc-mobile-heading'>
+                {step === 1
+                    ? <Link to='/dashboard' aria-label='Exit'><X size={22} /></Link>
+                    : <button type='button' aria-label='Back' disabled={!!busy} onClick={back}><ArrowLeft size={22} /></button>}
+                <div>
+                    <h1>Verify your identity</h1>
+                    <span>{step} of 5 · {steps[step - 1]}</span>
+                </div>
+                {logo}
+            </div>
+            <div className='kyc-progress' aria-hidden='true'>
+                {steps.map((name, i) => <i key={name} className={i + 1 === step ? 'is-active' : i < step ? 'is-done' : ''} />)}
+            </div>
+        </header>
+    )
+}
+
+export default function Stepper({ step, maxStep, goToStep, busy, mode }: Props) {
+    return (
+        <aside className='kyc-stepper' aria-label='Verification steps'>
+            <div className='kyc-stepper-panel'>
+                <h1>Verify your identity</h1>
+                <ol className='kyc-stepper-list'>
+                    {steps.map((name, index) => {
+                        const n = (index + 1) as KYCState['step']
+                        const done = n < step
+                        return (
+                            <li key={name} className={done ? 'is-done' : ''}>
+                                <button type='button' className='kyc-step' aria-current={n === step ? 'step' : undefined}
+                                    disabled={!!busy || n > maxStep} onClick={() => goToStep(n)}>
+                                    <span className='kyc-step-circle' aria-hidden='true'>{done ? <Check size={17} /> : n}</span>
+                                    {name}
+                                </button>
+                            </li>
+                        )
+                    })}
+                </ol>
+            </div>
+            <div className='kyc-privacy'>
+                <ShieldCheck size={20} aria-hidden='true' />
+                <span>{mode === 'local' ? 'These checks won’t activate your account or link a wallet.'
+                    : mode === 'service' ? 'Your ID and photos are shared with the verification provider.'
+                    : 'Your ID and photos are used for identity checks.'}</span>
             </div>
         </aside>
     )

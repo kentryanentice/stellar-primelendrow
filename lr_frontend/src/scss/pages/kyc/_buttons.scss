@@ -19,3 +19,19 @@
     @include btn-ghost(44px);
     padding: 0 22px;
 }
+
+.kyc-text-btn {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: none;
+    border: 0;
+    color: var(--plr-accent);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 8px 10px;
+    border-radius: 999px;
+
+    &:enabled:hover { background: acc(.12); }
+}

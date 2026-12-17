@@ -16,7 +16,23 @@ pub(super) struct Claims {
     pub birth: String,
 }
 
-pub(super) fn read(photo: &RgbImage, key: Option<&VerifyingKey>) -> Result<Claims, Reason> {
+pub(super) fn read(
+    photo: &RgbImage,
+    key: Option<&VerifyingKey>,
+    full_scene: Option<&RgbImage>,
+) -> Result<Claims, Reason> {
+    let candidate = payload(photo)?.ok_or(Reason::PaperQr)?;
+    // Cropping must not hide another decodable QR in the full scene.
+    if let Some(original) = full_scene
+        && let Some(other) = payload(original)?
+        && other != candidate
+    {
+        return Err(Reason::Multiple);
+    }
+    parse(&candidate, key)
+}
+
+fn payload(photo: &RgbImage) -> Result<Option<Vec<u8>>, Reason> {
     let long = photo.width().max(photo.height());
     let mut gray = if long > 1800 {
         grayscale(&resize(
@@ -50,7 +66,7 @@ pub(super) fn read(photo: &RgbImage, key: Option<&VerifyingKey>) -> Result<Claim
             candidate = Some(data.payload);
         }
     }
-    parse(candidate.as_deref().ok_or(Reason::PaperQr)?, key)
+    Ok(candidate)
 }
 
 // Parse only the observed, length-delimited PH1 COSE_Sign1 profile. Bound

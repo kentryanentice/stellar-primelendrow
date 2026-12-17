@@ -16,6 +16,10 @@ pub(super) struct Face {
 }
 
 impl Face {
+    pub(super) fn on_document(&self, frame: &super::framing::Frame) -> bool {
+        self.points.iter().all(|&point| frame.contains(point))
+    }
+
     fn overlaps(&self, other: &Self) -> bool {
         let [x, y, w, h] = self.rect;
         let [a, b, c, d] = other.rect;

@@ -3,6 +3,7 @@ mod document;
 mod ephil;
 mod face;
 mod feedback;
+mod framing;
 mod ocr;
 mod presentation;
 
@@ -47,16 +48,17 @@ fn file(root: &Path, name: &str, digest: &str) -> Result<Vec<u8>> {
 
 impl Engine {
     pub fn load(root: &Path) -> Result<Self> {
-        let env = ort::init()
-            .with_telemetry(false)
-            .build()
-            .map_err(|_| Error::Configuration)?;
-        let model = |name, hash| session(&env, &file(root, name, hash)?);
+        // Reject missing model directories before initializing the process-wide runtime.
         let dict = file(
             root,
             "en_dict.txt",
             "5662df9d2d03f0e8ca0d3b0649d6acbab904b6a14b3d3521463c71c37c668ce3",
         )?;
+        let env = ort::init()
+            .with_telemetry(false)
+            .build()
+            .map_err(|_| Error::Configuration)?;
+        let model = |name, hash| session(&env, &file(root, name, hash)?);
         let mut alphabet = vec!['\0'];
         alphabet.extend(
             std::str::from_utf8(&dict)
@@ -127,17 +129,12 @@ impl Engine {
         let first = self.read(&photo)?;
         let enhanced = self.read_pass(&photo, true)?;
         let paper = document::paper_layout(&first, &enhanced);
-        let result = document::evaluate(
-            &first,
-            &enhanced,
-            today,
-            paper.then(|| ephil::read(&photo, self.ephil_key.as_ref())),
-        );
         let small = photo.width() < 600;
-        let identity = match result {
-            Ok(id) => id,
-            Err(mut issue) => {
+        let original = self
+            .read_identity(&photo, &first, &enhanced, today, paper, None)
+            .map_err(|mut err| {
                 if small
+                    && let Error::Rejected(issue) = &mut err
                     && !matches!(
                         issue.code,
                         Reason::Expired
@@ -149,8 +146,46 @@ impl Engine {
                     issue.code = Reason::Resolution;
                     issue.message = Reason::Resolution.message();
                 }
-                return Err(Error::Rejected(issue));
+                err
+            });
+        let (identity, paper, frame) = match original {
+            Ok(id) => (id, paper, None),
+            Err(Error::Rejected(issue)) if !small && can_rectify(issue.code, paper) => {
+                let Some(frame) = framing::detect(&photo) else {
+                    return Err(Error::Rejected(issue));
+                };
+                if !frame.large_enough() {
+                    return Err(Error::Rejected(ScanIssue::new(
+                        Reason::Resolution,
+                        issue.id_type,
+                    )));
+                }
+                let Some(corrected) = frame.rectify(&photo) else {
+                    return Err(Error::Rejected(issue));
+                };
+                let normal = self.read(&corrected)?;
+                let contrast = self.read_pass(&corrected, true)?;
+                let corrected_paper = document::paper_layout(&normal, &contrast);
+                let id = self.read_identity(
+                    &corrected,
+                    &normal,
+                    &contrast,
+                    today,
+                    corrected_paper,
+                    Some(&photo),
+                )?;
+                if (paper && !corrected_paper)
+                    || !document::consistent(&first, &id, corrected_paper, today)
+                    || !document::consistent(&enhanced, &id, corrected_paper, today)
+                {
+                    return Err(Error::Rejected(ScanIssue::new(
+                        Reason::Conflict,
+                        issue.id_type,
+                    )));
+                }
+                (id, corrected_paper, Some(frame))
             }
+            Err(err) => return Err(err),
         };
         let id_type = match identity.id_type.as_str() {
             "philsys" => "philsys",
@@ -164,20 +199,60 @@ impl Engine {
                 Some(id_type),
             )));
         }
-        self.face(&photo).map_err(|err| {
-            if err == Error::Face {
-                let mut issue = ScanIssue::new(Reason::Portrait, Some(id_type));
-                issue.fields_read = vec!["Name", "ID number", "Date of birth"];
-                if identity.expiry.is_some() {
-                    issue.fields_read.push("Expiry date")
+        self.face(&photo)
+            .and_then(|face| {
+                if frame.as_ref().is_some_and(|f| !face.on_document(f)) {
+                    Err(Error::Face)
+                } else {
+                    Ok(())
                 }
-                Error::Rejected(issue)
-            } else {
-                err
-            }
-        })?;
+            })
+            .map_err(|err| {
+                if err == Error::Face {
+                    let mut issue = ScanIssue::new(Reason::Portrait, Some(id_type));
+                    issue.fields_read = vec!["Name", "ID number", "Date of birth"];
+                    if identity.expiry.is_some() {
+                        issue.fields_read.push("Expiry date")
+                    }
+                    Error::Rejected(issue)
+                } else {
+                    err
+                }
+            })?;
         Ok((identity, paper))
     }
+
+    fn read_identity(
+        &mut self,
+        photo: &RgbImage,
+        first: &[ocr::Line],
+        enhanced: &[ocr::Line],
+        today: chrono::NaiveDate,
+        paper: bool,
+        full_scene: Option<&RgbImage>,
+    ) -> Result<Identity> {
+        let claims = paper.then(|| ephil::read(photo, self.ephil_key.as_ref(), full_scene));
+        document::scan(first, enhanced, today, claims, photo.width() < 600, || {
+            self.retry_paper(photo)
+        })
+    }
+}
+
+// One additional view only. A failed signature, check digit, conflict, or
+// other substantive rejection must never become a search for a passing crop.
+fn can_rectify(reason: Reason, paper: bool) -> bool {
+    if paper {
+        return reason == Reason::PaperQr;
+    }
+    matches!(
+        reason,
+        Reason::Unrecognized
+            | Reason::Name
+            | Reason::Number
+            | Reason::BirthDate
+            | Reason::ExpiryDate
+            | Reason::PassportLines
+    )
 }
 
 fn session(env: &Environment, data: &[u8]) -> Result<Session> {
@@ -231,6 +306,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_missing_reads_are_eligible_for_perspective_correction() {
+        for reason in [
+            Reason::Multiple,
+            Reason::Conflict,
+            Reason::Expired,
+            Reason::Specimen,
+            Reason::PaperSignature,
+            Reason::PaperMismatch,
+            Reason::PassportChecks,
+            Reason::Resolution,
+            Reason::Portrait,
+        ] {
+            assert!(!can_rectify(reason, false));
+            assert!(!can_rectify(reason, true));
+        }
+        assert!(!can_rectify(Reason::Name, true));
+        assert!(can_rectify(Reason::PaperQr, true));
+        assert!(can_rectify(Reason::PassportLines, false));
+    }
+
+    #[test]
     fn refuses_header_only_and_missing_models() {
         assert!(matches!(decode(&[255, 216, 255], true), Err(Error::Image)));
         assert!(matches!(
@@ -238,6 +334,44 @@ mod tests {
             Err(Error::Configuration)
         ));
     }
+    fn check_corrected_camera_photo(engine: &mut Engine) {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
+        let labels = decode(include_bytes!("document/synthetic-labels.png"), true).unwrap();
+        // Project fictional print onto a dark tabletop. The far edge is
+        // ten percent shorter. No source image from an applicant is used.
+        let scene = RgbImage::from_fn(1920, 1200, |x, y| {
+            let t = (y as f32 - 200.) / 800.;
+            let z = 1. - 0.1 * t;
+            let u = (x as f32 - 960.) / z + 600.;
+            let v = 720. * t / z;
+            image::imageops::interpolate_bilinear(&labels, u, v).unwrap_or(image::Rgb([56; 3]))
+        });
+        let mut bytes = Cursor::new(Vec::new());
+        scene
+            .write_to(&mut bytes, image::ImageFormat::Jpeg)
+            .unwrap();
+        let input = decode(bytes.get_ref(), true).unwrap();
+        let corrected = framing::detect(&input).unwrap().rectify(&input).unwrap();
+        let normal = engine.read(&corrected).unwrap();
+        let enhanced = engine.read_pass(&corrected, true).unwrap();
+        let id = document::evaluate(&normal, &enhanced, today, None).unwrap();
+        assert_eq!(id.last_name, "EXAMPLE");
+        assert_eq!(id.dob, "1998-08-05");
+        assert_eq!(id.id_number, "1234567812345678");
+        let result = engine.scan(bytes.get_ref(), today);
+        assert!(
+            matches!(
+                result,
+                Err(Error::Rejected(ScanIssue {
+                    code: Reason::Portrait,
+                    ..
+                }))
+            ),
+            "{:?}",
+            result.err()
+        );
+    }
+
     #[test]
     #[ignore = "requires KYC_MODEL_DIR"]
     fn models() {
@@ -259,6 +393,7 @@ mod tests {
         );
         assert!(engine.read(&blank).unwrap().is_empty());
         assert!(matches!(engine.face(&blank), Err(Error::Face)));
+        check_corrected_camera_photo(&mut engine);
         let embedding = engine.encode(&RgbImage::new(112, 112)).unwrap();
         assert_eq!(embedding.len(), 128);
         let scores = engine
