@@ -268,8 +268,20 @@ impl Engine {
         self.read_pass(photo, false)
     }
     pub(super) fn read_pass(&mut self, photo: &RgbImage, enhanced: bool) -> Result<Vec<Line>> {
+        self.read_at(photo, enhanced, 960)
+    }
+
+    // A different detector grid changes the line boxes and the padding around
+    // each rectified crop. Both reads still sample the original pixels.
+    pub(super) fn retry_paper(&mut self, photo: &RgbImage) -> Result<(Vec<Line>, Vec<Line>)> {
+        let normal = self.read_at(photo, false, 832)?;
+        let enhanced = self.read_at(photo, true, 832)?;
+        Ok((normal, enhanced))
+    }
+
+    fn read_at(&mut self, photo: &RgbImage, enhanced: bool, long_side: u32) -> Result<Vec<Line>> {
         let (width, height) = photo.dimensions();
-        let scale = (960. / width.max(height) as f32).min(2.);
+        let scale = (long_side as f32 / width.max(height) as f32).min(2.);
         let size = |d: u32| ((d as f32 * scale / 32.).round() as usize).max(1) * 32;
         let (w, h) = (size(width), size(height));
         let mut detector_input = resize(photo, w as u32, h as u32, Triangle);

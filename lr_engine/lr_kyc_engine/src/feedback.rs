@@ -36,7 +36,7 @@ impl Reason {
             }
             Self::Expired => "This document has expired. Use a current, unexpired ID.",
             Self::PaperQr => {
-                "We couldn’t read the paper ePhilID QR code. Capture the full card, including the entire QR code, in even light."
+                "We couldn’t read the ePhilID QR code. Move closer, keep the camera parallel to the card and show the entire code."
             }
             Self::PaperSignature => {
                 "We couldn’t verify the signature on this printed ePhilID. Please use another ID."
@@ -66,7 +66,7 @@ impl Reason {
                 "We couldn’t confirm a single clear portrait on the ID. Use an original photo ID with the portrait fully visible."
             }
             Self::Conflict => {
-                "The document details disagree. Retake one clear photo with all four corners visible."
+                "The document details disagree. Lay one ID flat and take a sharp photo from directly above, with all four corners visible."
             }
         }
     }

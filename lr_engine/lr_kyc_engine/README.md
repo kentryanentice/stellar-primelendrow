@@ -31,6 +31,44 @@ The first command reports outcomes. The second requires extraction for all image
 
 `POST /kyc/scan` returns HTTP 422 for an unsuccessful document check. The structured response contains `code`, `id_type`, `message` and `fields_read`. Field labels indicate what was read, without returning partial identity values. Failed attempts count against the rate limit. A successful scan includes `paper_ephilid` for display, and a server receipt bound to the original image.
 
+### Camera and upload handling
+
+Use a plain, contrasting background and keep all four corners in view.
+The browser samples a small preview for focus, glare, light, motion and
+framing. After two steady frames it keeps the sharpest of the next four.
+**Capture now** takes the current frame when the outline is hard to detect.
+The preview is local. **Continue** sends the selected full photo for scanning.
+Run `npm run test:document` and `npm run test:liveness` from `lr_frontend`.
+
+The server treats uploaded and camera photos identically. Successful reads
+keep their original result. For missing fields or an unreadable paper QR,
+the server may detect four edges and try one perspective-corrected view.
+This needs an upright, roughly centered ID with visible boundaries, at
+least 600 × 300 pixels on average across opposite edges. The corrected
+image stays in memory. A readable conflicting field, extra QR, expired
+document, invalid signature or failed passport checksum stops the retry.
+The server still checks for a single portrait in the full scene. A recovered
+read also requires its facial landmarks inside the detected document.
+
+The receipt and subsequent face comparison use the same original photo.
+Camera hints are advisory. They cannot establish document authenticity,
+physical camera provenance, liveness or account eligibility.
+
+### Paper ePhilID name recovery
+
+The engine first reads the original and contrast-enhanced views at the usual
+960-pixel detector size. A successful scan stops there. If one printed name field
+is uncertain, both initial PCN readings must agree with the QR. A conflicting
+name can only trigger recovery when one reading scores below 0.90 and the
+stronger one scores at least 0.90 and matches the QR.
+
+The engine retries once with an 832-pixel detector grid. Each new view must
+locate the disputed field under its label, score at least 0.90 for that field
+and independently pass the full print-to-QR checks. Both extracted identities
+must match. The 0.90 cutoff is a conservative OCR heuristic and needs wider
+testing. The portrait check, signature policy and wallet enrollment flow still
+use the original evidence. No QR value substitutes for an unreadable printed name.
+
 ## Running local checks
 
 The backend reads `.env` at startup. It needs `DATABASE_URL` and the private migrations through `057_automated_kyc.sql`. Use the full frontend for `/verification`. A deployment needs all seven checksum-verified files mounted read-only at `KYC_MODEL_DIR`. The container excludes `target`.

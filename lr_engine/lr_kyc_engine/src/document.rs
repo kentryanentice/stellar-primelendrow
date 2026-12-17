@@ -1,3 +1,4 @@
+mod paper;
 #[cfg(test)]
 mod tests;
 use super::ocr::Line;
@@ -119,7 +120,7 @@ fn field_label(s: &str, field: Field) -> bool {
     }
 }
 
-fn below(lines: &[Line], field: Field) -> Result<Option<&str>, Reason> {
+fn below(lines: &[Line], field: Field) -> Result<Option<&Line>, Reason> {
     let mut anchors = lines
         .iter()
         .filter(|l| field_label(&compact(&l.text), field));
@@ -161,7 +162,7 @@ fn below(lines: &[Line], field: Field) -> Result<Option<&str>, Reason> {
     {
         return Ok(None);
     }
-    Ok(Some(best.text.trim()))
+    Ok(Some(best))
 }
 
 fn date(s: &str) -> Option<String> {
@@ -221,18 +222,23 @@ struct Fields {
     expiry: Option<String>,
 }
 
+fn printed_pcn(lines: &[Line]) -> Result<Option<String>, Reason> {
+    let mut numbers = lines
+        .iter()
+        .filter(|l| l.confidence >= FIELD_MIN)
+        .filter_map(|l| number(&l.text, true));
+    let number = numbers.next();
+    if numbers.next().is_some() {
+        return Err(Reason::Conflict);
+    }
+    Ok(number)
+}
+
 fn card(lines: &[Line], national: bool) -> Result<Fields, Reason> {
-    let field = |key| below(lines, key);
+    let field = |key| below(lines, key).map(|line| line.map(|l| l.text.trim()));
     let birth = field(Field::Birth)?.and_then(date);
     if national {
-        let mut numbers = lines
-            .iter()
-            .filter(|l| l.confidence >= FIELD_MIN)
-            .filter_map(|l| number(&l.text, true));
-        let number = numbers.next();
-        if numbers.next().is_some() {
-            return Err(Reason::Conflict);
-        }
+        let number = printed_pcn(lines)?;
         let name = match (
             field(Field::Last)?,
             field(Field::Given)?,
@@ -348,30 +354,97 @@ impl Fields {
     }
 }
 
+fn pcn_label(lines: &[Line]) -> bool {
+    lines.iter().any(|l| {
+        let s = compact(&l.text);
+        s.starts_with("PCN") && s.bytes().filter(u8::is_ascii_digit).count() >= 8
+    })
+}
+
 pub(super) fn paper_layout(first: &[Line], second: &[Line]) -> bool {
-    (kind(first) == Ok(PCN) || kind(second) == Ok(PCN))
-        && first.iter().chain(second).any(|l| {
-            let s = compact(&l.text);
-            s.starts_with("PCN") && s.bytes().filter(u8::is_ascii_digit).count() >= 8
+    (kind(first) == Ok(PCN) || kind(second) == Ok(PCN)) && (pcn_label(first) || pcn_label(second))
+}
+
+// A perspective correction may recover missing fields, but must not replace
+// readable evidence in either full-scene pass or remove the paper QR requirement.
+pub(super) fn consistent(lines: &[Line], id: &Identity, paper: bool, today: NaiveDate) -> bool {
+    match kind(lines) {
+        Ok(found) if found == id.id_type => (),
+        Err(Reason::Unrecognized) => (),
+        _ => return false,
+    }
+    if !paper && pcn_label(lines) {
+        return false;
+    }
+    let national = id.id_type == PCN;
+    let fields = if id.id_type == PASSPORT {
+        passport(lines, today)
+    } else {
+        card(lines, national)
+    };
+    let Ok(fields) = fields else {
+        return false;
+    };
+    if national {
+        for (field, expected) in [
+            (Field::Last, &id.last_name),
+            (Field::Given, &id.first_name),
+            (Field::Middle, &id.middle_name),
+        ] {
+            match below(lines, field) {
+                Ok(None) => (),
+                Ok(Some(line)) if paper::same_name(&line.text, expected) => (),
+                _ => return false,
+            }
+        }
+    }
+    fields.number.is_none_or(|n| n == id.id_number)
+        && fields.birth.is_none_or(|d| d == id.dob)
+        && fields.expiry.is_none_or(|d| Some(&d) == id.expiry.as_ref())
+        && fields.name.is_none_or(|(last, first, middle)| {
+            last == id.last_name
+                && first == id.first_name
+                && (middle.is_empty() || middle == id.middle_name)
         })
 }
 
 impl Fields {
-    fn check_paper(&mut self, qr: crate::ephil::Claims) -> Result<(), Reason> {
+    fn check_paper(&mut self, qr: &crate::ephil::Claims) -> Result<(), Reason> {
         let Some((last, first, middle)) = &self.name else {
             return Err(Reason::Name);
         };
-        let same = |a: &str, b: &str| a.split_whitespace().eq(b.split_whitespace());
-        if !same(&qr.last, last)
-            || !same(&qr.first, first)
-            || !same(&qr.middle, middle)
+        if !paper::same_name(&qr.last, last)
+            || !paper::same_name(&qr.first, first)
+            || !paper::same_name(&qr.middle, middle)
             || self.number.as_ref() != Some(&qr.number)
             || self.birth.as_ref().is_some_and(|dob| dob != &qr.birth)
         {
             return Err(Reason::PaperMismatch);
         }
-        self.birth = Some(qr.birth);
+        self.birth = Some(qr.birth.clone());
         Ok(())
+    }
+}
+
+/// Keep the first result for every successful scan. Only a full-sized
+/// paper ID with a readable QR can trigger additional OCR.
+pub(super) fn scan(
+    first: &[Line],
+    second: &[Line],
+    today: NaiveDate,
+    claims: Option<Result<crate::ephil::Claims, Reason>>,
+    small: bool,
+    retry: impl FnOnce() -> crate::Result<(Vec<Line>, Vec<Line>)>,
+) -> crate::Result<Identity> {
+    let qr = claims
+        .as_ref()
+        .map(|c| c.as_ref().map_err(|&reason| reason));
+    match (evaluate(first, second, today, qr), qr) {
+        (Ok(id), _) => Ok(id),
+        (Err(issue), Some(Ok(qr))) if !small => {
+            paper::retry(first, second, today, qr, issue, retry)
+        }
+        (Err(issue), _) => Err(crate::Error::Rejected(issue)),
     }
 }
 
@@ -379,10 +452,10 @@ pub(super) fn evaluate(
     first: &[Line],
     second: &[Line],
     today: NaiveDate,
-    paper: Option<Result<crate::ephil::Claims, Reason>>,
+    paper: Option<Result<&crate::ephil::Claims, Reason>>,
 ) -> Result<Identity, ScanIssue> {
     let mut feedback = ScanIssue::new(Reason::Unrecognized, None);
-    let attempt = || -> Result<Identity, Reason> {
+    let mut attempt = || -> Result<Identity, Reason> {
         let classify = |lines: &[Line]| match kind(lines) {
             Ok(k) => Ok(Some(k)),
             Err(Reason::Unrecognized) => Ok(None),

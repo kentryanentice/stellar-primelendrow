@@ -1,79 +1,104 @@
 @use '../../core/palette' as *;
 
-/* ---------------- stepper ---------------- */
 .kyc-stepper {
-    width: 174px;
-    flex-shrink: 0;
-    position: relative;
+    position: sticky;
+    top: 100px;
+    display: grid;
+    gap: 16px;
 }
 
-.kyc-stepper-line {
-    position: absolute;
-    left: 25px;
-    top: 20px;
-    bottom: 20px;
-    width: 1px;
-    background: stroke(.2);
+.kyc-stepper-panel {
+    @include card(22px);
+
+    h1 {
+        margin: 0 0 18px;
+        font-size: 22px;
+        font-weight: 600;
+        line-height: 28px;
+        letter-spacing: -.01em;
+        color: var(--plr-text);
+    }
 }
 
 .kyc-stepper-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    position: relative;
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    li { position: relative; }
+    li:not(:last-child)::after {
+        content: '';
+        position: absolute;
+        left: 27px;
+        top: 47px;
+        width: 2px;
+        height: 10px;
+        border-radius: 2px;
+        background: stroke(.16);
+    }
+    li.is-done::after { background: ok(.5); }
+}
+
+.kyc-step-circle {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 1px solid stroke(.24);
+    background: ink(.4);
+    color: var(--plr-muted);
+    font-size: 13px;
+    font-weight: 700;
 }
 
 .kyc-step {
     display: flex;
     align-items: center;
     gap: 14px;
-    padding: 10px 6px;
+    width: 100%;
+    padding: 10px 12px;
     border: 0;
+    border-radius: 14px;
     background: transparent;
-    font-family: inherit;
-    cursor: pointer;
+    color: var(--plr-text-2);
+    font-size: 14px;
+    line-height: 19px;
+    font-weight: 600;
     text-align: left;
+    cursor: pointer;
+    transition: background-color .22s ease;
 
     &:disabled { cursor: default; }
-}
-
-.kyc-step-circle {
-    width: 40px;
-    height: 40px;
-    border-radius: 50%;
-    flex-shrink: 0;
-    display: grid;
-    place-items: center;
-    border: 1px solid stroke(.22);
-    background: glass(.5);
-    -webkit-backdrop-filter: blur(10px);
-    backdrop-filter: blur(10px);
-    color: var(--plr-faint);
-    z-index: 1;
-    transition: background-color .2s ease, border-color .2s ease, color .2s ease;
-
-    svg { width: 20px; height: 20px; }
-
-    .kyc-step.is-active & {
-        background: var(--plr-primary);
-        border-color: transparent;
-        color: var(--plr-on-primary);
-        box-shadow: 0 8px 20px -6px var(--plr-primary-glow);
+    &:enabled:hover { background-color: acc(.1); }
+    &[aria-current] {
+        color: var(--plr-text);
+        background: acc(.12);
+        box-shadow: inset 0 0 0 1px stroke(.2);
+        .kyc-step-circle {
+            border-color: transparent;
+            background: var(--plr-primary);
+            color: var(--plr-on-primary);
+            box-shadow: 0 0 0 4px acc(.2);
+        }
     }
-
-    .kyc-step.is-done & {
-        background: ok(.14);
+    .is-done & .kyc-step-circle {
         border-color: ok(.45);
-        color: var(--plr-ok);
+        color: var(--auth-success);
+        background: ok(.14);
     }
 }
 
-.kyc-step-label {
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--plr-faint);
-    white-space: nowrap;
-
-    .kyc-step.is-active & { color: var(--plr-text-hi); }
-    .kyc-step.is-done & { color: var(--plr-text-2); }
+.kyc-privacy {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--plr-text-2);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 18px;
+    svg { color: var(--auth-success); flex-shrink: 0; }
+    @media (min-width: 1181px) { @include card(16px 18px); }
 }

@@ -1,41 +1,90 @@
-/* ---------------- responsive ---------------- */
-@media (max-width: 880px) {
-    .kyc { padding: 35px 20px 60px; }
-    .kyc-layout { flex-direction: column; gap: 28px; }
+@use '../../core/palette' as *;
 
-    // A vertical, labeled list doesn't fit a narrow column — collapse to a
-    // single row of icon-only circles (no label/sub text) so all five steps
-    // always fit on one line instead of wrapping into a ragged grid.
-    .kyc-stepper { width: 100%; }
-    // Same connector, rotated: the base rule is vertical (left:25px;
-    // top/bottom:20px; width:2px) for the stacked desktop list. Here five
-    // equal flex:1 steps mean the first/last circles sit at exactly 10%/90%
-    // of the row's width, so the line can span between them without
-    // depending on the container's actual pixel width.
-    .kyc-stepper-line {
-        left: 10%;
-        right: 10%;
-        top: 26px;
-        bottom: auto;
-        width: auto;
-        height: 2px;
-    }
+@media (max-width: 1180px) {
+    .kyc-layout { grid-template-columns: minmax(0, 1fr); }
+    .kyc-stepper { display: contents; }
     .kyc-stepper-list {
-        flex-direction: row;
-        flex-wrap: nowrap;
-        justify-content: space-between;
-        gap: 6px;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        li::after { display: none; }
     }
-    .kyc-step {
-        flex: 1;
-        flex-direction: column;
-        justify-content: center;
-        gap: 0;
-        padding: 6px 2px;
-    }
-    .kyc-step-text { display: none; }
+    .kyc-privacy { grid-row: 3; }
+    .kyc-step { gap: 8px; padding-inline: 8px; }
+}
 
-    .kyc-dropzone-grid { grid-template-columns: 1fr; }
-    .kyc-form-grid { grid-template-columns: 1fr; }
-    .kyc-preview-row { flex-direction: column; align-items: flex-start; }
+@media (max-width: 900px) {
+    .kyc-scan, .kyc-live { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+    .kyc-comparison { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .kyc-comparison-result { grid-column: 1 / -1; order: 3; }
+}
+
+@media (max-width: 768px) {
+    .kyc-brand, .kyc-header .kyc-exit, .kyc-stepper-panel, .kyc-step-count,
+    .kyc-actions .kyc-btn-ghost, .kyc-desktop-prompt { display: none; }
+
+    .kyc-header {
+        height: auto;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 8px;
+        padding: calc(8px + env(safe-area-inset-top)) 12px 10px;
+    }
+
+    .kyc-mobile-heading {
+        display: grid;
+        grid-template-columns: 44px minmax(0, 1fr) 44px;
+        align-items: center;
+        gap: 8px;
+        text-align: center;
+        h1 { font-size: 16px; font-weight: 700; line-height: 21px; margin: 0; color: var(--plr-text); }
+        span { font-size: 12px; line-height: 16px; color: var(--plr-muted); }
+        img { justify-self: center; }
+        a, button {
+            display: grid;
+            place-items: center;
+            height: 44px;
+            border-radius: 50%;
+            color: var(--plr-text);
+            border: 0;
+            background: transparent;
+            cursor: pointer;
+        }
+    }
+    .kyc-progress {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 5px;
+        padding: 0 4px;
+        i { height: 4px; border-radius: 999px; background: stroke(.16); }
+        .is-active { background: var(--plr-accent); }
+        .is-done { background: var(--auth-success); }
+    }
+    .kyc-layout { width: calc(100% - 32px); padding: 16px 0 calc(92px + env(safe-area-inset-bottom)); gap: 16px; }
+    .kyc-main { min-height: 0; gap: 16px; }
+    .kyc-head { padding: 4px 2px 2px; align-items: center; }
+    .kyc-step-title { font-size: 24px; line-height: 30px; }
+    .kyc-card { @include card(16px); gap: 14px; }
+    .kyc-privacy { grid-row: 2; }
+    .kyc-mobile-prompt { display: inline; }
+    .kyc-dropzone {
+        min-height: 220px;
+        padding: 18px;
+        &.is-file { min-height: 0; gap: 14px; }
+        .kyc-preview-thumb { width: 45%; height: auto; aspect-ratio: 1.57; }
+    }
+
+    .kyc-actions {
+        position: fixed;
+        z-index: 25;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        gap: 10px;
+        background: glass(.92);
+        padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+        backdrop-filter: blur(18px) saturate(140%);
+        .kyc-btn-primary { width: 100%; min-width: 0; height: 48px; }
+    }
+    .kyc-camera-actions { flex-wrap: wrap; justify-content: center; }
+    .kyc-camera-actions button { padding-inline: 14px; }
+    .kyc-review-row { gap: 12px; span:last-child { text-align: right; } }
 }

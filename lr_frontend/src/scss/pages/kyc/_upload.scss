@@ -1,38 +1,84 @@
-/* ---------------- dropzones ---------------- */
-.kyc-dropzone-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 20px;
-}
+@use '../../core/palette' as *;
 
 .kyc-dropzone {
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 12px;
-    padding: 36px 20px;
-    border: 1.5px dashed rgba(var(--plr-stroke-rgb), calc(.3 * var(--plr-stroke-k)));
-    border-radius: 14px;
-    cursor: pointer;
-    background: transparent;
-    text-align: center;
-    color: inherit;
-    font-family: var(--font-family);
-    transition: border-color .15s ease, background .15s ease;
-
-    &:hover { border-color: var(--auth-primary); background: rgba(var(--auth-primary-rgb), .06); }
-
-    svg { width: 30px; height: 30px; color: var(--color-accent-400); }
-}
-
-.kyc-dropzone-title {
-    font-size: 14px;
-    font-weight: 600;
+    gap: 8px;
+    min-height: 300px;
+    padding: 20px;
+    border: 1.5px dashed acc(.42);
+    border-radius: 16px;
+    background: ink(.22);
     color: var(--plr-text);
+    transition: border-color .22s ease, background-color .22s ease;
+
+    &:not(.is-file):hover { border-color: acc(.8); background-color: acc(.1); }
+    &.is-file {
+        flex-direction: row;
+        justify-content: flex-start;
+        gap: 18px;
+        border: 1px solid ok(.42);
+        background: ok(.06);
+        img { object-fit: contain; }
+        .kyc-text-btn { margin-left: -10px; }
+    }
+    .kyc-text-btn { position: relative; }
 }
 
-.kyc-dropzone-sub {
-    font-size: 12.5px;
-    color: var(--plr-muted);
+.kyc-browse {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    color: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 22px;
+    cursor: pointer;
+
+    &::after { content: ''; position: absolute; inset: 0; border-radius: 16px; }
+}
+
+.kyc-upload-icon {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    margin-bottom: 4px;
+    border-radius: 14px;
+    background: acc(.14);
+    color: var(--plr-accent);
+}
+
+.kyc-mobile-prompt { display: none; }
+.kyc-upload-note { font-size: 13px; margin: 6px 0 0; }
+.kyc-dropzone-sub { font-size: 12px; font-weight: 500; line-height: 17px; color: var(--plr-muted); }
+.kyc-ready { display: flex; align-items: center; gap: 6px; color: var(--auth-success); font-size: 13px; font-weight: 600; }
+
+.kyc-accepted {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+
+    strong { @include label; }
+    div { display: flex; flex-wrap: wrap; gap: 8px; }
+    span {
+        display: inline-flex;
+        align-items: center;
+        height: 30px;
+        padding: 0 12px;
+        border-radius: 999px;
+        border: 1px solid stroke(.18);
+        background: ink(.24);
+        font-size: 13px;
+        font-weight: 600;
+        white-space: nowrap;
+    }
 }

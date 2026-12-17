@@ -51,6 +51,7 @@ function RoutesProvider() {
                                 <Route path='/auth' element={<> <SEOProvider {...seoConfigTypes} /> <Auth /> </>} />
                                 <Route path='/records' element={<> <SEOProvider {...seoConfigTypes} /> <Suspense fallback={<div className='loader' />}><Records /></Suspense> </>} />
                                 <Route path='/records/:loanId' element={<> <SEOProvider {...seoConfigTypes} /> <Suspense fallback={<div className='loader' />}><Records /></Suspense> </>} />
+                                <Route path='/verification' element={<> <SEOProvider {...seoConfigTypes} /> <Suspense fallback={<div className='loader' />}><KYC /></Suspense> </>} />
                                 <Route element={<AppShellLayout />}>
                                     <Route path='/dashboard' element={<> <SEOProvider {...seoConfigTypes} /> <Dashboard /> </>} />
                                     <Route path='/lending' element={<> <SEOProvider {...seoConfigTypes} /> <Suspense fallback={<div className='loader' />}><Lending /></Suspense> </>} />
@@ -58,7 +59,6 @@ function RoutesProvider() {
                                     <Route path='/pay' element={<> <SEOProvider {...seoConfigTypes} /> <Suspense fallback={<div className='loader' />}><Pay /></Suspense> </>} />
                                     <Route path='/settings' element={<> <SEOProvider {...seoConfigTypes} /> <Settings /> </>} />
                                     <Route path='/admin' element={<> <SEOProvider {...seoConfigTypes} /> <Admin /> </>} />
-                                    <Route path='/verification' element={<> <SEOProvider {...seoConfigTypes} /> <Suspense fallback={<div className='loader' />}><KYC /></Suspense> </>} />
                                 </Route>
                                 <Route path='*' element={<Navigate to='/auth' replace />} />
                             </Routes>

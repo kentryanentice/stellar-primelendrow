@@ -1,5 +1,46 @@
 # Local document scan checks
 
+## Camera simulations, 17 December 2026
+
+An offline Chromium canvas stream rendered four previously supplied files at
+different scales. The camera code selected and encoded a frame, then the
+local Rust models read the JPEG. Each successful extraction was compared
+against every identity field from that file's direct scan.
+
+| Input | Matched | Rejected |
+| --- | ---: | --- |
+| Newer paper ePhilID, seven straight views including portrait framing | 6 | 1 unreadable QR on a 645 × 432 card |
+| Same paper ePhilID, four perspective views | 2 | 2 inconsistent reads |
+| Earlier paper ePhilID, passport, digital National ID at two resolutions each | 6 | 0 |
+
+Of these 17 views, 11 auto-captured and 6 used manual capture to test
+submissions despite a framing prompt. Ten automatic and four manual
+captures matched. The previous single-frame path matched four of the
+seven straight views. In a separate stress test, two tilted images drawn
+as individual one-pixel strips both failed, one during text detection
+and one with conflicting reads.
+
+These repeated images do not measure accuracy on physical phones or across
+applicants. Test with consented camera photos across devices, backgrounds,
+lighting, laminate reflections and worn documents before setting release
+criteria. The simulation had no valid unexpired license for a positive test.
+
+## Paper ePhilID follow-up, 17 December 2026
+
+The original 960-pixel OCR passes disagreed on a newly supplied paper
+ePhilID surname. Both passes at 832 pixels matched the printed names and
+PCN to the decoded QR. The updated scanner extracted this document and the
+earlier paper ePhilID. The earlier passport and digital National ID still
+agreed with the earlier paper ID on their shared fields.
+
+The five earlier negative inputs and 25 synthetic text sheets still failed
+the document scan. These 34 checks reuse previous inputs. Only the new
+paper ePhilID was added. They cover extraction and portrait detection.
+Issuer authenticity, the live holder and population-wide accuracy remain
+unverified by this test. No personal images or extracted values are fixtures.
+
+## Original baseline
+
 Run on 16 December 2026 with the Rust engine and the checksum-pinned ONNX models. The 42 inputs were used during development. These checks do not measure a production acceptance rate, fraud detection, or the issuer’s decision. Private images, extracted values and downloaded samples are excluded from the source tree.
 
 ## Eight supplied inputs

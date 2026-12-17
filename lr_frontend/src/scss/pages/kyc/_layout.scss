@@ -1,76 +1,107 @@
 @use '../../core/palette' as *;
 
-// sits inside the app shell, so the shell's hex backdrop shows through
 .kyc {
     position: relative;
+    isolation: isolate;
     min-height: 100vh;
-    padding: 32px 48px 80px;
     color: var(--plr-text-2);
+    font-family: var(--font-family);
+    background: var(--plr-page);
+
+    &::before { @include backdrop; z-index: -1; }
+    &:not(.kyc-flow) { padding: 32px 24px 80px; }
+    button, a { font-family: inherit; }
+    :focus-visible { outline: 2px solid var(--plr-accent); outline-offset: 3px; }
 }
 
-.kyc-wrap {
-    max-width: 1180px;
-    margin: 0 auto;
+.kyc-wrap { max-width: 1180px; margin: 0 auto; }
+.kyc-title { color: var(--plr-text); font-size: 32px; font-weight: 500; }
+.kyc-lede { font-size: 15px; line-height: 22px; color: var(--plr-muted); }
+
+.kyc-header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    height: 72px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 32px;
+    background: glass(.5);
+    border-bottom: 1px solid edge(.16);
+    backdrop-filter: blur(18px) saturate(140%);
+
+    a { text-decoration: none; }
+    .kyc-exit { height: 40px; padding: 0 18px; font-size: 14px; }
 }
 
-.kyc-title {
-    margin: 0 0 6px;
-    font-family: var(--auth-font-display);
-    font-size: 32px;
-    line-height: 40px;
-    font-weight: 500;
+.kyc-brand {
+    display: flex;
+    gap: 10px;
+    align-items: center;
     color: var(--plr-text);
+    font-size: 16px;
+    font-weight: 500;
+    b { font-weight: inherit; color: var(--plr-accent); }
 }
 
-.kyc-lede {
-    margin: 0;
-    font-size: 15px;
-    line-height: 22px;
-    color: var(--plr-muted);
-}
+.kyc-mobile-heading, .kyc-progress { display: none; }
 
 .kyc-layout {
-    margin-top: 28px;
-    display: flex;
-    gap: 48px;
-    align-items: flex-start;
+    display: grid;
+    grid-template-columns: 324px minmax(0, 1fr);
+    max-width: 1240px;
+    width: calc(100% - 80px);
+    margin: 0 auto;
+    padding: 28px 0 64px;
+    align-items: start;
+    gap: 20px;
 }
 
-/* ---------------- main content ---------------- */
 .kyc-main {
-    flex: 1;
+    display: flex;
+    flex-direction: column;
     min-width: 0;
+    min-height: 600px;
+}
+
+@media (min-width: 769px) {
+    .kyc-main { @include card(0); }
+}
+
+.kyc-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 26px 28px 0;
 }
 
 .kyc-step-count {
     @include eyebrow;
-    display: flex;
-    justify-content: space-between;
-    margin: 0 0 10px;
+    display: block;
+    margin-bottom: 8px;
 }
 
-.kyc-time-left {
-    font-variant-numeric: tabular-nums;
-    color: var(--plr-text-2);
-}
+.kyc-time-left { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 .kyc-step-title {
-    margin: 0 0 18px;
-    font-family: var(--auth-font-display);
-    font-size: 24px;
-    font-weight: 500;
+    margin: 0;
+    font-size: 26px;
+    font-weight: 600;
+    line-height: 32px;
     color: var(--plr-text);
-}
-
-.kyc-step-subtitle {
-    margin: -10px 0 18px;
-    font-size: 14px;
-    color: var(--plr-muted);
-    max-width: 520px;
+    letter-spacing: -.01em;
 }
 
 .kyc-card {
-    @include card(28px, 18px);
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 22px;
+    padding: 24px 28px 28px;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .kyc-actions {
@@ -78,5 +109,7 @@
     justify-content: flex-end;
     align-items: center;
     gap: 12px;
-    margin-top: 24px;
+    padding: 16px 28px;
+    border-top: 1px solid stroke(.12);
+    .kyc-btn-primary { min-width: 176px; }
 }

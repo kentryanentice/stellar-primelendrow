@@ -10,7 +10,7 @@ interface AppShellProps {
 // responsive rail/hidden behavior below that width lives in _sidebar.scss
 const TABLET_QUERY = '(max-width: 768px)'
 
-/** Sidebar + collapse state shared by every page behind the sidebar (dashboard, verification, …). */
+/** Sidebar and collapse state shared by the dashboard and account pages. */
 function AppShell({ children }: AppShellProps) {
     const [collapsed, setCollapsed] = useState(() =>
         typeof window !== 'undefined' && window.matchMedia(TABLET_QUERY).matches

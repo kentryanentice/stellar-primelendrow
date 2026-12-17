@@ -19,6 +19,48 @@ fn today() -> NaiveDate {
 }
 
 #[test]
+fn correction_requires_agreement_with_readable_original_fields() {
+    let mut rows = lines(&[
+        "PHILIPPINE IDENTIFICATION CARD",
+        "1234-5678-1234-5678",
+        "LAST NAME",
+        "EXAMPLE",
+        "GIVEN NAMES",
+        "TEST",
+        "DATE OF BIRTH",
+        "MARCH 10, 1990",
+    ]);
+    let id = parse(&rows, today()).unwrap();
+    assert!(consistent(&rows[..4], &id, false, today()));
+    rows[3].text = "OTHER".into();
+    assert!(!consistent(&rows[..4], &id, false, today()));
+    assert!(!consistent(
+        &lines(&["DRIVER'S LICENSE"]),
+        &id,
+        false,
+        today()
+    ));
+    assert!(!consistent(
+        &lines(&["PCN: 1234-5678-1234-5678"]),
+        &id,
+        false,
+        today()
+    ));
+    assert!(!consistent(
+        &lines(&["1234-5678-9999-8888"]),
+        &id,
+        true,
+        today()
+    ));
+    assert!(!consistent(
+        &lines(&["DATE OF BIRTH", "MARCH 10, 1991"]),
+        &id,
+        true,
+        today()
+    ));
+}
+
+#[test]
 fn philsys_reads_labeled_fields_and_rejects_ambiguity() {
     let mut rows = lines(&[
         "PHILIPPINE IDENTIFICATION CARD",
@@ -96,9 +138,8 @@ fn reason(result: Result<Identity, ScanIssue>) -> Reason {
     result.err().expect("scan should have failed").code
 }
 
-#[test]
-fn paper_id_requires_matching_print_and_qr() {
-    let mut page = lines(&[
+fn paper_page() -> Vec<Line> {
+    lines(&[
         "PHILIPPINE IDENTIFICATION",
         "PCN: 1234-5678-1234-5678",
         "APELYIDO/LAST NAME",
@@ -107,17 +148,26 @@ fn paper_id_requires_matching_print_and_qr() {
         "TEST",
         "MIDDLE NAME",
         "SAMPLE",
-    ]);
-    let qr = || crate::ephil::Claims {
+    ])
+}
+
+fn qr() -> crate::ephil::Claims {
+    crate::ephil::Claims {
         first: "TEST".into(),
         last: "EXAMPLE".into(),
         middle: "SAMPLE".into(),
         birth: "1998-08-05".into(),
         number: "1234567812345678".into(),
-    };
-    let read = |page: &[Line], qr| evaluate(page, &[], today(), Some(qr));
+    }
+}
+
+#[test]
+fn paper_id_requires_matching_print_and_qr() {
+    let mut page = paper_page();
+    let read = |page: &[Line], claims| evaluate(page, &[], today(), Some(claims));
     assert!(paper_layout(&page, &[]));
-    assert_eq!(read(&page, Ok(qr())).unwrap().dob, "1998-08-05");
+    let claims = qr();
+    assert_eq!(read(&page, Ok(&claims)).unwrap().dob, "1998-08-05");
     assert_eq!(reason(read(&page, Err(Reason::PaperQr))), Reason::PaperQr);
     for index in [1, 3, 5, 7] {
         let old = page[index].text.clone();
@@ -127,7 +177,7 @@ fn paper_id_requires_matching_print_and_qr() {
             "DIFFERENT"
         }
         .into();
-        assert_eq!(reason(read(&page, Ok(qr()))), Reason::PaperMismatch);
+        assert_eq!(reason(read(&page, Ok(&claims))), Reason::PaperMismatch);
         page[index].text = old;
     }
     page.extend(
@@ -138,7 +188,121 @@ fn paper_id_requires_matching_print_and_qr() {
                 l
             }),
     );
-    assert_eq!(reason(read(&page, Ok(qr()))), Reason::PaperMismatch);
+    assert_eq!(reason(read(&page, Ok(&claims))), Reason::PaperMismatch);
+}
+
+fn no_retry() -> crate::Result<(Vec<Line>, Vec<Line>)> {
+    panic!("the scanner should have made a final decision")
+}
+
+fn weak_name(index: usize) -> Vec<Line> {
+    let mut page = paper_page();
+    page[index].text = "MISREAD".into();
+    page[index].confidence = 0.88;
+    page
+}
+
+#[test]
+fn paper_recovers_one_weak_or_unreadable_name_with_two_confirmations() {
+    let good = paper_page();
+    let accepted = scan(&good, &good, today(), Some(Ok(qr())), false, no_retry).unwrap();
+    for index in [3, 5, 7] {
+        let weak = weak_name(index);
+        assert_eq!(
+            reason(evaluate(&weak, &good, today(), Some(Ok(&qr())))),
+            Reason::Conflict
+        );
+        for (first, second) in [(&weak, &good), (&good, &weak)] {
+            let result = scan(first, second, today(), Some(Ok(qr())), false, || {
+                Ok((paper_page(), paper_page()))
+            })
+            .unwrap();
+            assert!(result == accepted);
+        }
+    }
+    let mut faint = paper_page();
+    faint[5].confidence = 0.71;
+    let result = scan(&faint, &faint, today(), Some(Ok(qr())), false, || {
+        Ok((paper_page(), paper_page()))
+    })
+    .unwrap();
+    assert!(result == accepted);
+}
+
+#[test]
+fn paper_does_not_retry_hard_failures_or_ambiguous_evidence() {
+    let good = paper_page();
+    let weak = weak_name(3);
+    let reject = |first: &[Line], second: &[Line], claims, small| {
+        assert!(matches!(
+            scan(first, second, today(), claims, small, no_retry),
+            Err(crate::Error::Rejected(_))
+        ));
+    };
+    reject(&weak, &good, None, false);
+    reject(&weak, &good, Some(Err(Reason::PaperSignature)), false);
+    reject(&weak, &good, Some(Err(Reason::PaperQr)), false);
+    reject(&weak, &good, Some(Ok(qr())), true);
+    reject(&weak, &weak, Some(Ok(qr())), false);
+    reject(&weak, &weak_name(5), Some(Ok(qr())), false);
+    let mut strong = weak_name(3);
+    strong[3].confidence = 0.99;
+    reject(&strong, &good, Some(Ok(qr())), false);
+    let mut wrong_number = weak_name(3);
+    wrong_number[1].text = "PCN: 1234-5678-1234-5679".into();
+    reject(&wrong_number, &good, Some(Ok(qr())), false);
+    let mut duplicate = weak_name(3);
+    duplicate.push(lines(&["PCN: 1234-5678-1234-5678"]).remove(0));
+    reject(&duplicate, &good, Some(Ok(qr())), false);
+    let mut wrong_birth = weak_name(3);
+    let mut dates = lines(&["DATE OF BIRTH", "1999/01/01"]);
+    for line in &mut dates {
+        line.y += 220;
+    }
+    wrong_birth.extend(dates);
+    reject(&wrong_birth, &good, Some(Ok(qr())), false);
+    let mut ambiguous = weak_name(3);
+    ambiguous.push(lines(&["APELYIDO/LAST NAME"]).remove(0));
+    reject(&ambiguous, &good, Some(Ok(qr())), false);
+    let mut specimen = weak_name(3);
+    specimen.push(lines(&["SPECIMEN"]).remove(0));
+    reject(&specimen, &good, Some(Ok(qr())), false);
+}
+
+#[test]
+fn paper_rechecks_both_complete_reads_without_guessing_or_leaking_values() {
+    let retry = |other| {
+        scan(
+            &weak_name(3),
+            &paper_page(),
+            today(),
+            Some(Ok(qr())),
+            false,
+            || Ok((paper_page(), other)),
+        )
+        .err()
+        .expect("both confirmations are mandatory")
+    };
+    let mut weak = paper_page();
+    weak[3].confidence = 0.85;
+    let crate::Error::Rejected(issue) = retry(weak) else {
+        panic!()
+    };
+    assert!(issue.message.contains("last name"));
+    assert!(!issue.message.contains("EXAMPLE"));
+    for index in [1, 3, 5, 7] {
+        let mut other = paper_page();
+        other[index].text = if index == 1 {
+            "PCN: 1234-5678-1234-5679"
+        } else {
+            "DIFFERENT"
+        }
+        .into();
+        assert!(matches!(retry(other), crate::Error::Rejected(_)));
+    }
+    let mut incomplete = paper_page();
+    incomplete.remove(5);
+    assert!(matches!(retry(incomplete), crate::Error::Rejected(_)));
 }
 
 #[test]

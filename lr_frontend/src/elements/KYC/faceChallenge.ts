@@ -1,5 +1,5 @@
 export type Pose = 'left' | 'right' | 'front'
-export type Guidance = { pose: Pose, hint: string, holding: boolean }
+export type Guidance = { pose: Pose, hint: string, holding: boolean, completed?: Pose[] }
 export type Face = {
     x: number, y: number, w: number, h: number, score: number,
     eyeX: number, eyeY: number, noseX: number, noseY: number, otherX: number, otherY: number

@@ -89,7 +89,7 @@ export async function followPoses(
         const result = check(last, faces, () => preview.canvas.toDataURL('image/jpeg', 0.90))
         if (result?.frames) {
             history.push(pose)
-            update({ pose, holding: true, hint: 'Checking…' })
+            update({ pose, holding: true, hint: 'Checking…', completed: history.slice(0, -1) })
             const next = await send(receipt, result.frames)
             signal.throwIfAborted()
             if (!validNext(history, receipt, next)) throw new Error('Invalid verification response')
@@ -98,11 +98,11 @@ export async function followPoses(
             if (next.prompt === null) return { photos, receipt }
             pose = next.prompt
             check = createMovement(pose, result.end)
-            update({ pose, holding: false, hint: 'Move slowly' })
+            update({ pose, holding: false, hint: 'Move slowly', completed: [...history] })
             previous = ''
         } else if (result?.guidance) {
             const key = result.guidance.pose + result.guidance.hint
-            if (previous !== key) update(result.guidance)
+            if (previous !== key) update({ ...result.guidance, completed: [...history] })
             previous = key
         }
     }
