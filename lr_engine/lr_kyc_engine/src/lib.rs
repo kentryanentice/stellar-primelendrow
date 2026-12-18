@@ -22,6 +22,9 @@ pub enum Error {
     Document,
     Rejected(ScanIssue),
     Face,
+    NoFace,
+    FaceMismatch,
+    FaceInconsistent,
     Motion,
     Presentation,
 }
@@ -224,7 +227,7 @@ impl Engine {
                 }
             })
             .map_err(|err| {
-                if err == Error::Face {
+                if matches!(err, Error::Face | Error::NoFace) {
                     let mut issue = ScanIssue::new(Reason::Portrait, Some(id_type));
                     issue.fields_read = vec!["Name", "ID number", "Date of birth"];
                     if identity.expiry.is_some() {
@@ -405,10 +408,10 @@ mod tests {
         let frames = std::array::from_fn(|_| bytes.get_ref().clone());
         assert_eq!(
             engine.check_movement(&mut Motion::default(), Pose::Front, &frames, 0.4),
-            Err(Error::Face)
+            Err(Error::NoFace)
         );
         assert!(engine.read(&blank).unwrap().is_empty());
-        assert!(matches!(engine.face(&blank), Err(Error::Face)));
+        assert!(matches!(engine.face(&blank), Err(Error::NoFace)));
         check_corrected_camera_photo(&mut engine);
         document::tests::check_field_recovery(&mut engine);
         let embedding = engine.encode(&RgbImage::new(112, 112)).unwrap();

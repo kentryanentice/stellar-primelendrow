@@ -12,7 +12,7 @@ import type { Burst, Guidance, Prompt } from './faceChallenge'
 
 export type KYCStep = 1 | 2 | 3 | 4 | 5 | 6
 type Camera = 'id' | 'selfie'
-type Mode = 'local' | 'signed' | 'service'
+type Mode = 'local' | 'signed' | 'service' | 'testnet'
 type Attestation = { payload: string, signature: string }
 type Scan = {
     paper_ephilid: boolean
@@ -68,6 +68,7 @@ export default function useEnrollment() {
     const [activated, setActivated] = useState(false)
     const [pending, setPending] = useState(false)
     const [canRenew, setCanRenew] = useState(false)
+    const [renewing, setRenewing] = useState(false)
     const [busy, setBusy] = useState<'upload' | 'scan' | 'verify' | 'wallet' | 'sign' | 'submit' | null>(null)
     const [idImageUrl, setImage] = useState<string | null>(null)
     const [idFileName, setFile] = useState('')
@@ -129,12 +130,13 @@ export default function useEnrollment() {
             readStatus(request.signal)
                 .then(({ verification_mode: value, registry }) => {
                     if (!request.signal.aborted) {
-                        setCanRenew(!!registry && (value === 'signed' || value === 'service'))
+                        setCanRenew(!!registry && (value === 'signed' || value === 'service' || value === 'testnet'))
+                        setRenewing((registry?.revision ?? 0) > 0)
                         if (registry?.pending) {
                             setPending(true)
                             setStep(6)
                         }
-                        setMode(value === 'local' || value === 'service' || value === 'signed' ? value : 'unavailable')
+                        setMode(value === 'local' || value === 'service' || value === 'signed' || value === 'testnet' ? value : 'unavailable')
                     }
                 })
                 .catch(() => { if (!request.signal.aborted) setMode('unavailable') })
@@ -261,6 +263,9 @@ export default function useEnrollment() {
             body: JSON.stringify(data), signal,
         })
         if (!res.ok) {
+            if (path === 'submit' && res.status === 503) {
+                throw new Error('Registration is temporarily unavailable. Try signing again before the timer expires.', { cause: 503 })
+            }
             if (res.status === 429 && (path === 'verify' || path === 'capture')) throw new Error('Verification is busy. Please try again shortly.', { cause: 429 })
             const message = await res.text()
             if (path === 'scan' && res.status === 422) {
@@ -422,13 +427,13 @@ export default function useEnrollment() {
             resetId()
             setStep(6)
         } catch (e) {
-            resetId()
+            if (!(e instanceof Error && e.cause === 503)) resetId()
             toast.error(e instanceof Error ? e.message : 'Could not link your wallet. Check your status in Settings.')
         } finally { setBusy(null) }
     }
 
     return {
-        step, maxStep, goToStep, busy, scan, scanIssue, proof, captures, mode, activated, pending, canRenew, importSignedCapture,
+        step, maxStep, goToStep, busy, scan, scanIssue, proof, captures, mode, activated, pending, canRenew, renewing, importSignedCapture,
         canContinue: !busy && step < maxStep, advance: () => goToStep((step + 1) as KYCStep),
         back: () => goToStep((step - 1) as KYCStep), finish, scanId, compareFaces: () => verifyFrames(captures),
         cameraTarget, videoRef, openCamera, closeCamera, captureId: () => manualCapture.current?.(), documentGuide, guidance,

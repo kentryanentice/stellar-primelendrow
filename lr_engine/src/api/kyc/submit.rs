@@ -55,6 +55,16 @@ pub(super) async fn complete(
     p: SubmitInput,
     mode: Mode,
 ) -> Result<(StatusCode, Json<SubmitResult>), E> {
+    complete_with(pool, headers, p, mode, registry::launch()).await
+}
+
+pub(super) async fn complete_with(
+    pool: &PgPool,
+    headers: &HeaderMap,
+    p: SubmitInput,
+    mode: Mode,
+    launch: impl Future<Output = Result<(), E>>,
+) -> Result<(StatusCode, Json<SubmitResult>), E> {
     let user = require_user(pool, headers).await?;
     let key = parse_address(&p.wallet_address).map_err(|_| INVALID)?;
     if mode == Mode::Local {
@@ -95,7 +105,8 @@ pub(super) async fn complete(
     .map_err(db)?
     .ok_or(EXPIRED)?;
     let now = Utc::now().timestamp();
-    let proof: Proof = sqlx::query_as(
+    let session = binding(headers)?;
+    let proof: Option<Proof> = sqlx::query_as(
         "UPDATE public.kyc_attempts SET state='spent'
         WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND state='verified' AND expires_at>$4
         AND verifier=$5 AND policy_until>=expires_at AND registry_contract IS NOT NULL AND document_index IS NOT NULL
@@ -104,13 +115,26 @@ pub(super) async fn complete(
     )
     .bind(p.attempt)
     .bind(user)
-    .bind(binding(headers)?)
+    .bind(&session)
     .bind(now)
-    .bind(mode.trusted().ok_or(INVALID)?)
+    .bind(mode.enrollment().ok_or(INVALID)?)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(db)?
-    .ok_or(EXPIRED)?;
+    .map_err(db)?;
+    let Some(proof) = proof else {
+        tx.rollback().await.map_err(db)?;
+        super::testnet::closed_session(pool, p.attempt, user, &session, &session, "submit").await;
+        return Err(EXPIRED);
+    };
+    // A new API revision can receive an attempt from an older instance.
+    // Never sign for a retired registry or a weaker verification policy.
+    if let Some(active) = super::scan::enrollment_policy()
+        && (proof.registry_contract != active.contract
+            || proof.face_threshold < active.threshold
+            || proof.policy_until > now + active.ttl)
+    {
+        return Err(EXPIRED);
+    }
     let message = wallet_message(
         p.attempt,
         proof.wallet_nonce,
@@ -119,10 +143,13 @@ pub(super) async fn complete(
     );
     if verify_stellar_signature(&key, &message, &p.wallet_signature).is_err() {
         tx.commit().await.map_err(db)?;
+        super::testnet::record(pool, p.attempt, "submit", "WALLET_SIGNATURE_INVALID").await;
         return Err(INVALID);
     }
 
+    let pinned = proof.registry_contract.clone();
     registry::enqueue(&mut tx, user, p.attempt, &p.wallet_address, proof, now).await?;
+    registry::handoff(&mut tx, &pinned, launch).await?;
     tx.commit().await.map_err(db)?;
     Ok((
         StatusCode::ACCEPTED,

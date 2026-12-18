@@ -86,10 +86,9 @@ pub async fn status(
     };
     snapshot.commit().await.map_err(super::shared::db)?;
     let verification_mode = super::scan::mode();
-    let enrollment_available = matches!(
-        verification_mode,
-        Some(super::evidence::Mode::Service | super::evidence::Mode::Signed)
-    );
+    let enrollment_available = verification_mode
+        .and_then(super::evidence::Mode::enrollment)
+        .is_some();
     Ok(Json(match row {
         None => KycStatusResponse {
             verification_mode,

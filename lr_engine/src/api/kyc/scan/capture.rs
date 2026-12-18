@@ -134,6 +134,24 @@ fn capture_binding(session: &[u8], token: &str) -> [u8; 32] {
         .into()
 }
 
+pub(super) async fn publish_scan(
+    pool: &PgPool,
+    id: Uuid,
+    session: &[u8],
+    token: &str,
+    kind: &str,
+) -> Result<(), E> {
+    if testnet_threshold().is_some() {
+        sqlx::query("UPDATE public.kyc_attempts SET doc_type=$2 WHERE id=$1 AND state='scanning'")
+            .bind(id)
+            .bind(kind)
+            .execute(pool)
+            .await
+            .map_err(db)?;
+    }
+    publish(pool, id, session, token, true).await
+}
+
 // Only the owner of a just-scanned or just-claimed attempt can publish.
 // A new scan spends the old attempt, even while inference is running.
 pub(in crate::api::kyc) async fn publish(
@@ -161,6 +179,7 @@ pub(in crate::api::kyc) async fn publish(
     Ok(())
 }
 
+#[cfg(test)]
 pub(in crate::api::kyc) async fn claim(
     pool: &PgPool,
     id: Uuid,
@@ -168,23 +187,38 @@ pub(in crate::api::kyc) async fn claim(
     session: &[u8],
     token: &str,
 ) -> Result<bool, E> {
+    claim_for(pool, id, user, session, token, "capture").await
+}
+
+pub(super) async fn claim_for(
+    pool: &PgPool,
+    id: Uuid,
+    user: Uuid,
+    session: &[u8],
+    token: &str,
+    stage: &'static str,
+) -> Result<bool, E> {
     if token.is_empty() || token.len() > 8192 {
         return Err(INVALID);
     }
-    sqlx::query_scalar(
+    let binding = capture_binding(session, token);
+    let claimed = sqlx::query_scalar(
         "UPDATE public.kyc_attempts SET state='checking', session_hash=$4
         WHERE id=$1 AND user_id=$2 AND session_hash=$3 AND state='capture'
         AND expires_at>$5 AND wallet_nonce IS NULL RETURNING turn_left",
     )
     .bind(id)
     .bind(user)
-    .bind(capture_binding(session, token).as_slice())
+    .bind(binding.as_slice())
     .bind(session)
     .bind(Utc::now().timestamp())
     .fetch_optional(pool)
     .await
-    .map_err(db)?
-    .ok_or(EXPIRED)
+    .map_err(db)?;
+    if claimed.is_none() {
+        testnet::closed_session(pool, id, user, session, &binding, stage).await;
+    }
+    claimed.ok_or(EXPIRED)
 }
 
 pub async fn capture(
@@ -201,8 +235,8 @@ pub async fn capture(
     let session = binding(&headers)?;
     let id = input.attempt;
     let received = Utc::now().timestamp_millis();
-    let left = claim(&pool, id, user, &session, &input.receipt).await?;
-    let next = run(worker, move |engine| {
+    let left = claim_for(&pool, id, user, &session, &input.receipt, "capture").await?;
+    let next = run(&pool, id, "capture", worker, move |engine| {
         let mut receipt = Receipt::open(&input.receipt, id, mode)?;
         let progress = &mut receipt.progress;
         let prompt = progress.prompt(left).ok_or(INVALID)?;
@@ -210,17 +244,15 @@ pub async fn capture(
         let mut frames = [const { Vec::new() }; 5];
         for (out, frame) in frames.iter_mut().zip(input.frames) {
             if frame.len() > 512 * 1024 {
-                return Err(INVALID);
+                return Err(INVALID.into());
             }
             let (bytes, kind, _) = decode_image(&frame).map_err(|_| INVALID)?;
             if kind != "jpg" {
-                return Err(INVALID);
+                return Err(INVALID.into());
             }
             *out = bytes;
         }
-        engine
-            .check_movement(&mut progress.motion, prompt, &frames, runtime.threshold)
-            .map_err(failure)?;
+        engine.check_movement(&mut progress.motion, prompt, &frames, runtime.threshold)?;
         progress.advance(&frames[4], rand::random(), Utc::now().timestamp_millis())?;
         let prompt = progress.prompt(left);
         Ok(Next {
@@ -239,7 +271,7 @@ mod tests {
 
     #[test]
     fn only_the_exact_completed_sequence_can_be_verified() {
-        for mode in [Mode::Local, Mode::Service] {
+        for mode in [Mode::Local, Mode::Service, Mode::Testnet] {
             for left in [true, false] {
                 for extra in [true, false] {
                     let mut p = Progress::start(mode, 0);
@@ -297,6 +329,7 @@ mod tests {
         let parsed = Receipt::open(&token, id, Mode::Local).unwrap();
         assert_eq!(parsed.progress.stage, Stage::Align);
         assert!(Receipt::open(&token, id, Mode::Service).is_err());
+        assert!(Receipt::open(&token, id, Mode::Testnet).is_err());
         assert!(Receipt::open(&token, Uuid::new_v4(), Mode::Local).is_err());
         let mut altered = hex::decode(token).unwrap();
         altered[50] ^= 1;

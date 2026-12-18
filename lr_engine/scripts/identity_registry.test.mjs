@@ -1,8 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
+import * as sdk from '@stellar/stellar-sdk'
 import { processJob, invocation } from './identity_registry.mjs'
-const sdk = createRequire(new URL('../../lr_frontend/package.json', import.meta.url))('@stellar/stellar-sdk')
 const key = sdk.Keypair.random()
 const pinned = sdk.StrKey.encodeContract(Buffer.alloc(32, 2))
 const at = 1800000000

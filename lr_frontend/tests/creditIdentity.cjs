@@ -8,6 +8,7 @@ const dist = path.resolve(process.argv[2])
 const origin = 'https://identity.invalid'
 const marker = 'fictional-document-82944'
 const publicHash = 'f'.repeat(64)
+const registryContract = 'CAPR6HY7D4PR6HY7D4PR6HY7D4PR6HY7D4PR6HY7D4PR6HY7D4PR77LP'
 const image = Buffer.from('synthetic-' + marker)
 const data = 'data:image/png;base64,' + image.toString('base64')
 
@@ -65,9 +66,10 @@ async function run() {
                 const registry = confirmed || mode === 'pending' ? {
                     pending: mode === 'pending', current: mode === 'confirmed', last_failed: false,
                     revision: confirmed ? 1 : 0, member_hash: confirmed ? publicHash : null,
+                    contract_id: confirmed ? registryContract : null,
                     tx_hash: confirmed ? 'c'.repeat(64) : null, expires_at: confirmed ? 1900000000 : null,
                 } : null
-                return ok({ verification_mode: 'service', enrollment_available: true,
+                return ok({ verification_mode: mode === 'expired' ? 'testnet' : 'service', enrollment_available: true,
                     status: confirmed ? 'approved' : registry ? 'registering' : 'none', registry })
             }
             if (key === '/kyc/scan') {
@@ -99,19 +101,29 @@ async function run() {
         mode = 'pending'
         await open()
         await page.getByText('Confirming your credit identity').waitFor()
+        assert.equal(await page.getByText('View credit identity').count(), 0)
         const before = sessions
         mode = 'confirmed'
         await page.getByText('Identity verified', { exact: true }).waitFor()
         await page.waitForTimeout(200)
         assert.ok(sessions > before)
         await checkStorage(page)
+        await page.getByRole('button', { name: 'View credit identity' }).click()
+        await page.getByText(publicHash).waitFor()
+        assert.equal(new URL(page.url()).pathname, '/settings')
+        assert.equal(await page.getByRole('link', { name: 'View confirmation on Stellar Testnet' }).getAttribute('href'),
+            'https://stellar.expert/explorer/testnet/tx/' + 'c'.repeat(64))
+        assert.equal(await page.getByRole('link', { name: 'View registry contract' }).getAttribute('href'),
+            'https://lab.stellar.org/r/testnet/contract/' + registryContract)
         mode = 'expired'
         await page.goto(origin + '/settings', { waitUntil: 'domcontentloaded' })
         await page.getByText(publicHash).waitFor()
         assert.equal(await page.locator('.settings-role-chip').textContent(), 'Member')
         await page.locator('.settings-hero-avatar-badge[aria-label="Verification required"]').waitFor()
         await page.getByRole('button', { name: 'Renew verification' }).click()
+        await page.getByText('Verify your ID again').waitFor()
         await page.locator('.kyc-browse').waitFor()
+        await page.getByText(/Testnet only.*without contacting the issuer/).waitFor({ state: 'visible' })
         assert.deepEqual(errors, [])
         console.log('Passed abandonment, rejection, simulated confirmation, session refresh, renewal, and browser storage checks')
     } finally {

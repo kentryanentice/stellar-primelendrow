@@ -84,18 +84,41 @@ LR_CONTRACT_WASM=target/wasm32v1-none/release/credit_identity_registry.wasm carg
 
 ## Deploy to Testnet
 
-Use a funded Testnet alias and verify the service address before deployment.
-The constructor sets it in the deployment transaction.
+From the repository root, use the project's Stellar CLI. The `primelendrow`
+alias pays for deployment. Use a separate, funded Testnet account named
+`lr-identity` for the worker so it never needs the vault administrator's key.
+The constructor sets this authority during deployment. There is no later
+`initialize` or change-admin step.
 
 ```sh
-stellar contract deploy \
-  --wasm target/wasm32v1-none/release/credit_identity_registry.wasm \
-  --source lr-admin --network testnet \
-  -- --admin "$(stellar keys address lr-admin)"
+export PATH="$PWD/lr_contracts/target/stellar-cli/bin:$PATH"
+cd lr_contracts/credit_identity_registry
+stellar keys address primelendrow
+stellar contract build --locked
+
+# Only when creating a new disposable Testnet signing account.
+umask 077
+stellar keys generate lr-identity --network testnet --fund
+stellar keys address lr-identity
 ```
 
-Pin the returned contract ID in the service and downstream contracts. Check
-`get_admin()` against the intended service account. Monitor the contract and
+Check both public addresses first. The next command submits the deployment.
+Keep the resulting C-address as `CREDIT_IDENTITY_CONTRACT_ID`. If a later
+check fails, inspect that address before retrying a deployment.
+
+```sh
+CREDIT_IDENTITY_CONTRACT_ID="$(stellar contract deploy \
+  --wasm target/wasm32v1-none/release/credit_identity_registry.wasm \
+  --source primelendrow --network testnet \
+  -- --admin "$(stellar keys address lr-identity)")"
+printf '%s\n' "$CREDIT_IDENTITY_CONTRACT_ID"
+stellar contract invoke --id "$CREDIT_IDENTITY_CONTRACT_ID" --network testnet \
+  --source primelendrow --send=no -- get_admin
+```
+
+The result must equal `stellar keys address lr-identity`. Pin the contract ID in
+the [API and worker](../../lr_engine/scripts/CREDIT_IDENTITY.md#configuration-and-rollout).
+For CLI details see the [Stellar CLI manual](https://developers.stellar.org/docs/tools/cli/stellar-cli). Monitor the contract and
 [persistent storage TTL](https://developers.stellar.org/docs/build/guides/storage/use-persistent)
 and restore archived entries when necessary.
 

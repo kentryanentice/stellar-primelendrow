@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 pub(super) enum Verifier {
     Local,
+    Testnet,
     Signed(VerifyingKey),
     Service(Service),
 }
@@ -33,13 +34,15 @@ pub(super) struct Attestation {
 #[serde(rename_all = "snake_case")]
 pub(super) enum Mode {
     Local,
+    Testnet,
     Signed,
     Service,
 }
 
 impl Mode {
-    pub(super) fn trusted(self) -> Option<&'static str> {
+    pub(super) fn enrollment(self) -> Option<&'static str> {
         match self {
+            Self::Testnet => Some("testnet"),
             Self::Signed => Some("signed"),
             Self::Service => Some("service"),
             Self::Local => None,
@@ -49,13 +52,16 @@ impl Mode {
     pub(super) fn challenge(self, left: bool) -> lr_kyc_engine::Challenge {
         match self {
             Self::Signed => lr_kyc_engine::Challenge::Signed { turn_left: left },
-            Self::Local | Self::Service => lr_kyc_engine::Challenge::Browser { left_first: left },
+            Self::Local | Self::Testnet | Self::Service => {
+                lr_kyc_engine::Challenge::Browser { left_first: left }
+            }
         }
     }
 }
 
 pub(super) enum Outcome {
     Checked,
+    Testnet,
     Authenticated { subject: String },
 }
 
@@ -105,6 +111,9 @@ impl Decision {
 
 impl Verifier {
     pub(super) fn configured() -> Result<Self, &'static str> {
+        if super::testnet::enabled()? {
+            return Ok(Self::Testnet);
+        }
         let get = |key| match env::var(key) {
             Ok(s) => Ok(Some(s)),
             Err(env::VarError::NotPresent) => Ok(None),
@@ -164,6 +173,7 @@ impl Verifier {
     pub(super) fn mode(&self) -> Mode {
         match self {
             Self::Local => Mode::Local,
+            Self::Testnet => Mode::Testnet,
             Self::Signed(_) => Mode::Signed,
             Self::Service(_) => Mode::Service,
         }
@@ -180,6 +190,7 @@ impl Verifier {
     ) -> Result<Outcome, E> {
         let subject = match (self, attestation) {
             (Self::Local, None) => return Ok(Outcome::Checked),
+            (Self::Testnet, None) => return Ok(Outcome::Testnet),
             (Self::Signed(key), Some(proof)) => {
                 let digest = capture_digest(left, document, frames);
                 proof.verify(key)?.accept(id, &digest, identity)?

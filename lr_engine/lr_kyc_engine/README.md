@@ -102,7 +102,7 @@ use the original evidence. No QR value substitutes for an unreadable printed nam
 
 For trusted enrollment, apply private migration `058_credit_identity.sql` and follow the [Testnet worker guide](../scripts/CREDIT_IDENTITY.md). The following settings cover local checks.
 
-The backend reads `.env` at startup. It needs `DATABASE_URL` and the private migrations through `057_automated_kyc.sql`. Use the full frontend for `/verification`. A deployment needs all seven checksum-verified files mounted read-only at `KYC_MODEL_DIR`. The container excludes `target`.
+The backend reads `.env` at startup. It needs `DATABASE_URL` and the private migrations through `057_automated_kyc.sql`. Use the full frontend for `/verification`. The [API image](../scripts/CREDIT_IDENTITY.md#cloud-run-images) fetches all seven checksum-verified files in a clean build stage and packages them under `/app/target/kyc-models`. The local `target` directory stays outside the build context.
 
 | Server setting | Purpose |
 | --- | --- |
@@ -112,7 +112,7 @@ The backend reads `.env` at startup. It needs `DATABASE_URL` and the private mig
 | `KYC_EPHILID_PUBLIC_KEY` | Optional 32-byte Ed25519 issuer public key in hex for printed ePhilID PH1 signatures. An invalid setting disables KYC. |
 | `KYC_FACE_THRESHOLD` | SFace cosine threshold, at least 0.363 and below 1. There is no default. Calibrate with consented, representative positive and negative pairs before use. |
 
-Leave `KYC_VERIFIER_URL`, `KYC_VERIFIER_TOKEN` and `KYC_ATTESTATION_PUBLIC_KEY` unset for local tests. The first command below checks the schema, settings and model loader without starting the server or background jobs. The second starts the application.
+Leave `KYC_TESTNET_ENROLLMENT`, `KYC_VERIFIER_URL`, `KYC_VERIFIER_TOKEN` and `KYC_ATTESTATION_PUBLIC_KEY` unset for local tests. The first command below checks the schema, settings and model loader without starting the server or background jobs. The second starts the application.
 
 ```sh
 SQLX_OFFLINE=true cargo run --locked --bin lr_engine -- kyc-check
@@ -124,6 +124,7 @@ SQLX_OFFLINE=true cargo run --locked --bin lr_engine
 | Mode | Checks and result |
 | --- | --- |
 | `local` | The Rust server checks the ID layout, dates, face match, head motion, two anti-spoofing models per frame and a one-time test wallet signature. It sends no evidence to another verifier. The account stays pending. No wallet link or approval is stored. |
+| `testnet` | [Isolated Sprint 2 demo](../scripts/CREDIT_IDENTITY.md#self-hosted-testnet-demo). Requires explicit opt-in and a dedicated database and registry. Server checks and wallet proof can queue registration. Confirmation activates only the Testnet account. Renewals require the same document. No external verifier is contacted. |
 | `signed` | The server additionally verifies signed evidence from a trusted capture and identity system locally. A separate wallet signature can then queue registration. Activation waits for Testnet confirmation. |
 | `service` | The server sends evidence to the explicitly configured HTTPS verifier after local checks pass. A successful decision allows the enrollment signature. |
 
@@ -142,7 +143,7 @@ The browser samples the unmirrored camera while each prompt is active. It sends 
 
 Deploy both applications together. Local capture uses migration 057. Automated issuance and renewal also need migration 058. During capture, the attempt’s session hash commits to the session and the current receipt. A successful claim restores the original binding before issuing another prompt or wallet challenge. Old receipts cannot continue across the upgrade.
 
-Receipt replay protection is shared across workers through PostgreSQL. The extra 15-minute check for identical decoded images is an in-memory cache per engine. It expires entries on subsequent use and resets on restart. It does not identify people across accounts. Neither sampled motion nor a face match establishes that the browser is using a genuine camera. See [NIST guidance on injected media](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/). Passport chip authentication and driver’s license issuer checks require independent evidence. Local checks alone keep the account pending.
+Receipt replay protection is shared across workers through PostgreSQL. The extra 15-minute check for identical decoded images is an in-memory cache per engine. It expires entries on subsequent use and resets on restart. It does not identify people across accounts. Neither sampled motion nor a face match establishes that the browser is using a genuine camera. See [NIST guidance on injected media](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/). Passport chip authentication and driver’s license issuer checks require independent evidence. Default local mode keeps the account pending. The isolated demo accepts the residual risk of injected media for Testnet only.
 
 ## Signed evidence
 

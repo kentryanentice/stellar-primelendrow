@@ -70,10 +70,10 @@ async fn scanned(pool: &PgPool, user: Uuid, h: &HeaderMap, doc: &[u8]) -> (Uuid,
         .await
         .unwrap();
     let token = Receipt {
-        mode: Mode::Service,
+        mode: mode().unwrap(),
         attempt: id,
         image_hash: Sha256::digest(doc).into(),
-        progress: capture::Progress::start(Mode::Service, now.timestamp_millis() - 1000),
+        progress: capture::Progress::start(mode().unwrap(), now.timestamp_millis() - 1000),
         identity: Identity {
             first_name: "TEST".into(),
             last_name: "EXAMPLE".into(),
@@ -86,7 +86,7 @@ async fn scanned(pool: &PgPool, user: Uuid, h: &HeaderMap, doc: &[u8]) -> (Uuid,
     }
     .seal()
     .unwrap();
-    capture::publish(pool, id, &session, &token, true)
+    capture::publish_scan(pool, id, &session, &token, "philsys")
         .await
         .unwrap();
     (id, token)
@@ -127,15 +127,36 @@ async fn unchanged(app: &Router, pool: &PgPool, user: Uuid, h: &HeaderMap) {
 }
 
 pub(crate) async fn check_browser_inputs(api: Router) {
-    assert_eq!(
-        std::env::var("KYC_VERIFIER_URL").as_deref(),
-        Ok("https://verifier.invalid")
-    );
+    let demo = testnet::enabled().unwrap();
+    if !demo {
+        assert_eq!(
+            std::env::var("KYC_VERIFIER_URL").as_deref(),
+            Ok("https://verifier.invalid")
+        );
+    }
     let pool = PgPool::connect(&std::env::var("PLR_TEST_DATABASE_URL").unwrap())
         .await
         .unwrap();
+    testnet::check_database(&pool).await.unwrap();
+    if demo {
+        assert!(testnet::check_binding(&pool, None).await.is_err());
+        assert!(
+            testnet::check_binding(&pool, Some("different registry"))
+                .await
+                .is_err()
+        );
+    } else {
+        assert!(
+            testnet::check_binding(&pool, Some(&registry::contract().unwrap()))
+                .await
+                .is_err()
+        );
+    }
     initialize(&pool).await.unwrap();
-    assert_eq!(mode(), Some(Mode::Service));
+    assert_eq!(
+        mode(),
+        Some(if demo { Mode::Testnet } else { Mode::Service })
+    );
     let app = api
         .layer(Extension(pool.clone()))
         .layer(Extension(SupabaseStorage::new(
@@ -151,6 +172,11 @@ pub(crate) async fn check_browser_inputs(api: Router) {
     let captures = vec![&frame; 3];
 
     let (scanner, sh) = account(&pool).await;
+    let status = request(&app, &sh, "/kyc/status", None, 200).await;
+    assert_eq!(
+        status["verification_mode"],
+        if demo { "testnet" } else { "service" }
+    );
     let direct = wallet(Uuid::new_v4(), "no scan");
     let mut fabricated = direct.clone();
     fabricated["id_image"] = json!("");
@@ -162,6 +188,11 @@ pub(crate) async fn check_browser_inputs(api: Router) {
     println!("no scan: empty ID and selfie with fabricated scores -> 422, wallet only -> 409");
     for (case, body, code) in [
         ("missing ID", json!({}), 422),
+        (
+            "client policy",
+            json!({"id_image":image,"verification_mode":"testnet"}),
+            422,
+        ),
         (
             "client identity",
             json!({"id_image":image, "identity":{"first_name":"TEST"}}),
@@ -268,8 +299,12 @@ pub(crate) async fn check_browser_inputs(api: Router) {
         capture::claim(&pool, id, owner, &binding(&oh).unwrap(), &receipt)
             .await
             .unwrap();
-        let trusted = Outcome::Authenticated {
-            subject: "synthetic-owner-117".into(),
+        let trusted = if demo {
+            Outcome::Testnet
+        } else {
+            Outcome::Authenticated {
+                subject: "synthetic-owner-117".into(),
+            }
         };
         let policy = RUNTIME.get().unwrap().policy.as_ref().unwrap();
         let challenge = issue_wallet_challenge(
@@ -308,6 +343,10 @@ pub(crate) async fn check_browser_inputs(api: Router) {
         ("tx_hash", json!("e".repeat(64))),
         ("activated", json!(true)),
         ("registry_pending", json!(false)),
+        ("job", json!("untrusted")),
+        ("renew", json!(true)),
+        ("expected_revision", json!(99)),
+        ("wallet_proven", json!(true)),
     ] {
         let mut altered = valid.clone();
         altered[field] = value;
@@ -344,5 +383,117 @@ pub(crate) async fn check_browser_inputs(api: Router) {
     );
     println!(
         "control: simulated trusted evidence + genuine test wallet signature -> 202 pending, replay -> 409, credit -> 403"
+    );
+
+    if demo {
+        testnet_controls(&app, &pool, owner, &oh, &doc).await;
+    }
+}
+
+// Positive decisions and the three specific engine failures below are
+// synthetic. Blank frames above actually exercise the face detector.
+async fn testnet_controls(app: &Router, pool: &PgPool, owner: Uuid, oh: &HeaderMap, doc: &[u8]) {
+    let policy = RUNTIME.get().unwrap().policy.as_ref().unwrap();
+    assert_eq!(policy.ttl, 5);
+    let confirm = async || {
+        for _ in 0..2 {
+            registry::simulated_step(pool, &policy.contract)
+                .await
+                .unwrap();
+        }
+    };
+    let current = async || {
+        sqlx::query_as::<_, (Vec<u8>, i64, i64, bool)>(
+            "SELECT member_hash,revision,expires_at,pending FROM credit_identities WHERE user_id=$1"
+        ).bind(owner).fetch_one(pool).await.unwrap()
+    };
+    confirm().await;
+    let first = current().await;
+    assert_eq!(first.1, 1);
+    assert!(!first.3);
+    let mut tx = pool.begin().await.unwrap();
+    assert!(
+        registry::current_at(&mut tx, owner, &policy.contract, first.2 - 1)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !registry::current_at(&mut tx, owner, &policy.contract, first.2)
+            .await
+            .unwrap()
+    );
+    tx.rollback().await.unwrap();
+
+    let (other, h) = account(pool).await;
+    let take = async |user, headers: &HeaderMap| {
+        let (id, token) = scanned(pool, user, headers, doc).await;
+        capture::claim(pool, id, user, &binding(headers).unwrap(), &token)
+            .await
+            .unwrap();
+        id
+    };
+    let challenge = async |id| {
+        issue_wallet_challenge(
+            pool,
+            id,
+            "0000000000000000",
+            "philsys",
+            Outcome::Testnet,
+            Some((policy, i64::MAX)),
+        )
+        .await
+    };
+    assert!(challenge(take(other, &h).await).await.is_err());
+    let (id, token) = scanned(pool, other, &h, doc).await;
+    sqlx::query("UPDATE kyc_attempts SET expires_at=0 WHERE id=$1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert!(
+        capture::claim(pool, id, other, &binding(&h).unwrap(), &token)
+            .await
+            .is_err()
+    );
+    for error in [Error::Motion, Error::Presentation] {
+        let id = take(other, &h).await;
+        let (_, worker) = reserve().unwrap();
+        let result = run::<()>(pool, id, "capture", worker, move |_| Err(error.into())).await;
+        assert_eq!(result.unwrap_err().0, 422);
+        request(app, &h, "/kyc/submit", Some(wallet(id, "unverified")), 409).await;
+    }
+    unchanged(app, pool, other, &h).await;
+
+    // Let the real short-lived test policy expire before a failed renewal.
+    let wait_ms = (first.2 * 1000 - Utc::now().timestamp_millis()).clamp(0, 5000);
+    tokio::time::sleep(std::time::Duration::from_millis(wait_ms as u64 + 20)).await;
+    assert!(Utc::now().timestamp() >= first.2);
+    let id = take(owner, oh).await;
+    let (_, worker) = reserve().unwrap();
+    let rejected = run::<()>(pool, id, "verify", worker, |_| {
+        Err(Error::FaceMismatch.into())
+    })
+    .await;
+    assert_eq!(rejected, Err(failure(Error::Face)));
+    request(app, oh, "/kyc/submit", Some(wallet(id, "unverified")), 409).await;
+    assert_eq!(current().await, first);
+
+    let id = take(owner, oh).await;
+    let proof = challenge(id).await.unwrap();
+    request(
+        app,
+        oh,
+        "/kyc/submit",
+        Some(wallet(id, &proof.message)),
+        202,
+    )
+    .await;
+    confirm().await;
+    let renewed = current().await;
+    assert_eq!(renewed.0, first.0);
+    assert_eq!(renewed.1, 2);
+    assert!(renewed.2 > first.2 && !renewed.3);
+    println!(
+        "Testnet simulation passed issuance, expired renewal, duplicate, rejected renewal and replay controls"
     );
 }

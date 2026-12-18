@@ -54,6 +54,7 @@ export default function Stepper({ step, maxStep, goToStep, busy, mode }: Props) 
             <div className='kyc-privacy'>
                 <ShieldCheck size={20} aria-hidden='true' />
                 <span>{mode === 'local' ? 'These checks won’t activate your account or link a wallet.'
+                    : mode === 'testnet' ? 'Testnet only. PrimeLendRow checks your ID and photos without contacting the issuer.'
                     : mode === 'service' ? 'Your ID and photos are shared with the verification provider.'
                     : 'Your ID and photos are used for identity checks.'}</span>
             </div>

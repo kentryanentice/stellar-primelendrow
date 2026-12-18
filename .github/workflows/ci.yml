@@ -127,6 +127,17 @@ jobs:
         with:
           workspaces: lr_engine
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: lr_engine/package-lock.json
+
+      - name: Test the isolated identity worker SDK
+        run: |
+          npm ci --omit=dev --ignore-scripts
+          npm test
+
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
         env:

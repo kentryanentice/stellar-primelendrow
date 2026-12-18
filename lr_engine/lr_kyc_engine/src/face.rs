@@ -140,7 +140,7 @@ impl Engine {
         }
         found.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
         let mut candidates = found.into_iter();
-        let best = candidates.next().ok_or(Error::Face)?;
+        let best = candidates.next().ok_or(Error::NoFace)?;
         if best.confidence < 0.9 || candidates.any(|f| !f.overlaps(&best)) {
             return Err(Error::Face);
         }
@@ -199,15 +199,25 @@ impl Engine {
             poses[i] = face.pose()?;
             self.check_presentation(&img, face.rect)?;
             let sample = self.encode(&face.align(&img)?)?;
-            let matches =
-                |a: &Vec<f32>| a.iter().zip(&sample).map(|(x, y)| x * y).sum::<f32>() >= threshold;
-            if !matches(&id) || !samples.iter().all(matches) {
-                return Err(Error::Face);
-            }
+            compare_embedding(&id, &sample, &samples, threshold)?;
             samples.push(sample);
         }
         challenge.check(poses)
     }
+}
+
+fn compare_embedding(id: &[f32], sample: &[f32], prior: &[Vec<f32>], threshold: f32) -> Result<()> {
+    let matches = |a: &[f32]| {
+        a.len() == sample.len()
+            && a.iter().zip(sample).map(|(x, y)| x * y).sum::<f32>() >= threshold
+    };
+    if !prior.iter().all(|a| matches(a)) {
+        return Err(Error::FaceInconsistent);
+    }
+    if !matches(id) {
+        return Err(Error::FaceMismatch);
+    }
+    Ok(())
 }
 
 /// Server-assigned poses in capture order. The signed app retains its v1 protocol.
@@ -257,6 +267,21 @@ impl Challenge {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compare_distinguishes_mismatch_from_inconsistent_captures() {
+        let id = [1., 0.];
+        let other = [0., 1.];
+        assert_eq!(compare_embedding(&id, &id, &[], 0.5), Ok(()));
+        assert_eq!(
+            compare_embedding(&id, &other, &[], 0.5),
+            Err(Error::FaceMismatch)
+        );
+        assert_eq!(
+            compare_embedding(&id, &id, &[other.to_vec()], 0.5),
+            Err(Error::FaceInconsistent)
+        );
+    }
+
     #[test]
     fn browser_requires_both_assigned_turns_then_a_front_view() {
         for left_first in [true, false] {

@@ -8,7 +8,7 @@ use super::{
         issue_wallet_challenge,
     },
     shared::binding,
-    submit::{complete, wallet_message},
+    submit::{complete, complete_with, wallet_message},
 };
 use crate::api::users::shared::{require_verified_user, session_cookie_name};
 use axum::http::{HeaderMap, StatusCode};
@@ -246,6 +246,30 @@ async fn enrollment_regression() {
         StatusCode::CONFLICT
     );
     assert_eq!(finish(&pool, &oh, &proof).await, StatusCode::CONFLICT);
+    // No cloud execution was accepted. Roll back the proof, wallet and
+    // outbox together so that the original signature is still usable.
+    let failure = complete_with(
+        &pool,
+        &h,
+        serde_json::from_value(proof.clone()).unwrap(),
+        Mode::Signed,
+        async { Err(super::shared::UNAVAILABLE) },
+    )
+    .await;
+    assert!(matches!(failure, Err((StatusCode::SERVICE_UNAVAILABLE, _))));
+    let clean: bool = sqlx::query_scalar(
+        "SELECT state='verified'
+        AND NOT EXISTS(SELECT FROM identity_registry_jobs WHERE attempt_id=$1)
+        AND NOT EXISTS(SELECT FROM kyc_submissions WHERE user_id=$2)
+        AND NOT EXISTS(SELECT FROM wallets WHERE user_id=$2)
+        FROM kyc_attempts WHERE id=$1",
+    )
+    .bind(id)
+    .bind(user)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(clean);
     let (one, two) = tokio::join!(finish(&pool, &h, &proof), finish(&pool, &h, &proof));
     assert!(matches!(
         (one, two),
@@ -583,10 +607,35 @@ async fn registry_worker_uses_authenticated_job_and_real_testnet_xdr() {
     let address = stellar_strkey::ed25519::PublicKey(key.verifying_key().to_bytes());
     let data = serde_json::json!({"attempt":id,"wallet_address":format!("{address}"),
         "wallet_signature":STANDARD.encode(key.sign(&digest).to_bytes())});
-    assert_eq!(finish(&pool, &h, &data).await, StatusCode::ACCEPTED);
-    registry::simulated_step(&pool, &policy.contract)
+    let mut listener = sqlx::postgres::PgListener::connect_with(&pool)
         .await
         .unwrap();
+    listener.listen("plr_identity_ready").await.unwrap();
+    let mut worker = std::pin::pin!(registry::simulated_step(&pool, &policy.contract));
+    let result = complete_with(
+        &pool,
+        &h,
+        serde_json::from_value(data.clone()).unwrap(),
+        Mode::Signed,
+        async {
+            // Even a job that starts before the commit must see the new row.
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(100), &mut worker)
+                    .await
+                    .is_err()
+            );
+            Ok(())
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.0, StatusCode::ACCEPTED);
+    let notification = tokio::time::timeout(std::time::Duration::from_secs(2), listener.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(notification.payload().is_empty());
+    worker.await.unwrap();
     let (state,raw,redacted):(String,bool,bool)=sqlx::query_as(
         "SELECT state,envelope IS NOT NULL,receipt NOT LIKE '%SIMULATED0001%' AND receipt NOT LIKE '%simulation-4efc7059%' AND receipt NOT LIKE '%score%' FROM identity_registry_jobs WHERE attempt_id=$1")
         .bind(id).fetch_one(&pool).await.unwrap();

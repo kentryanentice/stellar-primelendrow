@@ -20,6 +20,7 @@ Use a private working copy with the matching KYC modules, schema files and insta
 
 ```sh
 cd lr_engine
+npm ci --omit=dev --ignore-scripts
 SQLX_OFFLINE=true cargo clippy --locked --all-targets -- -D warnings
 SQLX_OFFLINE=true cargo test --locked
 cd ..
@@ -28,7 +29,9 @@ bash lr_engine/scripts/check_integration.sh
 
 The script creates a temporary cluster on a private Unix socket, applies the migrations, exercises the handlers with synthetic members and payment confirmations, tests deposit lot release, then checks the full frontend. It counts reads for both loan lists over 1, 10 and 100 closed loans using `pg_stat_statements`. It shuts down the cluster and removes the temporary files on exit. The database tests deliberately create and consume test lots. Always use the isolated script for these tests. The market feed test remains optional.
 
-With the [KYC models](../lr_kyc_engine/README.md) installed under `lr_engine/target/kyc-models` or an explicit `KYC_MODEL_DIR`, the script also runs `reject_spoofed_browser_inputs`. It sends synthetic JSON through the API router after transport decryption. A server-created scan receipt isolates the capture and verification checks. A simulated trusted decision and a real test wallet signature exercise the pending state. This test uses no live verifier or Stellar connection. It does not measure resistance to realistic video or document forgeries.
+With the [KYC models](../lr_kyc_engine/README.md) installed under `lr_engine/target/kyc-models` or an explicit `KYC_MODEL_DIR`, the script also runs `reject_spoofed_browser_inputs`. The suite runs once with service verification and again on a database clone with an existing test account and wallet. It checks the optional registry setting in migration 058, repeat application and a refused registry change. It sends synthetic JSON through the API router after transport decryption. A server-created scan receipt isolates the capture and verification checks. A simulated trusted decision and a real test wallet signature exercise the pending state. The Testnet run covers database isolation, a five-second expiry, renewal under the same member hash, a duplicate document, rejected attempts and the redacted report. Blank frames exercise the real detector. Face mismatch, motion and presentation errors are injected at the engine boundary for reporting tests. These runs use no live verifier or Stellar connection. It does not measure resistance to realistic video or document forgeries.
+
+The registry tests use a temporary loopback HTTP server for the Cloud Run request. They check the service token, empty job body, redirect refusal, failed dispatch rollback, an early signer waiting for commit, and a local notification with no applicant data. The [deployment guide](CREDIT_IDENTITY.md#deploy-the-on-demand-signer) covers live job configuration.
 
 To run the browser checks, make Playwright and Chromium available to Node. Keep the test build outside the release directory.
 
@@ -38,6 +41,7 @@ PLR_TEST_SNAPSHOT="$work/member.json" bash lr_engine/scripts/check_integration.s
 cd lr_frontend
 VITE_STELLAR_NETWORK=testnet VITE_API_URL=/__audit VITE_PAYLOAD_PUBLIC_KEY='' VITE_PAYLOAD_TUNNEL=false npm run build -- --outDir "$work/ui"
 node tests/lendingFlows.cjs "$work/ui" "$work/member.json"
+node tests/creditIdentity.cjs "$work/ui"
 ```
 
 The browser uses a synthetic member snapshot from the engine, intercepts the API, and blocks external traffic. Discard the temporary browser build after the checks. This does not validate deployed transport or live providers.
