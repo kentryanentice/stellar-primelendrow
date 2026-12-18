@@ -1,6 +1,6 @@
 # Lending integration checks
 
-The reference application pairs `lr_frontend` with the PostgreSQL engine in `lr_engine`. The contract interface is unchanged. The schema baseline for this check is 055. Keep the private migration set and identity verification implementation in their approved locations outside the public checkout.
+The reference application pairs `lr_frontend` with the PostgreSQL engine in `lr_engine`. The contract interface is unchanged. The full integration check uses private migrations through 058. See the [credit identity guide](CREDIT_IDENTITY.md) for Testnet setup. Keep the private migration set and identity verification implementation in their approved locations outside the public checkout.
 
 ## Public checkout
 
@@ -27,6 +27,8 @@ bash lr_engine/scripts/check_integration.sh
 ```
 
 The script creates a temporary cluster on a private Unix socket, applies the migrations, exercises the handlers with synthetic members and payment confirmations, tests deposit lot release, then checks the full frontend. It counts reads for both loan lists over 1, 10 and 100 closed loans using `pg_stat_statements`. It shuts down the cluster and removes the temporary files on exit. The database tests deliberately create and consume test lots. Always use the isolated script for these tests. The market feed test remains optional.
+
+With the [KYC models](../lr_kyc_engine/README.md) installed under `lr_engine/target/kyc-models` or an explicit `KYC_MODEL_DIR`, the script also runs `reject_spoofed_browser_inputs`. It sends synthetic JSON through the API router after transport decryption. A server-created scan receipt isolates the capture and verification checks. A simulated trusted decision and a real test wallet signature exercise the pending state. This test uses no live verifier or Stellar connection. It does not measure resistance to realistic video or document forgeries.
 
 To run the browser checks, make Playwright and Chromium available to Node. Keep the test build outside the release directory.
 

@@ -17,7 +17,7 @@ so the records never disagree with each other.
 ```
                         ┌──────────────────────────────────────┐
    Browser              │  lr_frontend  (React 19 + Vite)       │
-   (the window)         │  · KYC OCR + liveness run client-side │
+   (the window)         │  · KYC capture and guidance           │
                         │  · Stellar wallet signing (Varial)    │
                         └───────────────┬──────────────────────┘
                                         │ HTTPS / JSON (cookie session)
@@ -36,7 +36,7 @@ so the records never disagree with each other.
              · Soroban: collateral_vault (XLM custody)
                         deposit · loan · payment registries (on-chain records)
 
-        Supabase Storage ◀── lr-cdn Worker ── private ID photos (HMAC-signed URLs)
+        Supabase Storage ◀── lr-cdn Worker ── legacy review photos (HMAC-signed URLs)
 ```
 
 **Components:**
@@ -45,22 +45,16 @@ so the records never disagree with each other.
 |---|---|---|
 | `lr_frontend` | The web app ("the window") — renders state, runs KYC capture, signs Stellar transactions | React 19, Vite, TypeScript (React Compiler), SCSS |
 | `lr_engine` | The backend ("the brain") — all business rules, money math, and persistence | Rust, Axum, SQLx → PostgreSQL |
-| `lr_api` | MongoDB Atlas port of the identity/auth + KYC layer (same design, document store) | Rust, Axum, MongoDB |
+| `lr_engine identity-worker` | Private Testnet signer and transaction confirmation | Rust, Node, Stellar JavaScript SDK |
 | `lr_contracts/collateral_vault` | Soroban contract holding XLM collateral, keyed by loan id | Rust, `soroban-sdk` 30 |
-| `lr_contracts/credit_identity_registry` | Standalone borrower verification registry with service authorization and time-limited verification | Rust, `soroban-sdk` 30 |
+| `lr_contracts/credit_identity_registry` | Testnet borrower verification registry with service authorization and time-limited verification | Rust, `soroban-sdk` 30 |
 | `lr_contracts/{deposit,loan,payment}_registry` | Soroban contracts recording deposits, loans, and payments on-chain — tamper-evident mirrors of the ledger | Rust, `soroban-sdk` 30 |
 | `lr-mailer` | Edge Worker that sends transactional email (OTP, resets) via Resend | Cloudflare Worker, TypeScript |
 | `lr-cdn` | Edge Worker proxying Supabase Storage for private ID photos with caching | Cloudflare Worker, TypeScript |
 
-`lr_engine` is the reference backend and the one the full lending workflow runs
-on (Postgres). `lr_api` is a MongoDB-Atlas port of the identity and KYC layer,
-kept in step with the engine's design for deployments that prefer a document
-store.
-
-> The core promise — *money, trust, and records change together or not at all* —
-> is trivially true inside one Postgres transaction and genuinely hard across
-> many services, which is why the engine stays a single program until measured
-> operational pain justifies splitting it.
+The API and identity worker share PostgreSQL. The API commits each new enrollment
+to the registry queue. The worker has its own credentials and confirms the exact
+transaction before committing activation.
 
 ---
 
@@ -72,8 +66,8 @@ lr_engine/       Rust engine — the primary backend
   src/api/         users/ · kyc/ · wallets/ · credit/ · lending/
   src/routes/      the HTTP surface (/api/v1)
   src/infra/       database, storage, mailer client, price oracle, crypto helpers
-  src/migrations/  the SQL schema, 001 … 055 (applied in order)
-lr_api/          Rust engine — MongoDB Atlas port of the auth + KYC layer
+  src/migrations/  the SQL schema, 001 … 058 (applied in order)
+  scripts/         registry signing, integration checks and operations
 lr_contracts/    Soroban contracts (soroban-sdk 30):
   collateral_vault    XLM collateral custody (lock / release / seize)
   credit_identity_registry    borrower verification and renewal
@@ -117,7 +111,7 @@ without stranding old clients.
 
 ## 4. Data model
 
-The private schema spans migrations `001`–`055`. The following tables cover the main components.
+The private schema spans migrations `001`–`058`. The following tables cover the main components.
 
 **Identity & sessions**
 - `users` — account, role (`Pending` → `User` → admin), password hash (Argon2)
@@ -128,15 +122,14 @@ The private schema spans migrations `001`–`055`. The following tables cover th
 - `used_nonces` — spent wallet-challenge nonces (replay protection)
 
 **KYC**
-- `kyc` — submission record: extracted fields, face-match result, connected
-  wallet, status (`Not Submitted` → `Submitted` → `Under Review` → `Approved`/
-  `Rejected`). ID photos are **not** in Postgres — they live in private Supabase
-  Storage, referenced by HMAC-signed URLs (see §7).
+- `kyc_attempts` tracks one-time challenges and session bindings.
+- `kyc_submissions` holds the first private member reference and generated public digest. Legacy review records stay separate from automated enrollment.
+- `credit_documents` holds private duplicate indexes. `identity_registry_jobs` records the authenticated decision and confirmation. `credit_identities` shows the latest confirmed revision and expiry.
 
 **Trust & wallets**
 - `credit_score` — the member's score (starts at 50) and its history
 - `wallets` — connected Stellar wallets: address, optional label, source
-  (KYC-verified / user-added), status (Active / Disconnected)
+  (KYC-verified / user-added), status (Registering / Active / Disconnected)
 
 **Lending ledger**
 - `ledger` — the append-only record of every financial event
@@ -172,22 +165,16 @@ route, never by the UI.
 
 ### 5.2 KYC & liveness → [User flow](README.md#how-it-works)
 
-KYC capture runs **in the browser**, so raw biometric processing never touches
-the server as a dependency:
+The browser displays prompts and captures images. The Rust engine reads the document,
+checks liveness and face similarity, and verifies the trusted evidence and wallet
+challenge. Local scans only test the flow. Automated enrollment requires authenticated
+evidence and a one-time wallet signature bound to the same session and registry.
 
-- **OCR** — `tesseract.js` reads the uploaded government ID (PhilSys, driver's
-  license, passport, postal ID) and extracts name, date of birth, ID number, and
-  type for the user to review.
-- **Liveness & face match** — `@vladmandic/human` runs a blink challenge with
-  anti-spoof checks on the live camera feed, captures a frame on success, and
-  matches it against the ID portrait (`@vladmandic/face-api`), producing a
-  similarity score and match result.
-
-The user connects a Stellar wallet as part of the wizard (this becomes the
-**KYC-verified wallet**), then submits. The engine stores the extracted fields,
-the match result, and the wallet address; the ID photo goes to private storage.
-An **admin** reviews the submission (`kyc/admin`) and approves or rejects.
-Approval flips the role to `User`; rejection returns the user to re-verification.
+The [credit identity worker](lr_engine/scripts/CREDIT_IDENTITY.md) signs the
+Testnet call and confirms the result before activating the account and wallet.
+Renewal preserves the reference. The legacy admin queue cannot approve a
+registration waiting for the registry. New automated cases keep images and
+extracted personal fields out of persistent storage.
 
 ### 5.3 Wallet management → [User flow](README.md#how-it-works)
 
@@ -387,11 +374,12 @@ Horizon; every movement does now.
 
 ### 5.10 On-chain record registries & anchoring → [Code and scope](README.md#code-and-scope)
 
-The standalone [Credit Identity Registry](lr_contracts/credit_identity_registry/README.md)
+The [Credit Identity Registry](lr_contracts/credit_identity_registry/README.md)
 accepts service-authorized verification results for a stable 32-byte member digest.
 It derives verification status from ledger time and preserves the reference through
-renewals. Engine submission, wallet mapping and lending checks are pending integration.
-The current loan registry still uses 16-byte borrower IDs.
+renewals. The engine enqueues authenticated decisions and checks confirmation
+and expiry at application and disbursement. Public wallet mapping and migration
+of the loan registry's 16-byte borrower IDs remain separate deliverables.
 
 Beyond the vault's custody role, three Soroban **record registries** mirror the
 engine's ledger tables on-chain, so the life of every deposit, loan, and payment
@@ -470,12 +458,11 @@ real people.
 
 - **Passwords** — Argon2 hashing; never stored or logged in clear.
 - **Sessions** — server-side sessions in HTTP-only cookies; `login_lockout`
-  throttles brute force; `lr_api` additionally carries CSRF, rate-limiting, and
-  login-guard middleware in `infra/`.
+  throttles brute force. The Rust engine applies CSRF checks and rate limits.
 - **Encryption at rest** — AES-GCM (`aes-gcm`) for sensitive fields.
 - **Wallet proof** — Ed25519 challenge–response with single-use nonces; no
   action trusts a self-reported address.
-- **Private ID photos** — stored in a non-public Supabase bucket and served only
+- **Legacy review photos** — stored in a non-public Supabase bucket and served only
   through the `lr-cdn` Worker via **HMAC-signed, expiring URLs**; the bytes are
   never publicly listable.
 - **On-chain custody** — the vault is backend-gated: recording an outcome,
@@ -500,7 +487,7 @@ real people.
 | **Stellar Horizon** | Verifying on-chain locks; anchoring | Engine reads transactions to confirm a `lock` before disbursing, and submits anchoring transactions |
 | **Soroban** | XLM collateral custody + on-chain records | `collateral_vault` (§5.7) and the deposit/loan/payment registries (§5.10) |
 | **Resend** (via `lr-mailer`) | Transactional email (OTP, resets) | Engine calls the Worker at `stellar.mailer.primelendrow.com` |
-| **Supabase Storage** (via `lr-cdn`) | Private ID photo hosting | Worker at `cdn.primelendrow.com` proxies the bucket with edge caching |
+| **Supabase Storage** (via `lr-cdn`) | Legacy review photos | Worker at `cdn.primelendrow.com` proxies the bucket with edge caching |
 
 ---
 
@@ -515,8 +502,7 @@ for the public preview, full private build and isolated database tests.
 - **Engine** — the Rust binary (`lr_engine`) against a **Supabase-hosted
   PostgreSQL** database; the schema is defined by the ordered migrations
   `001`–`055` in `src/migrations/`.
-- **`lr_api`** — the same auth/KYC layer against **MongoDB Atlas**, for
-  document-store deployments.
+- **Identity worker** — [Testnet setup and release checks](lr_engine/scripts/CREDIT_IDENTITY.md).
 - **Contracts** — the vault and four registries use `soroban-sdk` 30.
   [Build instructions](lr_contracts/README.md) use Stellar CLI 30.1.0 to
   finalize the WASM and run each suite against the compiled contract.

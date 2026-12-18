@@ -341,6 +341,7 @@ pub async fn apply(
         .fetch_one(&mut *tx)
         .await
         .map_err(|e| db_err(e, "lock borrower"))?;
+    crate::api::kyc::registry::require_current(&mut tx, user_id).await?;
 
     // An unsettled obligation of any shape blocks a new loan. Two of these are
     // not "open" in the everyday sense but are obligations all the same:

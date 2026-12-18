@@ -1,6 +1,6 @@
 use super::*;
 
-fn lines(values: &[&str]) -> Vec<Line> {
+pub(super) fn lines(values: &[&str]) -> Vec<Line> {
     values
         .iter()
         .enumerate()
@@ -14,8 +14,53 @@ fn lines(values: &[&str]) -> Vec<Line> {
         })
         .collect()
 }
-fn today() -> NaiveDate {
+pub(super) fn today() -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 12, 16).unwrap()
+}
+
+pub(crate) fn check_field_recovery(engine: &mut crate::Engine) {
+    use image::{
+        Rgb, RgbImage,
+        imageops::{FilterType::Triangle, crop_imm, replace, resize},
+    };
+    // Model the failure where the full image only yields a type and PCN.
+    // Reuse fictional lines in the digital layout under uneven illumination.
+    let source = crate::decode(include_bytes!("synthetic-labels.png"), true).unwrap();
+    let mut card = RgbImage::from_pixel(1440, 900, Rgb([255; 3]));
+    for i in 0..4 {
+        let region = crop_imm(&source, 196, 178 + i * 140, 332, 130);
+        replace(
+            &mut card,
+            &resize(&*region, 199, 78, Triangle),
+            526,
+            246 + i64::from(i) * 99,
+        );
+    }
+    for (x, y, p) in card.enumerate_pixels_mut() {
+        let light = 115 + x / 18 + y / 20;
+        *p = Rgb([(u32::from(p[0]) * light / 255) as u8; 3]);
+    }
+    let mut base = lines(&["PHILIPPINE NATIONAL ID", "1234-5678-1234-5678"]);
+    base[1].x = 28;
+    base[1].y = 185;
+    let issue = evaluate(&base, &base, today(), None).err().unwrap();
+    assert_eq!(issue.code, Reason::Name);
+    assert_eq!(issue.fields_read, ["ID number"]);
+    let view = layout::View {
+        photo: &card,
+        first: &base,
+        second: &base,
+        today: today(),
+    };
+    let id = view
+        .refine(engine, Err(crate::Error::Rejected(issue)), None)
+        .unwrap();
+    assert_eq!(id.first_name, "TEST");
+    assert_eq!(id.last_name, "EXAMPLE");
+    assert_eq!(id.middle_name, "SAMPLE");
+    assert_eq!(id.dob, "1998-08-05");
+    assert_eq!(id.id_number, "1234567812345678");
+    assert!(matches!(engine.face(&card), Err(crate::Error::Face)));
 }
 
 #[test]

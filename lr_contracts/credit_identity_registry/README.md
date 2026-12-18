@@ -5,8 +5,9 @@ verified enrollment. A fresh verification renews the same reference. The
 reference stays available for repayment and credit history after verification
 expires.
 
-This is a standalone Testnet contract. The backend, wallets and lending
-contracts still need to be connected to it.
+The [backend integration guide](../../lr_engine/scripts/CREDIT_IDENTITY.md)
+covers authenticated enrollment, renewal and confirmation on Testnet.
+Public wallet linkage and lending-contract migration remain separate work.
 
 ## Interface
 
@@ -38,7 +39,7 @@ session_hash = SHA256("PrimeLendRow/session/v1" || verification_attempt_uuid[16]
 ```
 
 Use the random `kyc_submissions.member_reference` generated in
-[`lr_engine`](../../lr_engine/src/api/kyc/submit.rs). Reuse it for every wallet
+[`lr_engine`](../../lr_engine/src/api/kyc/registry.rs). Reuse it for every wallet
 and renewal. Derive the session hash once per verification attempt and reuse
 it on transport retries. For a test reference containing bytes `00` through
 `1f` in order, the member hash is
@@ -100,7 +101,7 @@ and restore archived entries when necessary.
 
 ## Integration order
 
-1. Have the backend enqueue a registry call with the committed enrollment after authenticated KYC, duplicate checks and wallet proof. Exclude local test checks. Simulate through Stellar RPC, sign and submit. Confirm the transaction hash and ledger before marking issuance complete. Reconcile uncertain outcomes before retrying.
+1. The API queues authenticated decisions. The private worker simulates, signs and stores the transaction before sending. A matching confirmation and registry read activate the first wallet in PostgreSQL.
 2. Link each proven wallet to the existing member hash. Preserve the mapping to obligations when a wallet disconnects. Public wallet links make those addresses correlatable.
 3. Migrate the [loan registry](../loan_registry/) from its 16-byte borrower UUIDs to a mapping with the full 32-byte digest. Preserve open loans and unresolved defaults. Check `is_verified` at reservation and again before payout. Check debt and collateral separately.
 4. Keep the original loan ID as the link to [payments](../payment_registry/) and [collateral](../collateral_vault/). Allow repayment after verification expires. Test that Wallet B cannot open a second loan while Wallet A has outstanding debt.

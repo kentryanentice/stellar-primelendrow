@@ -211,6 +211,7 @@ pub async fn disburse(
     // used to wait as a payout owed until the borrower pressed "send", which
     // only worked while the loan was active — so a loan repaid before anyone
     // pressed it left its proceeds owed with no way to claim them.
+    crate::api::kyc::registry::require_current(tx, borrower_id).await?;
     let proceeds_lot: Uuid = sqlx::query_scalar(
         "INSERT INTO public.deposits (user_id, amount, badge, origin)
          VALUES ($1, $2, 'available', 'loan_proceeds') RETURNING id",

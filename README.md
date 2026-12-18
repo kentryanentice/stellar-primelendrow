@@ -11,7 +11,7 @@ Register → Verify identity and connect a wallet → Deposit → Borrow → Rep
 ```
 
 1. **Create an account.** Register with an email, username and password, verify the email OTP, then sign in.
-2. **Verify identity.** Upload a government ID, review the scanned details, complete the liveness and face check, and connect a Stellar wallet. An administrator reviews the submission before lending, borrowing or guaranteeing is enabled.
+2. **Verify identity.** Upload a government ID, review the scanned details, complete the liveness and face check, and connect a Stellar wallet. Automated enrollment requires trusted verification and Stellar Testnet confirmation before the account and wallet activate. Local checks leave the account pending.
 3. **Deposit into the pool.** Verified members add funds and earn a share of loan interest. Available funds can be withdrawn; funds backing a loan or pledge remain locked until released.
 4. **Choose a loan.** Select an amount, term and backing from the products below. The engine checks eligibility, credit limits, liquidity and backing. Guarantor pledges must be accepted and any required XLM lock confirmed on Stellar before disbursement.
 5. **Repay.** Follow the diminishing-balance repayment schedule. Each payment reduces the outstanding principal, and its interest is split and recorded in whole centavos.
@@ -35,7 +35,11 @@ Guarantor claims cover the remaining debt in proportion to each pledge, capped a
 
 Self-guarantees and duplicate guarantor invitations are refused. Each borrower may have only one open loan, and an unsettled default blocks a new application. Loan rates and limits are fixed at issuance.
 
-## What is built against the SOW
+## Revised Sprint 2
+
+[Deliverable 1](lr_engine/scripts/CREDIT_IDENTITY.md) connects automated verification to a stable credit identity in PostgreSQL and the Testnet registry. The integration guide describes configuration, renewal, tests and deployment evidence.
+
+## Sprint 1 baseline
 
 Email verification, KYC, wallet connection and deposit-backed lending were the working baseline before the sprint. The four SOW deliverables extend that flow:
 
@@ -81,7 +85,7 @@ Saved evidence:
 | [`lr_frontend/`](lr_frontend/) | React, TypeScript and Vite app, including public Records. |
 | [`lr_engine/`](lr_engine/) | Rust/Axum lending engine, PostgreSQL ledger and server-side rules. |
 | [`lr_contracts/collateral_vault/`](lr_contracts/collateral_vault/) | Soroban XLM custody contract, tests and build instructions. |
-| [`lr_contracts/credit_identity_registry/`](lr_contracts/credit_identity_registry/) | Standalone Soroban contract for issuing and renewing a pseudonymous borrower reference and checking verification expiry. |
+| [`lr_contracts/credit_identity_registry/`](lr_contracts/credit_identity_registry/) | Soroban contract for issuing and renewing a pseudonymous borrower reference and checking verification expiry. |
 | [`lr_contracts/`](lr_contracts/) | Vault and standalone registries, shared build setup and WASM tests. |
 
 The sprint covers Testnet custody and engine-enforced lending. Registry integration, Maya settlement, mainnet and real-peso lending belong to a later phase. Collateral is valued at issuance and seizure; continuous revaluation and margin calls are outside this scope.

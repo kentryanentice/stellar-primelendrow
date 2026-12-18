@@ -110,6 +110,20 @@ fn contrast(p: &mut Rgb<u8>) {
     *p = Rgb([((gray - 60) * 255 / 105).clamp(0, 255) as u8; 3]);
 }
 
+// Estimate the local paper brightness on a coarse grid. This removes slow
+// illumination changes without a fixed threshold that erases light print.
+fn level(crop: &RgbImage) -> RgbImage {
+    let (w, h) = crop.dimensions();
+    let gray = image::imageops::grayscale(crop);
+    let coarse = resize(&gray, (w / 48).clamp(3, 24), (h / 48).clamp(2, 8), Triangle);
+    let background = resize(&coarse, w, h, Triangle);
+    RgbImage::from_fn(w, h, |x, y| {
+        let light = i32::from(background.get_pixel(x, y)[0]).max(64);
+        let ink = light - i32::from(gray.get_pixel(x, y)[0]);
+        Rgb([(232 - 360 * ink / light).clamp(0, 255) as u8; 3])
+    })
+}
+
 fn rectify(photo: &RgbImage, r: &Region, w: usize, h: usize, enhanced: bool) -> RgbImage {
     let pad = (r.height as f32 * 0.75).max(2.);
     let ch = r.height as f32 + 2. * pad;
@@ -134,11 +148,18 @@ fn rectify(photo: &RgbImage, r: &Region, w: usize, h: usize, enhanced: bool) -> 
 // An MRZ row can break into fragments at repeated filler characters.
 // Reconstruct its baseline from the detector, then read the original pixels.
 // Never insert fillers, guess digits, or search for a checksum that passes.
-fn passport_strips(regions: &[Region], w: usize, h: usize, slope: f32) -> Vec<Region> {
+fn passport_strips(
+    regions: &[Region],
+    w: usize,
+    h: usize,
+    slope: f32,
+    mrz_only: bool,
+) -> Vec<Region> {
     let mut strips = Vec::new();
     let mid = |r: &Region| (r.left + r.right) as f32 * 0.5;
     for r in regions {
-        if r.center_y < h as f32 * 0.62 || r.left > w / 4 || r.right - r.left < w / 7 {
+        if (!mrz_only && r.center_y < h as f32 * 0.62) || r.left > w / 4 || r.right - r.left < w / 7
+        {
             continue;
         }
         let Some(end) = regions
@@ -268,18 +289,39 @@ impl Engine {
         self.read_pass(photo, false)
     }
     pub(super) fn read_pass(&mut self, photo: &RgbImage, enhanced: bool) -> Result<Vec<Line>> {
-        self.read_at(photo, enhanced, 960)
+        self.read_at(photo, enhanced, 960, false)
     }
 
     // A different detector grid changes the line boxes and the padding around
     // each rectified crop. Both reads still sample the original pixels.
     pub(super) fn retry_paper(&mut self, photo: &RgbImage) -> Result<(Vec<Line>, Vec<Line>)> {
-        let normal = self.read_at(photo, false, 832)?;
-        let enhanced = self.read_at(photo, true, 832)?;
+        let normal = self.read_at(photo, false, 832, false)?;
+        let enhanced = self.read_at(photo, true, 832, false)?;
         Ok((normal, enhanced))
     }
 
-    fn read_at(&mut self, photo: &RgbImage, enhanced: bool, long_side: u32) -> Result<Vec<Line>> {
+    pub(super) fn read_window(
+        &mut self,
+        crop: &RgbImage,
+        leveled: bool,
+        mrz: bool,
+    ) -> Result<Vec<Line>> {
+        // A field gets its own detector grid. Keep the recognition samples
+        // at the source resolution even when the detector uses fewer pixels.
+        if leveled {
+            self.read_at(&level(crop), false, 832, mrz)
+        } else {
+            self.read_at(crop, false, 1024, mrz)
+        }
+    }
+
+    fn read_at(
+        &mut self,
+        photo: &RgbImage,
+        enhanced: bool,
+        long_side: u32,
+        mrz_only: bool,
+    ) -> Result<Vec<Line>> {
         let (width, height) = photo.dimensions();
         let scale = (long_side as f32 / width.max(height) as f32).min(2.);
         let size = |d: u32| ((d as f32 * scale / 32.).round() as usize).max(1) * 32;
@@ -313,7 +355,7 @@ impl Engine {
             0.
         };
         let mut retries = 0;
-        let strips = passport_strips(&regions, w, h, slope);
+        let strips = passport_strips(&regions, w, h, slope, mrz_only);
         for r in regions {
             let scaled = rectify(photo, &r, w, h, enhanced);
             let (mut text, mut confidence) = recognize(&mut self.reader, &self.alphabet, &scaled)?;
@@ -388,12 +430,13 @@ impl Engine {
                 });
             }
         }
-        if !enhanced
-            && lines.iter().any(|l| {
-                l.text.contains("PASSPORT")
-                    || l.text.contains("PASAPORTE")
-                    || l.text.contains("PHL") && l.text.contains('<')
-            })
+        if mrz_only
+            || !enhanced
+                && lines.iter().any(|l| {
+                    l.text.contains("PASSPORT")
+                        || l.text.contains("PASAPORTE")
+                        || l.text.contains("PHL") && l.text.contains('<')
+                })
         {
             for r in strips {
                 if lines.iter().any(|l| {

@@ -2,16 +2,20 @@
 use lr_kyc_engine::{Engine, Error, Identity};
 use std::{env, fs, path::PathBuf, process::ExitCode};
 
+#[path = "inspect/camera.rs"]
+mod camera;
+
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1).peekable();
     let related = args.peek().is_some_and(|s| s == "--same-holder");
     let negative = args.peek().is_some_and(|s| s == "--expect-rejection");
-    if related || negative {
+    let camera = args.peek().is_some_and(|s| s == "--camera-check");
+    if related || negative || camera {
         args.next();
     }
     let paths: Vec<_> = args.map(PathBuf::from).collect();
     if paths.is_empty() || (related && paths.len() < 2) {
-        eprintln!("Usage: inspect [--same-holder | --expect-rejection] IMAGE ...");
+        eprintln!("Usage: inspect [--same-holder | --expect-rejection | --camera-check] IMAGE ...");
         return ExitCode::FAILURE;
     }
     let Some(root) = env::var_os("KYC_MODEL_DIR") else {
@@ -54,7 +58,9 @@ fn main() -> ExitCode {
                 if negative {
                     success = false;
                 }
-                if related {
+                if camera {
+                    success &= camera::check(&mut engine, &bytes, (id, paper), today);
+                } else if related {
                     if let Some(prev) = &first {
                         let common = prev.last_name == id.last_name
                             && prev.first_name == id.first_name
@@ -77,7 +83,7 @@ fn main() -> ExitCode {
                     issue.code,
                     issue.fields_read
                 );
-                success &= !related;
+                success &= !related && !camera;
             }
             Err(error) => {
                 println!("error  {error:?}");

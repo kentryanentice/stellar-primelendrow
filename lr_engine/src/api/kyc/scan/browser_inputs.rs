@@ -1,0 +1,348 @@
+//! In-process HTTP requests, after transport decryption. No listening port,
+//! real ID, camera, external verifier, signing service or Stellar transaction.
+use super::*;
+use crate::{
+    api::{
+        kyc::regression::{account, session},
+        users::shared::csrf_cookie_name,
+    },
+    infra::{csrf::enforce_csrf, storage::SupabaseStorage},
+};
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    extract::ConnectInfo,
+    http::Request,
+    middleware,
+};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use ed25519_dalek::{Signer, SigningKey};
+use serde_json::{Value, json};
+use std::net::SocketAddr;
+use tower::ServiceExt;
+
+async fn request(
+    app: &Router,
+    h: &HeaderMap,
+    path: &str,
+    body: Option<Value>,
+    expected: u16,
+) -> Value {
+    let cookie = format!(
+        "{}; {}=test-csrf; role=User",
+        h["cookie"].to_str().unwrap(),
+        csrf_cookie_name()
+    );
+    let req = Request::builder()
+        .uri(path)
+        .method(if body.is_some() { "POST" } else { "GET" })
+        .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 8000))))
+        .header("cookie", cookie)
+        .header("x-csrf-token", "test-csrf")
+        .header("x-user-role", "User")
+        .header("content-type", "application/json")
+        .body(body.map_or_else(Body::empty, |v| Body::from(v.to_string())))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status().as_u16(), expected, "{path}");
+    let bytes = to_bytes(res.into_body(), 65536).await.unwrap();
+    if expected >= 400 {
+        return Value::String(String::from_utf8(bytes.to_vec()).unwrap());
+    }
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+fn blank_jpeg(shade: u8) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let photo = image::RgbImage::from_pixel(640, 480, image::Rgb([shade; 3]));
+    image::codecs::jpeg::JpegEncoder::new(&mut bytes)
+        .encode_image(&photo)
+        .unwrap();
+    bytes
+}
+
+// Start downstream cases at the same boundary as a successful scan, without
+// a real identity. Only the test backend can seal and publish this receipt.
+async fn scanned(pool: &PgPool, user: Uuid, h: &HeaderMap, doc: &[u8]) -> (Uuid, String) {
+    let session = binding(h).unwrap();
+    let now = Utc::now();
+    let id = begin(pool, user, &session, true, now.timestamp())
+        .await
+        .unwrap();
+    let token = Receipt {
+        mode: Mode::Service,
+        attempt: id,
+        image_hash: Sha256::digest(doc).into(),
+        progress: capture::Progress::start(Mode::Service, now.timestamp_millis() - 1000),
+        identity: Identity {
+            first_name: "TEST".into(),
+            last_name: "EXAMPLE".into(),
+            middle_name: String::new(),
+            id_type: "philsys".into(),
+            id_number: "0000000000000000".into(),
+            dob: "1999-01-01".into(),
+            expiry: None,
+        },
+    }
+    .seal()
+    .unwrap();
+    capture::publish(pool, id, &session, &token, true)
+        .await
+        .unwrap();
+    (id, token)
+}
+
+fn wallet(id: Uuid, message: &str) -> Value {
+    let key = SigningKey::from_bytes(&[117; 32]);
+    let address = stellar_strkey::ed25519::PublicKey(key.verifying_key().to_bytes());
+    let digest = Sha256::digest(format!("Stellar Signed Message:\n{message}"));
+    json!({"attempt":id, "wallet_address":format!("{address}"),
+           "wallet_signature":STANDARD.encode(key.sign(&digest).to_bytes())})
+}
+
+async fn unchanged(app: &Router, pool: &PgPool, user: Uuid, h: &HeaderMap) {
+    let clean: bool = sqlx::query_scalar(
+        "SELECT role='Pending'
+            AND NOT EXISTS(SELECT 1 FROM kyc_submissions WHERE user_id=$1)
+            AND NOT EXISTS(SELECT 1 FROM wallets WHERE user_id=$1)
+            AND NOT EXISTS(SELECT 1 FROM kyc_audit_log WHERE user_id=$1)
+            AND NOT EXISTS(SELECT 1 FROM identity_registry_jobs j
+                JOIN kyc_attempts a ON a.id=j.attempt_id WHERE a.user_id=$1)
+          FROM users WHERE id=$1",
+    )
+    .bind(user)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert!(clean);
+    let status = request(app, h, "/kyc/status", None, 200).await;
+    assert_eq!(status["status"], "none");
+    assert_eq!(status["enrollment_available"], true);
+    assert_eq!(status["registry"], Value::Null);
+    assert_eq!(
+        request(app, h, "/auth/session", None, 200).await["role"],
+        "Pending"
+    );
+    request(app, h, "/credit/score", None, 403).await;
+}
+
+pub(crate) async fn check_browser_inputs(api: Router) {
+    assert_eq!(
+        std::env::var("KYC_VERIFIER_URL").as_deref(),
+        Ok("https://verifier.invalid")
+    );
+    let pool = PgPool::connect(&std::env::var("PLR_TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    initialize(&pool).await.unwrap();
+    assert_eq!(mode(), Some(Mode::Service));
+    let app = api
+        .layer(Extension(pool.clone()))
+        .layer(Extension(SupabaseStorage::new(
+            String::new(),
+            String::new(),
+            String::new(),
+        )))
+        .layer(middleware::from_fn(enforce_csrf));
+    let doc = blank_jpeg(255);
+    let image = STANDARD.encode(&doc);
+    let frame = STANDARD.encode(blank_jpeg(120));
+    let frames = vec![&frame; 5];
+    let captures = vec![&frame; 3];
+
+    let (scanner, sh) = account(&pool).await;
+    let direct = wallet(Uuid::new_v4(), "no scan");
+    let mut fabricated = direct.clone();
+    fabricated["id_image"] = json!("");
+    fabricated["selfie_image"] = json!("");
+    fabricated["face_match_score"] = json!(99);
+    fabricated["liveness_passed"] = json!(true);
+    request(&app, &sh, "/kyc/submit", Some(fabricated), 422).await;
+    request(&app, &sh, "/kyc/submit", Some(direct), 409).await;
+    println!("no scan: empty ID and selfie with fabricated scores -> 422, wallet only -> 409");
+    for (case, body, code) in [
+        ("missing ID", json!({}), 422),
+        (
+            "client identity",
+            json!({"id_image":image, "identity":{"first_name":"TEST"}}),
+            422,
+        ),
+        ("empty ID", json!({"id_image":""}), 422),
+        (
+            "empty data URL",
+            json!({"id_image":"data:image/jpeg;base64,"}),
+            422,
+        ),
+        (
+            "text as JPEG",
+            json!({"id_image":STANDARD.encode(b"not a photo")}),
+            422,
+        ),
+        (
+            "truncated JPEG",
+            json!({"id_image":STANDARD.encode([255,216,255])}),
+            422,
+        ),
+        ("blank full-size JPEG", json!({"id_image":image}), 422),
+        ("sixth scan", json!({"id_image":image}), 429),
+    ] {
+        request(&app, &sh, "/kyc/scan", Some(body), code).await;
+        println!("scan: {case} -> {code}");
+    }
+    unchanged(&app, &pool, scanner, &sh).await;
+
+    let (user, h) = account(&pool).await;
+    let other = session(&pool, user).await;
+    let (id, token) = scanned(&pool, user, &h, &doc).await;
+    let mut changed = hex::decode(&token).unwrap();
+    changed[10] ^= 1;
+    let capture = json!({"attempt":id,"receipt":token,"frames":frames});
+    request(&app, &other, "/kyc/capture", Some(capture.clone()), 409).await;
+    for (case, field, value, code) in [
+        ("invented liveness", "liveness_passed", json!(true), 422),
+        ("invented pose", "pose", json!("front"), 422),
+        ("missing frames", "frames", json!([]), 422),
+        (
+            "edited receipt",
+            "receipt",
+            json!(hex::encode(changed)),
+            409,
+        ),
+    ] {
+        let mut body = capture.clone();
+        body[field] = value;
+        request(&app, &h, "/kyc/capture", Some(body), code).await;
+        println!("capture: {case} -> {code}");
+    }
+    let rejected = request(&app, &h, "/kyc/capture", Some(capture.clone()), 422).await;
+    assert_eq!(rejected, failure(Error::Face).1);
+    request(&app, &h, "/kyc/capture", Some(capture), 409).await;
+    println!("capture: blank 640x480 frames -> 422 (face detection), replay -> 409");
+    request(
+        &app,
+        &h,
+        "/kyc/submit",
+        Some(wallet(id, "skip verification")),
+        409,
+    )
+    .await;
+
+    for (case, document, photos) in [
+        ("empty ID", "", json!(captures)),
+        ("empty faces", image.as_str(), json!(["", "", ""])),
+        ("different ID", frame.as_str(), json!(captures)),
+        ("skipped liveness", image.as_str(), json!(captures)),
+    ] {
+        let (id, receipt) = scanned(&pool, user, &h, &doc).await;
+        let body = json!({"attempt":id,"receipt":receipt,"id_image":document,"captures":photos});
+        for (key, value) in [
+            ("face_match_score", json!(0.999)),
+            ("approved", json!(true)),
+        ] {
+            let mut altered = body.clone();
+            altered[key] = value;
+            request(&app, &h, "/kyc/verify", Some(altered), 422).await;
+        }
+        request(&app, &h, "/kyc/verify", Some(body), 422).await;
+        request(&app, &h, "/kyc/submit", Some(wallet(id, "unverified")), 409).await;
+        println!("verify: {case} -> 422, submit -> 409");
+    }
+    let issued: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM kyc_attempts WHERE user_id IN ($1,$2)
+         AND (state='verified' OR wallet_nonce IS NOT NULL OR subject_hash IS NOT NULL)",
+    )
+    .bind(scanner)
+    .bind(user)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(issued, 0);
+    unchanged(&app, &pool, user, &h).await;
+    println!("invalid evidence: no wallet challenge, submission, wallet, job or verified access");
+
+    // Control: insert a synthetic trusted decision on the server, then send a real
+    // wallet signature through the same route. Only the original body may queue.
+    let (owner, oh) = account(&pool).await;
+    let challenge = async || {
+        let (id, receipt) = scanned(&pool, owner, &oh, &doc).await;
+        capture::claim(&pool, id, owner, &binding(&oh).unwrap(), &receipt)
+            .await
+            .unwrap();
+        let trusted = Outcome::Authenticated {
+            subject: "synthetic-owner-117".into(),
+        };
+        let policy = RUNTIME.get().unwrap().policy.as_ref().unwrap();
+        let challenge = issue_wallet_challenge(
+            &pool,
+            id,
+            "0000000000000000",
+            "philsys",
+            trusted,
+            Some((policy, i64::MAX)),
+        )
+        .await
+        .unwrap();
+        (id, wallet(id, &challenge.message))
+    };
+    let (spent, original) = challenge().await;
+    request(
+        &app,
+        &oh,
+        "/kyc/submit",
+        Some(wallet(spent, "wrong message")),
+        422,
+    )
+    .await;
+    request(&app, &oh, "/kyc/submit", Some(original), 409).await;
+    unchanged(&app, &pool, owner, &oh).await;
+    println!("wrong wallet signature -> 422, reuse of spent challenge -> 409");
+    let (id, valid) = challenge().await;
+    for (field, value) in [
+        ("id_image", json!("")),
+        ("captures", json!([])),
+        ("face_match_score", json!(100)),
+        ("liveness_passed", json!(true)),
+        ("approved", json!(true)),
+        ("role", json!("User")),
+        ("member_hash", json!("f".repeat(64))),
+        ("tx_hash", json!("e".repeat(64))),
+        ("activated", json!(true)),
+        ("registry_pending", json!(false)),
+    ] {
+        let mut altered = valid.clone();
+        altered[field] = value;
+        request(&app, &oh, "/kyc/submit", Some(altered), 422).await;
+        println!("submit: added {field} -> 422");
+    }
+    request(&app, &h, "/kyc/submit", Some(valid.clone()), 409).await;
+    request(
+        &app,
+        &oh,
+        "/kyc/admin/review",
+        Some(json!({"submission_id":id,"decision":"approve"})),
+        403,
+    )
+    .await;
+    unchanged(&app, &pool, owner, &oh).await;
+    let result = request(&app, &oh, "/kyc/submit", Some(valid.clone()), 202).await;
+    assert_eq!(result["registry_pending"], true);
+    assert_eq!(result["activated"], false);
+    request(&app, &oh, "/kyc/submit", Some(valid), 409).await;
+    request(&app, &oh, "/credit/score", None, 403).await;
+    let state: (String, String, String, String) = sqlx::query_as(
+        "SELECT u.role, k.status, w.status, j.state FROM users u JOIN kyc_submissions k ON k.user_id=u.id
+        JOIN wallets w ON w.user_id=u.id JOIN identity_registry_jobs j USING(member_hash) WHERE u.id=$1"
+    ).bind(owner).fetch_one(&pool).await.unwrap();
+    assert_eq!(
+        state,
+        (
+            "Pending".into(),
+            "registering".into(),
+            "registering".into(),
+            "queued".into()
+        )
+    );
+    println!(
+        "control: simulated trusted evidence + genuine test wallet signature -> 202 pending, replay -> 409, credit -> 403"
+    );
+}

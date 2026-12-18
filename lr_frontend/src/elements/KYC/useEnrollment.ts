@@ -3,6 +3,7 @@ import { useSession } from '../../providers/useSession'
 import { useToast } from '../../providers/useToast'
 import { apiFetch } from '../../functions/apiFetch'
 import { clearKycDraft } from '../../functions/draftCleanup'
+import type { RegistryStatus } from '../../functions/creditIdentity'
 import { fileToDataUrl } from '../../functions/KYC/image'
 import { CONNECT_CANCELLED, connectVarial, disconnectVarial, signChallenge } from '../../functions/Wallet/wallet'
 import { followPoses } from './faceCamera'
@@ -51,12 +52,22 @@ function scanIssueFrom(text: string): ScanIssue | null {
 
 const API = import.meta.env.VITE_API_URL ?? ''
 
+async function readStatus(signal: AbortSignal) {
+    const res = await apiFetch(`${API}/kyc/status`, { credentials: 'include', cache: 'no-store', signal })
+    if (!res.ok) throw new Error('Unable to check verification status')
+    return res.json() as Promise<{
+        verification_mode: Mode | null, registry: RegistryStatus | null, status: string
+    }>
+}
+
 export default function useEnrollment() {
-    const { user, csrfToken, setUser } = useSession()
+    const { user, csrfToken } = useSession()
     const toast = useToast()
     const [step, setStep] = useState<KYCStep>(1)
     const [mode, setMode] = useState<Mode | 'loading' | 'unavailable'>('loading')
     const [activated, setActivated] = useState(false)
+    const [pending, setPending] = useState(false)
+    const [canRenew, setCanRenew] = useState(false)
     const [busy, setBusy] = useState<'upload' | 'scan' | 'verify' | 'wallet' | 'sign' | 'submit' | null>(null)
     const [idImageUrl, setImage] = useState<string | null>(null)
     const [idFileName, setFile] = useState('')
@@ -114,11 +125,15 @@ export default function useEnrollment() {
         mounted.current = true
         void clearKycDraft()
         const request = new AbortController()
-        if (user?.role === 'Pending') {
-            apiFetch(`${API}/kyc/status`, { credentials: 'include', cache: 'no-store', signal: request.signal })
-                .then(async response => response.ok && (await response.json()).verification_mode)
-                .then(value => {
+        if (user?.role === 'Pending' || user?.role === 'User') {
+            readStatus(request.signal)
+                .then(({ verification_mode: value, registry }) => {
                     if (!request.signal.aborted) {
+                        setCanRenew(!!registry && (value === 'signed' || value === 'service'))
+                        if (registry?.pending) {
+                            setPending(true)
+                            setStep(6)
+                        }
                         setMode(value === 'local' || value === 'service' || value === 'signed' ? value : 'unavailable')
                     }
                 })
@@ -130,6 +145,31 @@ export default function useEnrollment() {
             stop()
         }
     }, [stop, user?.role])
+    useEffect(() => {
+        if (!pending) return
+        const request = new AbortController()
+        let timer: number
+        const poll = async () => {
+            try {
+                const { registry, status } = await readStatus(request.signal)
+                if (request.signal.aborted) return
+                if (registry && !registry.pending) {
+                    setPending(false)
+                    if (status === 'approved' && registry.current && !registry.last_failed) {
+                        setActivated(true)
+                        window.dispatchEvent(new Event('session:refresh'))
+                    } else {
+                        setStep(1)
+                        toast.error('Registration was not confirmed. Please verify again.')
+                    }
+                    return
+                }
+            } catch { /* An unavailable status endpoint cannot confirm an identity. */ }
+            if (!request.signal.aborted) timer = window.setTimeout(poll, 5000)
+        }
+        timer = window.setTimeout(poll, 2000)
+        return () => { request.abort(); window.clearTimeout(timer) }
+    }, [pending, toast])
     useEffect(() => {
         if (cameraTarget && videoRef.current) videoRef.current.srcObject = stream.current
     }, [cameraTarget])
@@ -206,13 +246,13 @@ export default function useEnrollment() {
 
     const expires = proof?.expires_at ?? scan?.expires_at
     useEffect(() => {
-        if (!expires || busy) return
+        if (!expires && !idImageUrl) return
         const timer = window.setTimeout(() => {
             resetId()
             toast.error('Verification expired. Please scan your ID again.')
-        }, Math.max(0, expires * 1000 - Date.now()))
+        }, expires ? Math.max(0, expires * 1000 - Date.now()) : 300_000)
         return () => clearTimeout(timer)
-    }, [expires, busy, resetId, toast])
+    }, [expires, idImageUrl, resetId, toast])
 
     async function post<T>(path: string, data: unknown, signal?: AbortSignal): Promise<T> {
         const res = await apiFetch(`${API}/kyc/${path}`, {
@@ -279,9 +319,11 @@ export default function useEnrollment() {
         if (mode !== 'signed' || busy || !file || !scan) return
         closeCamera()
         setBusy('upload')
+        const request = generation.current
         try {
             if (file.size > 9 * 1024 * 1024) throw new Error()
             const bundle = JSON.parse(await file.text())
+            if (request !== generation.current) return
             const { captures: frames, attestation: signed } = bundle
             if (bundle.attempt !== scan.attempt || !Array.isArray(frames) || frames.length !== 3
                 || !frames.every(frame => typeof frame === 'string' && frame.length > 0)
@@ -308,8 +350,10 @@ export default function useEnrollment() {
     async function scanId() {
         if (busy || !idImageUrl || scanIssue) return
         setBusy('scan')
+        const request = generation.current
         try {
             const result = await post<Scan>('scan', { id_image: idImageUrl })
+            if (request !== generation.current) return
             if (result.verification_mode !== mode || !result.receipt ||
                 (mode === 'signed' ? !['left', 'right'].includes(result.turn ?? '') : result.prompt !== 'front')) {
                 throw new Error('Verification settings changed. Reload this page.')
@@ -324,11 +368,13 @@ export default function useEnrollment() {
         if (busy || !scan || proof || frames.length !== 3 || !idImageUrl) return
         setStep(4)
         setBusy('verify')
+        const request = generation.current
         try {
             const result = await post<Proof>('verify', {
                 attempt: scan.attempt, receipt, id_image: idImageUrl, captures: frames,
                 ...(attestation ? { attestation } : {}),
             })
+            if (request !== generation.current) return
             if (result.activation_eligible !== (mode !== 'local')) throw new Error('Verification settings changed. Reload this page.')
             setProof(result)
             setScan({ ...scan, receipt: '' })
@@ -346,8 +392,10 @@ export default function useEnrollment() {
     async function connectWallet() {
         if (busy || !proof) return
         setBusy('wallet')
+        const request = generation.current
         try {
             const result = await connectVarial()
+            if (request !== generation.current) return
             if ('address' in result) setWallet(result.address)
             else if (result.error !== CONNECT_CANCELLED) toast.error(result.error)
         } catch { toast.error('Unable to connect wallet.') }
@@ -357,22 +405,22 @@ export default function useEnrollment() {
     async function finish() {
         if (busy || step !== 5 || !proof || !scan || !walletAddress) return
         setBusy('sign')
+        const request = generation.current
         try {
             const signed = await signChallenge(proof.message, walletAddress)
-            if (!mounted.current) return
+            if (!mounted.current || request !== generation.current) return
             if ('error' in signed) { toast.error(signed.error); return }
             setBusy('submit')
-            const result = await post<{ activated: boolean }>('submit', {
+            const result = await post<{ activated: boolean, registry_pending: boolean }>('submit', {
                 attempt: scan.attempt, wallet_address: walletAddress, wallet_signature: signed.signature,
             })
             if (!mounted.current) return
-            if (result.activated !== proof.activation_eligible) throw new Error('Check your account status in Settings.')
-            setActivated(result.activated)
+            if (result.activated !== false || result.registry_pending !== proof.activation_eligible) {
+                throw new Error('Check your account status in Settings.')
+            }
+            setPending(result.registry_pending)
             resetId()
             setStep(6)
-            if (result.activated === true) {
-                setUser(current => current && current.id === user?.id ? { ...current, role: 'User' } : current)
-            }
         } catch (e) {
             resetId()
             toast.error(e instanceof Error ? e.message : 'Could not link your wallet. Check your status in Settings.')
@@ -380,7 +428,7 @@ export default function useEnrollment() {
     }
 
     return {
-        step, maxStep, goToStep, busy, scan, scanIssue, proof, captures, mode, activated, importSignedCapture,
+        step, maxStep, goToStep, busy, scan, scanIssue, proof, captures, mode, activated, pending, canRenew, importSignedCapture,
         canContinue: !busy && step < maxStep, advance: () => goToStep((step + 1) as KYCStep),
         back: () => goToStep((step - 1) as KYCStep), finish, scanId, compareFaces: () => verifyFrames(captures),
         cameraTarget, videoRef, openCamera, closeCamera, captureId: () => manualCapture.current?.(), documentGuide, guidance,
