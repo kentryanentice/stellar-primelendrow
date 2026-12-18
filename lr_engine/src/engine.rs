@@ -28,6 +28,15 @@ async fn main() {
     tracing_subscriber::fmt::init();
     dotenv().ok();
 
+    // Keep the Testnet signing credential out of the web deployment.
+    if env::args().nth(1).as_deref() == Some("identity-worker") {
+        if let Err(reason) = api::kyc::registry::run(init_db_pool().await).await {
+            eprintln!("Identity worker unavailable. {reason}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     // Run the same read-only startup checks without starting the HTTP
     // listener, payment workers, database sweeps or sending any evidence.
     if env::args().nth(1).as_deref() == Some("kyc-check") {

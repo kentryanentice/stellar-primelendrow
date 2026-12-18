@@ -36,27 +36,28 @@ function Enrollment() {
     if (step === 6) {
         return (
             <main className='kyc'>
-                <SuccessScreen activated={kyc.activated} onDone={() => navigate('/dashboard')} />
+                <SuccessScreen activated={kyc.activated} pending={kyc.pending} onDone={() => navigate(kyc.pending ? '/settings' : '/dashboard')} />
             </main>
         )
     }
 
-    if (user?.role === 'Verifying' || user?.role === 'User' || user?.role === 'Admin') {
-        const verifying = user.role === 'Verifying'
+    if (user?.role === 'Verifying' || (user?.role === 'User' && !kyc.canRenew && kyc.mode !== 'loading') || user?.role === 'Admin') {
+        const showStatus = user.role !== 'Admin'
+        const heading = user.role === 'Verifying' ? 'Verification already submitted'
+            : user.role === 'User' ? 'Check your verification status' : 'You’re already verified'
         return (
             <main className='kyc'>
                 <div className='kyc-guard'>
-                    <div className={`kyc-guard-icon${verifying ? ' is-verifying' : ' is-verified'}`}>
-                        {verifying ? <ShieldQuestion /> : <BadgeCheck />}
+                    <div className={`kyc-guard-icon${showStatus ? ' is-verifying' : ' is-verified'}`}>
+                        {showStatus ? <ShieldQuestion /> : <BadgeCheck />}
                     </div>
-                    <h2>{verifying ? 'Verification already submitted' : 'You’re already verified'}</h2>
-                    {verifying && <p>Track your status in Settings.</p>}
+                    <h2>{heading}</h2>
                     <button
                         type='button'
                         className='kyc-btn-primary'
-                        onClick={() => navigate(verifying ? '/settings' : '/dashboard')}
+                        onClick={() => navigate(showStatus ? '/settings' : '/dashboard')}
                     >
-                        {verifying ? 'Go to Settings' : 'Go to dashboard'}
+                        {showStatus ? 'Go to Settings' : 'Go to dashboard'}
                     </button>
                 </div>
             </main>

@@ -38,6 +38,14 @@ pub(super) enum Mode {
 }
 
 impl Mode {
+    pub(super) fn trusted(self) -> Option<&'static str> {
+        match self {
+            Self::Signed => Some("signed"),
+            Self::Service => Some("service"),
+            Self::Local => None,
+        }
+    }
+
     pub(super) fn challenge(self, left: bool) -> lr_kyc_engine::Challenge {
         match self {
             Self::Signed => lr_kyc_engine::Challenge::Signed { turn_left: left },

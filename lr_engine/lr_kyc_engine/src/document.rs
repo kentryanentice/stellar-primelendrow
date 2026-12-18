@@ -1,6 +1,7 @@
+pub(super) mod layout;
 mod paper;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 use super::ocr::Line;
 use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,8 @@ const PCN: &str = "philsys";
 const LICENSE: &str = "drivers-license";
 const PASSPORT: &str = "passport";
 const FIELD_MIN: f32 = 0.82;
+// Recovery requires stronger corroboration than an ordinary field read.
+const CONFIRM_MIN: f32 = 0.90;
 
 fn compact(s: &str) -> String {
     s.chars().filter(char::is_ascii_alphanumeric).collect()
@@ -222,10 +225,10 @@ struct Fields {
     expiry: Option<String>,
 }
 
-fn printed_pcn(lines: &[Line]) -> Result<Option<String>, Reason> {
+fn printed_pcn(lines: &[Line], min: f32) -> Result<Option<String>, Reason> {
     let mut numbers = lines
         .iter()
-        .filter(|l| l.confidence >= FIELD_MIN)
+        .filter(|l| l.confidence >= min)
         .filter_map(|l| number(&l.text, true));
     let number = numbers.next();
     if numbers.next().is_some() {
@@ -234,11 +237,24 @@ fn printed_pcn(lines: &[Line]) -> Result<Option<String>, Reason> {
     Ok(number)
 }
 
+fn license_name(s: &str) -> Option<(String, String, String)> {
+    let (last, given) = s.split_once(',')?;
+    Some((
+        last.trim().into(),
+        given
+            .replace(',', " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+        String::new(),
+    ))
+}
+
 fn card(lines: &[Line], national: bool) -> Result<Fields, Reason> {
     let field = |key| below(lines, key).map(|line| line.map(|l| l.text.trim()));
     let birth = field(Field::Birth)?.and_then(date);
     if national {
-        let number = printed_pcn(lines)?;
+        let number = printed_pcn(lines, FIELD_MIN)?;
         let name = match (
             field(Field::Last)?,
             field(Field::Given)?,
@@ -256,19 +272,7 @@ fn card(lines: &[Line], national: bool) -> Result<Fields, Reason> {
             expiry: None,
         })
     } else {
-        let name = field(Field::Last)?
-            .and_then(|s| s.split_once(','))
-            .map(|(last, given)| {
-                (
-                    last.trim().into(),
-                    given
-                        .replace(',', " ")
-                        .split_whitespace()
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                    String::new(),
-                )
-            });
+        let name = field(Field::Last)?.and_then(license_name);
         Ok(Fields {
             name,
             birth,
@@ -426,8 +430,8 @@ impl Fields {
     }
 }
 
-/// Keep the first result for every successful scan. Only a full-sized
-/// paper ID with a readable QR can trigger additional OCR.
+/// Evaluate the full image. Only a full-sized paper ID with a readable QR
+/// can trigger another full-image pass here. Field crops are handled separately.
 pub(super) fn scan(
     first: &[Line],
     second: &[Line],
@@ -463,13 +467,7 @@ pub(super) fn evaluate(
         };
         let id_type = reconcile(classify(first)?, classify(second)?)?;
         feedback.id_type = id_type;
-        if first.iter().chain(second).any(|l| {
-            let s = compact(&l.text);
-            s.contains("SPECIMEN")
-                || s.contains("YYYYMMDD")
-                || s.contains("SAMPLEONLY")
-                || s.contains("NOTVALIDFORIDENTIFICATION")
-        }) {
+        if first.iter().chain(second).any(specimen) {
             return Err(Reason::Specimen);
         }
         let id_type = id_type.ok_or(Reason::Unrecognized)?;
@@ -500,6 +498,14 @@ pub(super) fn evaluate(
             Err(feedback)
         }
     }
+}
+
+fn specimen(line: &Line) -> bool {
+    let s = compact(&line.text);
+    s.contains("SPECIMEN")
+        || s.contains("YYYYMMDD")
+        || s.contains("SAMPLEONLY")
+        || s.contains("NOTVALIDFORIDENTIFICATION")
 }
 
 #[cfg(test)]
@@ -535,14 +541,16 @@ fn mrz_date(s: &str, latest: i32) -> Option<String> {
         .map(|d| d.to_string())
 }
 
+fn mrz_row(l: &Line) -> bool {
+    l.confidence >= FIELD_MIN
+        && l.text.len() == 44
+        && l.text
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'<')
+}
+
 fn passport(lines: &[Line], today: NaiveDate) -> Result<Fields, Reason> {
-    let valid = |l: &&Line| {
-        l.confidence >= FIELD_MIN
-            && l.text.len() == 44
-            && l.text
-                .bytes()
-                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'<')
-    };
+    let valid = |l: &&Line| mrz_row(l);
     let mut upper = lines
         .iter()
         .filter(valid)

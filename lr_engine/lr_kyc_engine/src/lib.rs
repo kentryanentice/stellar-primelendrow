@@ -149,11 +149,11 @@ impl Engine {
                 err
             });
         let (identity, paper, frame) = match original {
-            Ok(id) => (id, paper, None),
-            Err(Error::Rejected(issue)) if !small && can_rectify(issue.code, paper) => {
-                let Some(frame) = framing::detect(&photo) else {
-                    return Err(Error::Rejected(issue));
-                };
+            Err(Error::Rejected(issue))
+                if !small
+                    && can_rectify(issue.code, paper)
+                    && let Some(frame) = framing::detect(&photo) =>
+            {
                 if !frame.large_enough() {
                     return Err(Error::Rejected(ScanIssue::new(
                         Reason::Resolution,
@@ -166,14 +166,21 @@ impl Engine {
                 let normal = self.read(&corrected)?;
                 let contrast = self.read_pass(&corrected, true)?;
                 let corrected_paper = document::paper_layout(&normal, &contrast);
-                let id = self.read_identity(
+                let result = self.read_identity(
                     &corrected,
                     &normal,
                     &contrast,
                     today,
                     corrected_paper,
                     Some(&photo),
-                )?;
+                );
+                let id = document::layout::View {
+                    photo: &corrected,
+                    first: &normal,
+                    second: &contrast,
+                    today,
+                }
+                .refine(self, result, Some(&photo))?;
                 if (paper && !corrected_paper)
                     || !document::consistent(&first, &id, corrected_paper, today)
                     || !document::consistent(&enhanced, &id, corrected_paper, today)
@@ -185,7 +192,16 @@ impl Engine {
                 }
                 (id, corrected_paper, Some(frame))
             }
-            Err(err) => return Err(err),
+            result => {
+                let id = document::layout::View {
+                    photo: &photo,
+                    first: &first,
+                    second: &enhanced,
+                    today,
+                }
+                .refine(self, result, None)?;
+                (id, paper, None)
+            }
         };
         let id_type = match identity.id_type.as_str() {
             "philsys" => "philsys",
@@ -394,6 +410,7 @@ mod tests {
         assert!(engine.read(&blank).unwrap().is_empty());
         assert!(matches!(engine.face(&blank), Err(Error::Face)));
         check_corrected_camera_photo(&mut engine);
+        document::tests::check_field_recovery(&mut engine);
         let embedding = engine.encode(&RgbImage::new(112, 112)).unwrap();
         assert_eq!(embedding.len(), 128);
         let scores = engine

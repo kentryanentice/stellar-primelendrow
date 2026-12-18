@@ -1,19 +1,17 @@
 //! Bounded recovery for one uncertain printed name on a paper ePhilID.
 use super::{
-    Field, Identity, Line, PCN, Reason, ScanIssue, below, date, evaluate, paper_layout, printed_pcn,
+    CONFIRM_MIN, FIELD_MIN, Field, Identity, Line, PCN, Reason, ScanIssue, below, date, evaluate,
+    paper_layout, printed_pcn,
 };
 use crate::{Error, Result, ephil::Claims};
 use chrono::NaiveDate;
-
-// Recovery requires stronger corroboration than an ordinary field read.
-const CONFIRM_MIN: f32 = 0.90;
 
 pub(super) fn same_name(a: &str, b: &str) -> bool {
     a.split_whitespace().eq(b.split_whitespace())
 }
 
 fn identifiers_match(lines: &[Line], qr: &Claims) -> bool {
-    matches!(printed_pcn(lines), Ok(Some(pcn)) if pcn == qr.number)
+    matches!(printed_pcn(lines, FIELD_MIN), Ok(Some(pcn)) if pcn == qr.number)
         && match below(lines, Field::Birth) {
             Ok(None) => true, // The birth date is usually only in the QR.
             Ok(Some(line)) => date(&line.text).as_ref() == Some(&qr.birth),
@@ -24,7 +22,11 @@ fn identifiers_match(lines: &[Line], qr: &Claims) -> bool {
 // Never select whichever pass happens to agree with the QR. Both original
 // readings must agree on the PCN and every other printed name. A conflicting
 // reading is eligible only if it is the weaker of the two.
-fn uncertain_field(first: &[Line], second: &[Line], qr: &Claims) -> Option<(Field, &'static str)> {
+pub(super) fn uncertain_field(
+    first: &[Line],
+    second: &[Line],
+    qr: &Claims,
+) -> Option<(Field, &'static str)> {
     if !identifiers_match(first, qr) || !identifiers_match(second, qr) {
         return None;
     }

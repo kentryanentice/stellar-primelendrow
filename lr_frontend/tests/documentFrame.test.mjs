@@ -10,7 +10,7 @@ const { outputText } = ts.transpileModule(source, {
 const { inspectFrame, createBurst, guideCorners } =
     await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
 
-function sample({ w = 480, h = 270, fill = 0.86, tilt = 0, tone = 204, glare = false, text = true, offset = 0 } = {}) {
+function sample({ w = 480, h = 270, fill = 0.86, tilt = 0, tone = 204, glare = false, text = true, offset = 0, qr = false, paper = false } = {}) {
     const image = new Uint8ClampedArray(w * h * 4)
     const width = Math.min(w, h * 1.56) * fill
     for (let i = 0; i < w * h; i++) {
@@ -19,6 +19,10 @@ function sample({ w = 480, h = 270, fill = 0.86, tilt = 0, tone = 204, glare = f
         let value = 10
         if (Math.abs(x) < width / 2 && Math.abs(y) < width / 3.12) {
             value = text && Math.abs(y % 19) < 3 && Math.abs(x) < width * 0.4 ? 24 : tone
+            if (paper && x < -0.15 * width && y > width * 0.1 && Math.abs(y % 12) < 2) value = 24
+            if (qr && (paper ? x > 0 && y < width * 0.13 : x > width * 0.23 && Math.abs(y) < width * 0.12)) {
+                value = (Math.floor(x / 3) + Math.floor(y / 3)) % 2 ? 14 : 225
+            }
             if (glare && x > 0 && x < width * 0.17 && y > 0 && y < width * 0.15) value = 255
         }
         image.fill(value, i * 4, i * 4 + 3)
@@ -34,6 +38,13 @@ test('finds a landscape card in both orientations with modest skew', () => {
         assert.ok(frame.corners[0].x < frame.corners[1].x)
         assert.ok(frame.corners[1].y < frame.corners[2].y)
     }
+})
+
+test('a sharp QR cannot mask missing text or win the sharpest-frame selection', () => {
+    assert.match(sample({ text: false, qr: true }).hint, /focus on the text/)
+    // Small corner-fit changes shift the sampling grid by a fraction of a pixel.
+    assert.ok(Math.abs(sample({ qr: true }).sharpness / sample().sharpness - 1) < 0.01)
+    assert.equal(sample({ qr: true, paper: true, text: false }).hint, null)
 })
 
 test('prompts for missing edges, a small card, low light, glare and no interior detail', () => {

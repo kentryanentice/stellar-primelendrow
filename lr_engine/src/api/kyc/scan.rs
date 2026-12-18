@@ -1,6 +1,9 @@
+#[cfg(test)]
+pub(super) mod browser_inputs;
 pub(super) mod capture;
 use super::{
     evidence::{Attestation, Mode, Outcome, Verifier},
+    registry::{self, Policy},
     shared::*,
     submit::{check_message, wallet_message},
 };
@@ -73,6 +76,7 @@ struct Runtime {
     engine: Mutex<Engine>,
     verifier: Verifier,
     threshold: f32,
+    policy: Option<Policy>,
 }
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 
@@ -89,8 +93,17 @@ pub async fn initialize(pool: &PgPool) -> Result<&'static str, &'static str> {
     if crypto::kyc_index(b"").is_none() {
         return Err("Check KYC_HASH_SECRET");
     }
-    sqlx::query("SELECT a.wallet_nonce, k.member_reference FROM public.kyc_attempts a, public.kyc_submissions k LIMIT 0")
+    let policy = if verifier.mode() == Mode::Local {
+        None
+    } else {
+        Some(Policy::configured(verifier.mode(), threshold)?)
+    };
+    sqlx::query("SELECT a.wallet_nonce,k.member_reference FROM public.kyc_attempts a,public.kyc_submissions k LIMIT 0")
         .execute(pool).await.map_err(|_|"Check the database connection and migration 057")?;
+    if policy.is_some() {
+        sqlx::query("SELECT a.document_index, c.member_hash FROM public.kyc_attempts a, public.credit_identities c LIMIT 0")
+            .execute(pool).await.map_err(|_|"Apply credit identity migration 058")?;
+    }
     let dir = std::env::var_os("KYC_MODEL_DIR")
         .map(PathBuf::from)
         .ok_or("Set KYC_MODEL_DIR")?;
@@ -123,6 +136,7 @@ pub async fn initialize(pool: &PgPool) -> Result<&'static str, &'static str> {
             engine: Mutex::new(engine),
             verifier,
             threshold,
+            policy,
         })
         .map_err(|_| "KYC already initialized")?;
     Ok(status)
@@ -184,11 +198,32 @@ pub(super) async fn begin(
     let mut tx = pool.begin().await.map_err(db)?;
     // Serialize concurrent requests before counting. Even unreadable scans
     // consume an attempt, across tabs, sign-ins and application replicas.
-    sqlx::query_scalar::<_,Uuid>(
-        "SELECT id FROM public.users WHERE id=$1 AND role IN ('Pending','User')
-         AND NOT EXISTS (SELECT 1 FROM public.kyc_submissions WHERE user_id=$1 AND status!='rejected')
-         FOR UPDATE")
-        .bind(user).fetch_optional(&mut *tx).await.map_err(db)?.ok_or(EXPIRED)?;
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM public.users WHERE id=$1 AND role IN ('Pending','User') FOR UPDATE",
+    )
+    .bind(user)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db)?
+    .ok_or(EXPIRED)?;
+    let blocked = if mode() == Some(Mode::Local) {
+        "SELECT EXISTS(SELECT 1 FROM public.kyc_submissions WHERE user_id=$1 AND status<>'rejected')"
+    } else {
+        "SELECT EXISTS(SELECT 1 FROM public.kyc_submissions WHERE user_id=$1 AND status<>'rejected'
+                AND member_reference IS NULL)
+             OR EXISTS(SELECT 1 FROM public.credit_identities WHERE user_id=$1 AND pending)"
+    };
+    if sqlx::query_scalar::<_, bool>(blocked)
+        .bind(user)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db)?
+    {
+        return Err((
+            StatusCode::CONFLICT,
+            "Verification is already submitted. Check Settings.",
+        ));
+    }
     let count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM public.kyc_attempts WHERE user_id=$1 AND started_at>$2",
     )
@@ -322,7 +357,27 @@ pub async fn verify(
         .verifier
         .check(id, left, &identity, &document, &frames, attestation)
         .await?;
-    issue_wallet_challenge(&pool, id, &identity.id_number, &identity.id_type, outcome).await
+    let until = identity
+        .expiry
+        .as_deref()
+        .map(|d| {
+            d.parse::<chrono::NaiveDate>()
+                .ok()?
+                .succ_opt()?
+                .and_hms_opt(0, 0, 0)
+                .map(|v| v.and_utc().timestamp())
+        })
+        .unwrap_or(Some(i64::MAX))
+        .ok_or(INVALID)?;
+    issue_wallet_challenge(
+        &pool,
+        id,
+        &identity.id_number,
+        &identity.id_type,
+        outcome,
+        runtime.policy.as_ref().map(|policy| (policy, until)),
+    )
+    .await
 }
 
 pub(super) async fn issue_wallet_challenge(
@@ -331,10 +386,11 @@ pub(super) async fn issue_wallet_challenge(
     number: &str,
     kind: &str,
     outcome: Outcome,
+    policy: Option<(&Policy, i64)>,
 ) -> Result<Json<Verified>, E> {
     let now = Utc::now().timestamp();
     let nonce = Uuid::new_v4();
-    let expires_at = now + 300;
+    let expires_at = policy.map_or(now + 300, |(p, end)| (now + 300).min(now + p.ttl).min(end));
     let (rows, message, activation_eligible) = match outcome {
         // No document/subject indexes, no verified state. A local check can
         // only redeem a purpose-specific, non-enrolling wallet signature.
@@ -353,16 +409,28 @@ pub(super) async fn issue_wallet_challenge(
             (rows, check_message(id, nonce, expires_at), false)
         }
         Outcome::Authenticated { subject } => {
+            let (policy, document_until) = policy.ok_or(UNAVAILABLE)?;
+            let until = document_until.min(now + policy.ttl);
+            if expires_at <= now {
+                return Err(EXPIRED);
+            }
+            let index = registry::document_index(kind, number).ok_or(UNAVAILABLE)?;
             let doc_hash = crypto::blind_index(number).ok_or(UNAVAILABLE)?;
             let subject_hash =
                 crypto::kyc_index(format!("PrimeLendRow/person/v1\0{subject}").as_bytes())
                     .ok_or(UNAVAILABLE)?;
             let rows = sqlx::query(
-                "UPDATE public.kyc_attempts SET state='verified',doc_type=$2,doc_hash=$3,
-                subject_hash=$4,wallet_nonce=$5,expires_at=$6 WHERE id=$1 AND state='checking'
+                "UPDATE public.kyc_attempts a SET state='verified',doc_type=$2,doc_hash=$3,
+                subject_hash=$4,wallet_nonce=$5,expires_at=$6,document_index=$8,
+                policy_until=$9,registry_contract=$10,verifier=$11,face_threshold=$12
+                WHERE id=$1 AND state='checking'
                 AND expires_at>$7 AND wallet_nonce IS NULL
-                AND NOT EXISTS (SELECT 1 FROM public.kyc_submissions
-                    WHERE status <> 'rejected' AND (id_number_hash=$3 OR subject_hash=$4))",
+                AND NOT EXISTS (SELECT 1 FROM public.kyc_submissions k
+                    WHERE k.status <> 'rejected' AND (
+                      (k.user_id<>a.user_id AND (k.id_number_hash=$3 OR k.subject_hash=$4))
+                      OR (k.user_id=a.user_id AND k.subject_hash IS DISTINCT FROM $4)))
+                AND NOT EXISTS (SELECT 1 FROM public.credit_documents d JOIN public.kyc_submissions k USING(member_hash)
+                     WHERE (d.document_index=$8 OR d.legacy_index=$3) AND k.user_id<>a.user_id)",
             )
             .bind(id)
             .bind(kind)
@@ -371,10 +439,19 @@ pub(super) async fn issue_wallet_challenge(
             .bind(nonce)
             .bind(expires_at)
             .bind(now)
+            .bind(index)
+            .bind(until)
+            .bind(&policy.contract)
+            .bind(policy.verifier)
+            .bind(policy.threshold)
             .execute(pool)
             .await
             .map_err(db)?;
-            (rows, wallet_message(id, nonce, expires_at), true)
+            (
+                rows,
+                wallet_message(id, nonce, expires_at, &policy.contract),
+                true,
+            )
         }
     };
     if rows.rows_affected() != 1 {

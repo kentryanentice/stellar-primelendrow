@@ -317,6 +317,14 @@ mod tests {
 
     use super::*;
 
+    #[tokio::test]
+    #[ignore = "run through check_integration.sh with models and disposable PostgreSQL"]
+    async fn reject_spoofed_browser_inputs() {
+        // Keep validation failures distinct from the IP limiter in this batch.
+        let limiter = RateLimiter::new(240, 100, Duration::from_secs(60), "fixture".into());
+        kyc::check_browser_inputs(routes(limiter.clone(), limiter)).await;
+    }
+
     /// Status, whether an `Allow` header came back, and the body.
     async fn call(method: &str, path: &str) -> (StatusCode, bool, Vec<u8>) {
         let limiter = RateLimiter::new(100, 100, Duration::from_secs(60), "test".into());

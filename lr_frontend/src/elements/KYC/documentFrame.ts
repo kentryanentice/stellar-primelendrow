@@ -95,8 +95,10 @@ export function inspectFrame(rgba: Uint8ClampedArray, w: number, h: number, sour
         return { corners, hint: 'Hold the camera directly above the ID', sharpness: 0 }
     }
 
-    // Sample the inside only. A sharp card edge alone cannot establish focus.
-    let sum = 0, count = 0, detail = 0
+    // Measure separate text bands. The high-contrast portrait, signature
+    // and QR must not outweigh blurred names in the frame selection.
+    let sum = 0, count = 0
+    const bands = Array.from({ length: 5 }, () => ({ total: 0, detail: 0, edges: 0 }))
     const tiles = new Uint32Array(8 * 6)
     const pixels = new Uint32Array(tiles.length)
     for (let row = 0; row < height * 0.88; row++) {
@@ -112,17 +114,31 @@ export function inspectFrame(rgba: Uint8ClampedArray, w: number, h: number, sour
             if (l >= 250) tiles[tile]++
             sum += l
             const laplace = 4 * l - gray[p - 1] - gray[p + 1] - gray[p - w] - gray[p + w]
-            detail += Math.min(laplace * laplace, 40000)
+            // The printed ePhilID has a dense code above the lower name rows.
+            // Other supported IDs have their details in the middle column.
+            let band = -1
+            if (u > 0.52 && u < 0.85 && v < 0.24) band = 0
+            else if (u > 0.38 && u < 0.66 && v >= 0.28 && v < 0.74) band = v < 0.5 ? 1 : 2
+            else if (u < 0.38 && v >= 0.65) band = v < 0.8 ? 3 : 4
+            if (band >= 0) {
+                const area = bands[band]
+                area.total++
+                area.detail += Math.min(laplace * laplace, 10000)
+                if (Math.abs(laplace) > 55) area.edges++
+            }
             count++
         }
     }
-    const sharpness = detail / count
+    const paper = bands[0].edges > bands[0].total * 0.25
+    const focus = (i: number) => bands[i].detail / Math.max(1, bands[i].total)
+    const top = focus(paper ? 3 : 1), bottom = focus(paper ? 4 : 2)
+    const sharpness = Math.sqrt(top * bottom)
     const clipped = tiles.filter((n, i) => n > pixels[i] * 0.75).length
     let hint = null
     if (sum / count < 80) hint = 'Add more light'
     else if (sum / count > 248 || (clipped > 0 && clipped <= 8 && sum / count < 221)) {
         hint = 'Tilt slightly to reduce glare'
-    } else if (sharpness < 130) hint = 'Hold still and let the camera focus'
+    } else if (sharpness < 130 || Math.min(top, bottom) < 55) hint = 'Hold still and let the camera focus on the text'
     return { corners, hint, sharpness }
 }
 

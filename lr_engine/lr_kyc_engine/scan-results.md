@@ -1,5 +1,35 @@
 # Local document scan checks
 
+## Field extraction and camera focus, 18 December 2026
+
+The [offline camera check](README.md#checking-photos-offline) used one
+previously supplied digital National ID. Each of 15 views used a width
+between 810 and 1160 pixels, varying blur, uneven light, warm tint, JPEG
+encoding and sometimes an outer margin. A match requires every field
+to equal the clean scan.
+
+| Engine | Exact matches | Accepted with different fields | Rejected |
+| --- | ---: | ---: | ---: |
+| Before field checks | 7 | 3 | 5 |
+| With field checks | 8 | 0 | 7 |
+
+The earlier differences involved the PCN or names. The new checks requested
+two more retakes overall. The original camera file from the failure screenshot
+was unavailable. The model test also recreates a read with only the type and
+PCN using fictional text under uneven light. It recovers the names and birth
+date and still fails the portrait check.
+
+Both paper ePhilIDs, the passport and the digital National ID still extracted.
+The related three documents agreed on shared fields. The five negative photos
+and 25 portrait-free sheets were rejected. This set lacks a positive,
+unexpired driver's license and a positive physical PhilID.
+
+In a separate browser preview test, ten of twelve clear renderings across
+three frame sizes were ready to capture. The other two prompted for visible
+corners. All four blurred views stopped automatic capture. These checks
+measure repeatability on a few files. Physical phone and broader applicant
+testing are still needed.
+
 ## Camera simulations, 17 December 2026
 
 An offline Chromium canvas stream rendered four previously supplied files at

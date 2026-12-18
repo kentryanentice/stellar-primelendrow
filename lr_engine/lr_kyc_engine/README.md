@@ -16,9 +16,17 @@ With the model directory exported, run the following from `lr_engine`. The inspe
 cargo run --locked -p lr_kyc_engine --example inspect -- /path/to/images/*
 cargo run --locked -p lr_kyc_engine --example inspect -- --same-holder /path/to/related/*
 cargo run --locked -p lr_kyc_engine --example inspect -- --expect-rejection /path/to/negative/*
+cargo run --locked -p lr_kyc_engine --example inspect -- --camera-check /path/to/clear-card.jpg
 ```
 
 The first command reports outcomes. The second requires extraction for all images and compares given names, surname and birth date against the first document. For matching document types it also compares the document number, middle name and expiry. Put the printed ePhilID first when comparing it with a digital copy. The third command fails if any image advances past the document scan.
+
+The camera check uses a clear landscape scan as a reference. For each input
+it creates 15 views in memory with different sizes, blur, lighting, color cast
+and margins. It reports exact matches, differing results and rejections.
+It fails if the reference is unreadable, any accepted view differs or no
+view matches. Check the reference against the actual card separately.
+Repeated readings can agree on the same error.
 
 ### Supported layouts and limits
 
@@ -35,20 +43,38 @@ The first command reports outcomes. The second requires extraction for all image
 
 Use a plain, contrasting background and keep all four corners in view.
 The browser samples a small preview for focus, glare, light, motion and
-framing. After two steady frames it keeps the sharpest of the next four.
+framing. It checks two text areas, using the lower name rows when it
+detects a dense upper QR code. Both areas must be in focus. After two
+steady frames it keeps the sharpest of the next four.
 **Capture now** takes the current frame when the outline is hard to detect.
 The preview is local. **Continue** sends the selected full photo for scanning.
 Run `npm run test:document` and `npm run test:liveness` from `lr_frontend`.
 
-The server treats uploaded and camera photos identically. Successful reads
-keep their original result. For missing fields or an unreadable paper QR,
+The server treats uploaded and camera photos identically.
+For missing fields or an unreadable paper QR,
 the server may detect four edges and try one perspective-corrected view.
 This needs an upright, roughly centered ID with visible boundaries, at
 least 600 × 300 pixels on average across opposite edges. The corrected
 image stays in memory. A readable conflicting field, extra QR, expired
 document, invalid signature or failed passport checksum stops the retry.
-The server still checks for a single portrait in the full scene. A recovered
-read also requires its facial landmarks inside the detected document.
+The server still checks for a single portrait in the full scene. When using
+perspective correction it also requires the facial landmarks inside the
+detected document.
+
+The Rust engine uses separate templates for digital National ID, physical
+PhilID, paper ePhilID, driver's license and passport data pages. For missing
+fields it can read focused crops from the original or corrected photo. Each
+crop gets a normal pass and a second pass with local lighting correction
+and a different detector size. Printed names and dates require labels.
+Passport recovery requires the same two complete 44-character rows in both
+passes, with valid checksums.
+
+The normal confidence minimum remains 0.82. Missing values need two
+matching reads at 0.90 or higher. Digital National ID fields also get
+cross-checked when the full-image passes lack agreement. This can recover
+an omitted middle name or request a retake after a previously successful
+scan. Extra OCR takes longer on uncertain images. The templates and
+lighting correction use the existing self-hosted models.
 
 The receipt and subsequent face comparison use the same original photo.
 Camera hints are advisory. They cannot establish document authenticity,
@@ -65,11 +91,16 @@ stronger one scores at least 0.90 and matches the QR.
 The engine retries once with an 832-pixel detector grid. Each new view must
 locate the disputed field under its label, score at least 0.90 for that field
 and independently pass the full print-to-QR checks. Both extracted identities
-must match. The 0.90 cutoff is a conservative OCR heuristic and needs wider
+must match. If a printed name is still missing, a final focused retry
+requires both original PCNs to match the QR, only one uncertain name and
+two matching crop reads of that name at 0.90 or higher. The printed fields
+must agree with the QR. The 0.90 cutoff is an OCR heuristic that needs wider
 testing. The portrait check, signature policy and wallet enrollment flow still
 use the original evidence. No QR value substitutes for an unreadable printed name.
 
 ## Running local checks
+
+For trusted enrollment, apply private migration `058_credit_identity.sql` and follow the [Testnet worker guide](../scripts/CREDIT_IDENTITY.md). The following settings cover local checks.
 
 The backend reads `.env` at startup. It needs `DATABASE_URL` and the private migrations through `057_automated_kyc.sql`. Use the full frontend for `/verification`. A deployment needs all seven checksum-verified files mounted read-only at `KYC_MODEL_DIR`. The container excludes `target`.
 
@@ -93,7 +124,7 @@ SQLX_OFFLINE=true cargo run --locked --bin lr_engine
 | Mode | Checks and result |
 | --- | --- |
 | `local` | The Rust server checks the ID layout, dates, face match, head motion, two anti-spoofing models per frame and a one-time test wallet signature. It sends no evidence to another verifier. The account stays pending. No wallet link or approval is stored. |
-| `signed` | The server additionally verifies signed evidence from a trusted capture and identity system locally. A separate enrollment signature can then link the wallet and activate the account. |
+| `signed` | The server additionally verifies signed evidence from a trusted capture and identity system locally. A separate wallet signature can then queue registration. Activation waits for Testnet confirmation. |
 | `service` | The server sends evidence to the explicitly configured HTTPS verifier after local checks pass. A successful decision allows the enrollment signature. |
 
 ## Automatic face capture
@@ -107,8 +138,9 @@ The browser samples the unmirrored camera while each prompt is active. It sends 
 3. The server checks one face, both presentation models, face continuity, pose progression and repeated frames. It consumes each receipt atomically and returns a fresh receipt and the next prompt. After alignment the server requests both turns in random order, optionally asks for an extra center view, and finishes facing forward. Each movement has a 20-second deadline. A null prompt ends capture.
 4. `POST /kyc/verify` requires the final receipt, attempt, original ID and three accepted endpoints in turn order followed by the final front view. The server checks their digests, matches all three against the ID portrait and each other, and applies the configured evidence policy. Client scores or decisions cannot advance the flow. A failed check requires a fresh scan.
 5. For authenticated evidence the server checks the document and trusted subject against existing enrollments before requesting a wallet signature. Database uniqueness checks still apply at submission. Cross-document matching depends on the same trusted subject across documents.
+6. `POST /kyc/submit` takes the attempt, wallet address and signature. HTTP 202 means registration is pending. Poll `GET /kyc/status` for the confirmed revision and refresh the session. Local wallet tests return HTTP 200 with no registration.
 
-Deploy both applications together. This protocol uses migration 057. During capture, the attempt’s session hash commits to the session and the current receipt. A successful claim restores the original binding before issuing another prompt or wallet challenge. Old receipts cannot continue across the upgrade.
+Deploy both applications together. Local capture uses migration 057. Automated issuance and renewal also need migration 058. During capture, the attempt’s session hash commits to the session and the current receipt. A successful claim restores the original binding before issuing another prompt or wallet challenge. Old receipts cannot continue across the upgrade.
 
 Receipt replay protection is shared across workers through PostgreSQL. The extra 15-minute check for identical decoded images is an in-memory cache per engine. It expires entries on subsequent use and resets on restart. It does not identify people across accounts. Neither sampled motion nor a face match establishes that the browser is using a genuine camera. See [NIST guidance on injected media](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/). Passport chip authentication and driver’s license issuer checks require independent evidence. Local checks alone keep the account pending.
 

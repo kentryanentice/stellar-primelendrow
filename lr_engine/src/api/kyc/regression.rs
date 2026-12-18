@@ -1,6 +1,7 @@
 //! Runs only under scripts/check_integration.sh, with an isolated PostgreSQL instance.
 use super::{
     evidence::{Mode, Outcome},
+    registry::{self, Policy},
     scan::{
         begin,
         capture::{claim, publish},
@@ -18,7 +19,39 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-async fn account(pool: &PgPool) -> (Uuid, HeaderMap) {
+#[test]
+fn browser_cannot_supply_decisions_at_any_step() {
+    use super::scan::{Scan, Verify, capture::Capture};
+    use serde_json::json;
+    for field in [
+        "identity",
+        "id_number",
+        "score",
+        "liveness_passed",
+        "face_match_score",
+        "approved",
+        "member_hash",
+        "verification_mode",
+        "activation_eligible",
+        "registry_pending",
+        "tx_hash",
+    ] {
+        let mut scan = json!({"id_image":"test"});
+        let mut capture =
+            json!({"attempt":Uuid::new_v4(),"receipt":"opaque","frames":["1","2","3","4","5"]});
+        let mut verify = json!({"attempt":Uuid::new_v4(),"receipt":"opaque","id_image":"test","captures":["a","b","c"]});
+        for body in [&mut scan, &mut capture, &mut verify] {
+            body[field] = json!(true);
+        }
+        assert!(serde_json::from_value::<Scan>(scan).is_err());
+        assert!(serde_json::from_value::<Capture>(capture).is_err());
+        assert!(serde_json::from_value::<Verify>(verify).is_err());
+    }
+    assert!(super::shared::decode_image("").is_err());
+    assert!(super::shared::decode_image("data:image/jpeg;base64,").is_err());
+}
+
+pub(super) async fn account(pool: &PgPool) -> (Uuid, HeaderMap) {
     let user = Uuid::new_v4();
     let name = format!("test{}", user.simple());
     sqlx::query(
@@ -33,7 +66,7 @@ async fn account(pool: &PgPool) -> (Uuid, HeaderMap) {
     (user, session(pool, user).await)
 }
 
-async fn session(pool: &PgPool, user: Uuid) -> HeaderMap {
+pub(super) async fn session(pool: &PgPool, user: Uuid) -> HeaderMap {
     let sid = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO sessions(id,user_id,created_at,expires_at) VALUES($1,$2,0,2100000000)",
@@ -63,25 +96,48 @@ async fn attempt(pool: &PgPool, user: Uuid, h: &HeaderMap) -> Uuid {
     .unwrap()
 }
 
+fn policy() -> Policy {
+    Policy {
+        contract: format!("{}", stellar_strkey::Contract([23; 32])),
+        verifier: "signed",
+        threshold: 0.5,
+        ttl: 86400,
+    }
+}
+
+async fn prepared(pool: &PgPool, id: Uuid, hash: &str) -> registry::Job {
+    sqlx::query_as(
+        "UPDATE identity_registry_jobs SET state='prepared',tx_hash=$2,envelope='simulation'
+        WHERE attempt_id=$1 AND state='queued' RETURNING *",
+    )
+    .bind(id)
+    .bind(hash)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
 // Simulate the output of the evidence checks strictly inside this test DB.
 async fn verified(pool: &PgPool, id: Uuid, doc: &str, person: &str, seed: u8) -> serde_json::Value {
     let nonce = Uuid::new_v4();
     let expires = Utc::now().timestamp() + 300;
     sqlx::query(
         "UPDATE kyc_attempts SET state='verified',doc_type='passport',doc_hash=$2,subject_hash=$3,
-        wallet_nonce=$4,expires_at=$5 WHERE id=$1",
+        wallet_nonce=$4,expires_at=$5,registry_contract=$6,document_index=$7,verifier='signed',face_threshold=0.5,policy_until=$5+86400 WHERE id=$1",
     )
     .bind(id)
     .bind(doc)
     .bind(person)
     .bind(nonce)
     .bind(expires)
+    .bind(policy().contract)
+    .bind(registry::document_index("passport",doc).unwrap())
     .execute(pool)
     .await
     .unwrap();
     let key = SigningKey::from_bytes(&[seed; 32]);
     let address = stellar_strkey::ed25519::PublicKey(key.verifying_key().to_bytes()).to_string();
-    let msg = wallet_message(id, nonce, expires);
+    let msg = wallet_message(id, nonce, expires, &policy().contract);
     let bytes = Sha256::digest(format!("Stellar Signed Message:\n{msg}"));
     let signature = STANDARD.encode(key.sign(&bytes).to_bytes());
     serde_json::json!({"attempt":id,"wallet_address":address.as_str(),"wallet_signature":signature})
@@ -113,13 +169,14 @@ async fn local_checks_never_activate_even_with_a_valid_wallet_signature() {
         .execute(&pool)
         .await
         .unwrap();
-    let challenge = issue_wallet_challenge(&pool, id, "fake-doc", "passport", Outcome::Checked)
-        .await
-        .unwrap();
+    let challenge =
+        issue_wallet_challenge(&pool, id, "fake-doc", "passport", Outcome::Checked, None)
+            .await
+            .unwrap();
     let result = serde_json::to_value(&challenge.0).unwrap();
     assert_eq!(result["activation_eligible"], false);
     assert!(
-        issue_wallet_challenge(&pool, id, "fake-doc", "passport", Outcome::Checked)
+        issue_wallet_challenge(&pool, id, "fake-doc", "passport", Outcome::Checked, None)
             .await
             .is_err()
     );
@@ -192,8 +249,41 @@ async fn enrollment_regression() {
     let (one, two) = tokio::join!(finish(&pool, &h, &proof), finish(&pool, &h, &proof));
     assert!(matches!(
         (one, two),
-        (StatusCode::CREATED, StatusCode::CONFLICT) | (StatusCode::CONFLICT, StatusCode::CREATED)
+        (StatusCode::ACCEPTED, StatusCode::CONFLICT) | (StatusCode::CONFLICT, StatusCode::ACCEPTED)
     ));
+    assert!(require_verified_user(&pool, &h).await.is_err());
+    assert!(
+        begin(
+            &pool,
+            user,
+            &binding(&h).unwrap(),
+            true,
+            Utc::now().timestamp()
+        )
+        .await
+        .is_err()
+    );
+    let hash = "a".repeat(64);
+    let job = prepared(&pool, id, &hash).await;
+    assert!(
+        registry::confirm(&pool, &job, "wrong registry", &hash, 99)
+            .await
+            .is_err()
+    );
+    assert!(
+        registry::confirm(&pool, &job, &policy().contract, "wrong hash", 99)
+            .await
+            .is_err()
+    );
+    assert!(require_verified_user(&pool, &h).await.is_err());
+    registry::confirm(&pool, &job, &policy().contract, &hash, 99)
+        .await
+        .unwrap();
+    assert!(
+        registry::confirm(&pool, &job, &policy().contract, &hash, 99)
+            .await
+            .is_err()
+    );
     assert_eq!(require_verified_user(&pool, &h).await.unwrap(), user);
     let stored:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM kyc_submissions k JOIN wallets w ON k.user_id=w.user_id
         JOIN kyc_audit_log a ON k.id=a.submission_id WHERE k.user_id=$1 AND k.status='approved'
@@ -312,7 +402,7 @@ async fn trusted_duplicates_stop_before_a_wallet_signature_is_requested() {
     let person = crypto::kyc_index(b"PrimeLendRow/person/v1\0test-member-one").unwrap();
     let id = attempt(&pool, owner, &headers).await;
     let v = verified(&pool, id, &doc, &person, 45).await;
-    assert_eq!(finish(&pool, &headers, &v).await, StatusCode::CREATED);
+    assert_eq!(finish(&pool, &headers, &v).await, StatusCode::ACCEPTED);
 
     let (user, h) = account(&pool).await;
     for (number, subject, allowed) in [
@@ -327,7 +417,15 @@ async fn trusted_duplicates_stop_before_a_wallet_signature_is_requested() {
         let decision = Outcome::Authenticated {
             subject: subject.into(),
         };
-        let response = issue_wallet_challenge(&pool, id, number, "passport", decision).await;
+        let response = issue_wallet_challenge(
+            &pool,
+            id,
+            number,
+            "passport",
+            decision,
+            Some((&policy(), i64::MAX)),
+        )
+        .await;
         assert_eq!(response.is_ok(), allowed);
         let has_nonce: bool =
             sqlx::query_scalar("SELECT wallet_nonce IS NOT NULL FROM kyc_attempts WHERE id=$1")
@@ -337,4 +435,202 @@ async fn trusted_duplicates_stop_before_a_wallet_signature_is_requested() {
                 .unwrap();
         assert_eq!(has_nonce, allowed);
     }
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable database and isolated KYC keys"]
+async fn registration_and_renewal_use_one_reference_and_no_browser_decision() {
+    let pool = PgPool::connect(&std::env::var("PLR_TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let (user, h) = account(&pool).await;
+    let contract = policy().contract;
+    let mut member = Vec::new();
+    let mut original_expiry = 0;
+    for (i, seed) in [76, 76, 76, 76].into_iter().enumerate() {
+        let id = attempt(&pool, user, &h).await;
+        let data = verified(
+            &pool,
+            id,
+            "renew-doc",
+            if i == 1 {
+                "another-subject"
+            } else {
+                "renew-subject"
+            },
+            seed,
+        )
+        .await;
+        // A different trusted person cannot replace the member behind this login.
+        if i == 1 {
+            assert_eq!(finish(&pool, &h, &data).await, StatusCode::CONFLICT);
+            continue;
+        }
+        let end = Utc::now().timestamp() + 86400 + (i as i64) * 60;
+        sqlx::query("UPDATE kyc_attempts SET policy_until=$2 WHERE id=$1")
+            .bind(id)
+            .bind(end)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(finish(&pool, &h, &data).await, StatusCode::ACCEPTED);
+        let (digest,revision,expires,pending):(Vec<u8>,i64,Option<i64>,bool)=sqlx::query_as(
+            "SELECT member_hash,revision,expires_at,pending FROM credit_identities WHERE user_id=$1")
+            .bind(user).fetch_one(&pool).await.unwrap();
+        assert!(pending);
+        if i == 0 {
+            assert_eq!(revision, 0);
+            assert_eq!(expires, None);
+            member = digest.clone();
+            original_expiry = end;
+        } else {
+            assert_eq!(revision, 1);
+            assert_eq!(expires, Some(original_expiry));
+            assert_eq!(digest, member);
+        }
+        let hash = format!("{:064x}", 500 + i);
+        let job = prepared(&pool, id, &hash).await;
+        if i == 2 {
+            sqlx::query(
+                "UPDATE identity_registry_jobs SET receipt=receipt||' ' WHERE attempt_id=$1",
+            )
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+            let altered =
+                sqlx::query_as("SELECT * FROM identity_registry_jobs WHERE attempt_id=$1")
+                    .bind(id)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert!(
+                registry::confirm(&pool, &altered, &contract, &hash, 20)
+                    .await
+                    .is_err()
+            );
+            sqlx::query("UPDATE identity_registry_jobs SET state='failed',envelope=NULL WHERE attempt_id=$1").bind(id).execute(&pool).await.unwrap();
+            continue;
+        }
+        registry::confirm(&pool, &job, &contract, &hash, 40 + i as u32)
+            .await
+            .unwrap();
+    }
+    let (rev,links):(i64,i64)=sqlx::query_as("SELECT revision,(SELECT count(*) FROM wallets WHERE user_id=$1 AND status='active') FROM credit_identities WHERE user_id=$1")
+       .bind(user).fetch_one(&pool).await.unwrap();
+    assert_eq!((rev, links), (2, 1));
+    let visible = super::status::status(axum::Extension(pool.clone()), h)
+        .await
+        .unwrap();
+    let json = serde_json::to_value(visible.0).unwrap();
+    assert_eq!(json["registry"]["member_hash"], hex::encode(member));
+    assert_eq!(json["registry"]["current"], true);
+    assert!(!json.to_string().contains("renew-"));
+    assert!(!json.to_string().contains("receipt"));
+}
+
+#[test]
+#[ignore = "requires the disposable KYC hashing key"]
+fn document_transition_hash_is_domain_separated() {
+    use crate::infra::crypto;
+    let expected = crypto::kyc_index(b"PrimeLendRow/document/v1\0PHL-DFA\0PASSPORT\0ABC123");
+    assert!(expected.is_some());
+    assert_eq!(registry::document_index("passport", "abc- 123"), expected);
+    assert_ne!(registry::document_index("philsys", "ABC123"), expected);
+    assert_ne!(
+        registry::document_index("drivers-license", "ABC123"),
+        expected
+    );
+    assert_ne!(crypto::blind_index("ABC123"), expected);
+    assert!(registry::document_index("unknown", "ABC123").is_none());
+    assert!(registry::document_index("passport", "---").is_none());
+}
+
+#[tokio::test]
+#[ignore = "needs isolated PostgreSQL, Node and the locked Stellar SDK"]
+async fn registry_worker_uses_authenticated_job_and_real_testnet_xdr() {
+    let pool = PgPool::connect(&std::env::var("PLR_TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let (user, h) = account(&pool).await;
+    let policy = Policy {
+        contract: format!("{}", stellar_strkey::Contract([24; 32])),
+        ..policy()
+    };
+    let id = attempt(&pool, user, &h).await;
+    let session = binding(&h).unwrap();
+    publish(&pool, id, &session, "final", true).await.unwrap();
+    claim(&pool, id, user, &session, "final").await.unwrap();
+    let evidence = Outcome::Authenticated {
+        subject: "simulation-4efc7059".to_owned(),
+    };
+    let body = issue_wallet_challenge(
+        &pool,
+        id,
+        "SIMULATED0001",
+        "passport",
+        evidence,
+        Some((&policy, i64::MAX)),
+    )
+    .await
+    .unwrap();
+    let msg = serde_json::to_value(&body.0).unwrap()["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let key = SigningKey::from_bytes(&[82; 32]);
+    let digest = Sha256::digest(format!("Stellar Signed Message:\n{msg}"));
+    let address = stellar_strkey::ed25519::PublicKey(key.verifying_key().to_bytes());
+    let data = serde_json::json!({"attempt":id,"wallet_address":format!("{address}"),
+        "wallet_signature":STANDARD.encode(key.sign(&digest).to_bytes())});
+    assert_eq!(finish(&pool, &h, &data).await, StatusCode::ACCEPTED);
+    registry::simulated_step(&pool, &policy.contract)
+        .await
+        .unwrap();
+    let (state,raw,redacted):(String,bool,bool)=sqlx::query_as(
+        "SELECT state,envelope IS NOT NULL,receipt NOT LIKE '%SIMULATED0001%' AND receipt NOT LIKE '%simulation-4efc7059%' AND receipt NOT LIKE '%score%' FROM identity_registry_jobs WHERE attempt_id=$1")
+        .bind(id).fetch_one(&pool).await.unwrap();
+    assert_eq!(state, "prepared");
+    assert!(raw && redacted);
+    assert!(require_verified_user(&pool, &h).await.is_err());
+    registry::simulated_step(&pool, &policy.contract)
+        .await
+        .unwrap();
+    let (expires, ledger, revision, hash): (i64, i64, i64, String) = sqlx::query_as(
+        "SELECT expires_at,ledger,revision,tx_hash FROM credit_identities WHERE user_id=$1",
+    )
+    .bind(user)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((ledger, revision, hash.len()), (96, 1, 64));
+    let private: bool = sqlx::query_scalar(
+        "SELECT k.member_hash=sha256('PrimeLendRow/member/v1'::bytea || k.member_reference)
+        AND k.id_number_enc IS NULL AND k.first_name_enc IS NULL AND k.last_name_enc IS NULL
+        AND k.middle_name_enc IS NULL AND k.dob_enc IS NULL AND k.id_image_path IS NULL
+        AND k.selfie_image_path IS NULL AND k.face_match_score IS NULL AND j.envelope IS NULL
+        FROM kyc_submissions k JOIN identity_registry_jobs j USING(member_hash) WHERE k.user_id=$1",
+    )
+    .bind(user)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(private);
+    let mut tx = pool.begin().await.unwrap();
+    assert!(
+        registry::current_at(&mut tx, user, &policy.contract, expires - 1)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !registry::current_at(&mut tx, user, &policy.contract, expires)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !registry::current_at(&mut tx, user, "other registry", expires - 1)
+            .await
+            .unwrap()
+    );
+    assert_eq!(require_verified_user(&pool, &h).await.unwrap(), user);
 }
