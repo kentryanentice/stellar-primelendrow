@@ -10,3 +10,15 @@ export type RegistryStatus = {
     contract_id: string | null
     ledger: number | null
 }
+
+export type KycStatusValue = 'none' | 'verifying' | 'registering' | 'approved' | 'rejected'
+
+/** The owner's own GET /kyc/status: where the submission stands, no PII. */
+export type KycStatus = {
+    status: KycStatusValue
+    registry: RegistryStatus | null
+    enrollment_available: boolean
+    submitted_at: number | null
+    reviewed_at: number | null
+    rejection_reason: string | null
+}

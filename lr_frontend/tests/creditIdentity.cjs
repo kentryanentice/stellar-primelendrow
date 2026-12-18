@@ -109,15 +109,16 @@ async function run() {
         assert.ok(sessions > before)
         await checkStorage(page)
         await page.getByRole('button', { name: 'View credit identity' }).click()
-        await page.getByText(publicHash).waitFor()
+        // the card shows the hash shortened; the full value is its title
+        await page.getByTitle(publicHash, { exact: true }).waitFor()
         assert.equal(new URL(page.url()).pathname, '/settings')
         assert.equal(await page.getByRole('link', { name: 'View confirmation on Stellar Testnet' }).getAttribute('href'),
             'https://stellar.expert/explorer/testnet/tx/' + 'c'.repeat(64))
-        assert.equal(await page.getByRole('link', { name: 'View registry contract' }).getAttribute('href'),
-            'https://lab.stellar.org/r/testnet/contract/' + registryContract)
+        assert.equal(await page.getByRole('link', { name: 'View registry contract on Stellar Testnet' }).getAttribute('href'),
+            'https://stellar.expert/explorer/testnet/contract/' + registryContract)
         mode = 'expired'
         await page.goto(origin + '/settings', { waitUntil: 'domcontentloaded' })
-        await page.getByText(publicHash).waitFor()
+        await page.getByTitle(publicHash, { exact: true }).waitFor()
         assert.equal(await page.locator('.settings-role-chip').textContent(), 'Member')
         await page.locator('.settings-hero-avatar-badge[aria-label="Verification required"]').waitFor()
         await page.getByRole('button', { name: 'Renew verification' }).click()
