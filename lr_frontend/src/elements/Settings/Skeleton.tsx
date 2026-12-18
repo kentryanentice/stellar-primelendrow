@@ -34,22 +34,19 @@ export function CreditScoreSkeleton() {
     )
 }
 
-/** Mirrors the identity-verification timeline. Modeled on the 3-step shape
- *  every non-"none" KYC status uses (verifying/approved/rejected all render
- *  three steps) — the same case detailLoading/kycLoading exists for. */
+/** Mirrors IdentityCard's lead and two-step timeline (checks passed, then
+ *  expiry) — the shape the automated verification flow renders. */
 export function IdentityTimelineSkeleton() {
     return (
         <>
-            <p className='settings-muted' style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <SkeletonBone width='96%' height={14} />
+            <p className='settings-identity-lead' style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <SkeletonBone width='92%' height={14} />
                 <SkeletonBone width='55%' height={14} />
             </p>
             <ol className='settings-timeline' aria-hidden='true'>
-                {[0, 1, 2].map(i => (
+                {[0, 1].map(i => (
                     <li key={i}>
                         <span className='settings-timeline-dot' />
-                        {i < 2 && <span className='settings-timeline-line' />}
                         <div className='settings-timeline-body'>
                             <p className='settings-timeline-title'><SkeletonBone width={150} height={13} /></p>
                             <p className='settings-timeline-time'><SkeletonBone width={110} height={12} /></p>

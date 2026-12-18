@@ -1,21 +1,21 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import {
     ShieldCheck, ShieldQuestion, LogOut, SunMedium, Monitor,
-    BadgeCheck, CircleAlert, Gauge, Hourglass, Check, Clock, X, type LucideIcon,
+    BadgeCheck, CircleAlert, Gauge, Hourglass, Clock, type LucideIcon,
 } from 'lucide-react'
 
 import { useSession } from '../providers/useSession'
 import { useToast } from '../providers/useToast'
 import { THEMES, useTheme } from '../providers/useTheme'
 import { useCreditScore, CREDIT_SCORE_MAX } from '../functions/useCreditScore'
-import { CreditScoreSkeleton, IdentityTimelineSkeleton, WalletsCardSkeleton } from '../elements/Settings/Skeleton'
+import { CreditScoreSkeleton, WalletsCardSkeleton } from '../elements/Settings/Skeleton'
 // Not lazy like WalletsCard: there's no SDK behind either of them, just a
 // fetch and a redirect.
 import PaypalCard from '../elements/Settings/PaypalCard'
 import StripeCard from '../elements/Settings/StripeCard'
+import IdentityCard from '../elements/Settings/IdentityCard'
 import { apiFetch } from '../functions/apiFetch'
-import type { RegistryStatus } from '../functions/creditIdentity'
+import type { KycStatus } from '../functions/creditIdentity'
 import { clearKycDraft } from '../functions/draftCleanup'
 
 // The wallet-connect SDKs (Varial/WalletConnect) this pulls in shouldn't
@@ -27,16 +27,6 @@ const API = import.meta.env.VITE_API_URL ?? ''
 const LOGO = '/pictures/primelendrow.webp'
 /** Keeps the sign-out overlay on screen at least this long, so a fast response doesn't just flash. */
 const LOGOUT_MIN_DISPLAY_MS = 550
-
-type KycStatusValue = 'none' | 'verifying' | 'registering' | 'approved' | 'rejected'
-type KycStatus = {
-    status: KycStatusValue
-    registry: RegistryStatus | null
-    enrollment_available: boolean
-    submitted_at: number | null
-    reviewed_at: number | null
-    rejection_reason: string | null
-}
 
 const initialsOf = (name: string) => {
     const parts = name.trim().split(/\s+/).filter(Boolean)
@@ -75,12 +65,7 @@ const kycStatusMeta = ({ status, registry }: KycStatus) => {
     return KYC_STATUS_META[status] ?? KYC_STATUS_META.verifying
 }
 
-// created_at/reviewed_at/submitted_at are unix seconds (Utc::now().timestamp() server-side)
-const formatDate = (secs: number | null) =>
-    secs == null ? '' : new Date(secs * 1000).toLocaleString(undefined, {
-        year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
-    })
-
+// created_at is unix seconds (Utc::now().timestamp() server-side)
 const formatMemberSince = (secs: number) =>
     new Date(secs * 1000).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })
 
@@ -91,56 +76,14 @@ const shortUserId = (id: string) => `PLR-${id.replace(/-/g, '').slice(0, 6).toUp
 const creditTier = (score: number) =>
     score < 60 ? 'Building credit' : score < 110 ? 'Fair credit' : 'Strong credit'
 
-type TimelineStep = {
-    title: string
-    time: string
-    state: 'done' | 'current' | 'todo' | 'rejected'
-}
-
-/** Grounded in what /kyc/status actually returns — no fabricated timestamps.
- *  The in-progress "Under review" step has no real "last checked" time (the
- *  backend only stamps reviewed_at once a decision is made), so it just
- *  shows the label rather than inventing one. */
-const verifySteps = (kyc: KycStatus): TimelineStep[] => {
-    const submitted: TimelineStep = { title: 'Documents submitted', time: formatDate(kyc.submitted_at), state: 'done' }
-
-    if (kyc.registry) {
-        const r = kyc.registry
-        return [
-            { title: 'Identity checks completed', time: formatDate(kyc.submitted_at), state: 'done' },
-            { title: r.pending ? 'Waiting for Stellar Testnet' : r.current ? 'Credit identity verified' : 'Fresh verification required',
-                time: r.expires_at ? `Verification expiry · ${formatDate(r.expires_at)}` : '', state: r.current && !r.pending ? 'done' : 'current' },
-        ]
-    }
-    if (kyc.status === 'approved') {
-        return [
-            submitted,
-            { title: 'Identity verified', time: formatDate(kyc.reviewed_at), state: 'done' },
-        ]
-    }
-    if (kyc.status === 'rejected') {
-        return [
-            submitted,
-            { title: 'Reviewed by our team', time: formatDate(kyc.reviewed_at), state: 'done' },
-            { title: 'Rejected — resubmit required', time: formatDate(kyc.reviewed_at), state: 'rejected' },
-        ]
-    }
-    // verifying
-    return [
-        submitted,
-        { title: 'Under review', time: 'A reviewer is checking your submission', state: 'current' },
-        { title: 'Decision', time: 'Estimated within 24–48 hours', state: 'todo' },
-    ]
-}
-
 function Settings() {
     const { user, setUser, csrfToken } = useSession()
     const { theme, setTheme } = useTheme()
     const { score: creditScore, loading: creditLoading, error: creditError } = useCreditScore()
     const toast = useToast()
-    const navigate = useNavigate()
 
     const [kyc, setKyc] = useState<KycStatus | null>(null)
+    const [kycCheckedAt, setKycCheckedAt] = useState(0)
     const [kycLoading, setKycLoading] = useState(true)
     const [kycError, setKycError] = useState(false)
 
@@ -161,6 +104,7 @@ function Settings() {
             .then(data => {
                 if (aborted) return
                 setKyc(data)
+                setKycCheckedAt(Date.now())
                 setKycError(false)
                 retries = 0
                 if (data.registry?.pending) {
@@ -355,78 +299,7 @@ function Settings() {
                     )}
                 </section>
 
-                <section className='settings-card settings-card-identity'>
-                    <div className='settings-card-head'>
-                        <span className='settings-card-icon is-success'><ShieldCheck /></span>
-                        <h2>Identity verification</h2>
-                        {kyc && kyc.status !== 'none' && (() => {
-                            const meta = kycStatusMeta(kyc)
-                            return <span className={`settings-pill ${meta.cls}`}>{meta.label}</span>
-                        })()}
-                    </div>
-                    {kycLoading ? (
-                        <IdentityTimelineSkeleton />
-                    ) : kycError || !kyc ? (
-                        <p className='settings-muted'>Couldn’t load your verification status. Please try again later.</p>
-                    ) : kyc.status === 'none' ? (
-                        <div className='settings-kyc-empty'>
-                            <p className='settings-muted'>You haven’t submitted identity verification yet.</p>
-                            <button type='button' className='settings-btn-primary' onClick={() => navigate('/verification')}>
-                                Verify your identity
-                            </button>
-                        </div>
-                    ) : (
-                        <>
-                            <p className='settings-muted'>
-                                {kyc.status === 'verifying' && 'A reviewer is verifying your ID against your selfie. This usually takes 24–48 hours — no action needed from you.'}
-                                {kyc.status === 'approved' && !kyc.registry && 'Your identity has been confirmed.'}
-                                {kyc.registry?.pending && 'Your registration is being confirmed. You can leave this page.'}
-                                {kyc.registry && !kyc.registry.pending && !kyc.registry.current && 'Verify again to borrow. Existing repayments remain available.'}
-                                {kyc.registry?.current && !kyc.registry.pending && kyc.registry.last_failed && 'Renewal was unsuccessful. Your original expiry still applies.'}
-                                {kyc.status === 'rejected' && 'We couldn’t verify your submission. Please review the reason below and resubmit.'}
-                            </p>
-                            <ol className='settings-timeline'>
-                                {verifySteps(kyc).map((step, i, arr) => (
-                                    <li key={step.title} className={`is-${step.state}`}>
-                                        <span className='settings-timeline-dot'>
-                                            {step.state === 'done' && <Check aria-hidden='true' />}
-                                            {step.state === 'current' && <Clock aria-hidden='true' />}
-                                            {step.state === 'rejected' && <X aria-hidden='true' />}
-                                        </span>
-                                        {i < arr.length - 1 && <span className='settings-timeline-line' />}
-                                        <div className='settings-timeline-body'>
-                                            <p className='settings-timeline-title'>{step.title}</p>
-                                            {step.time && <p className='settings-timeline-time'>{step.time}</p>}
-                                        </div>
-                                    </li>
-                                ))}
-                            </ol>
-                            {kyc.registry?.member_hash && (
-                                <p className='settings-muted' style={{ overflowWrap: 'anywhere' }}>
-                                    Credit identity · Revision {kyc.registry.revision}<br />
-                                    <code>{kyc.registry.member_hash}</code><br />
-                                    {kyc.registry.tx_hash && <a href={`https://stellar.expert/explorer/testnet/tx/${kyc.registry.tx_hash}`}
-                                        target='_blank' rel='noreferrer'>View confirmation on Stellar Testnet</a>}
-                                    {kyc.registry.contract_id && <><br /><a href={`https://lab.stellar.org/r/testnet/contract/${kyc.registry.contract_id}`}
-                                        target='_blank' rel='noreferrer'>View registry contract</a></>}
-                                </p>
-                            )}
-                            {kyc.registry && !kyc.registry.pending && kyc.enrollment_available && (
-                                <button type='button' className='settings-btn-primary settings-btn-full' onClick={() => navigate('/verification')}>
-                                    {kyc.registry.revision ? 'Renew verification' : 'Verify again'}
-                                </button>
-                            )}
-                            {kyc.status === 'rejected' && (
-                                <>
-                                    {kyc.rejection_reason && <p className='settings-kyc-reason'>Reason: {kyc.rejection_reason}</p>}
-                                    <button type='button' className='settings-btn-primary settings-btn-full' onClick={() => navigate('/verification')}>
-                                        Resubmit verification
-                                    </button>
-                                </>
-                            )}
-                        </>
-                    )}
-                </section>
+                <IdentityCard kyc={kyc} loading={kycLoading} error={kycError} checkedAt={kycCheckedAt} />
 
                 {scoreEligible && (
                     <Suspense fallback={<WalletsCardSkeleton />}>

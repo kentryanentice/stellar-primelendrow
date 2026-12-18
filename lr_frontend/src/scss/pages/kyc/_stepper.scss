@@ -102,3 +102,9 @@
     svg { color: var(--auth-success); flex-shrink: 0; }
     @media (min-width: 1181px) { @include card(16px 18px); }
 }
+
+.kyc-privacy-text {
+    display: grid;
+    gap: 6px;
+    span + span { color: var(--plr-muted); }
+}

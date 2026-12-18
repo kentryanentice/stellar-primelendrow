@@ -204,6 +204,8 @@
     svg { width: 18px; height: 18px; }
 
     &.is-success { background: ok(.14); color: var(--plr-ok); }
+    &.is-warn { background: warn(.14); color: var(--plr-warn); }
+    &.is-bad { background: bad(.13); color: var(--plr-bad); }
     &.is-muted { background: stroke(.1); color: var(--plr-muted); }
 }
 
@@ -223,6 +225,7 @@
 
     &.is-accent, &.is-verifying { color: var(--plr-accent); background: acc(.14); }
     &.is-approved { color: var(--plr-ok); background: ok(.12); }
+    &.is-warn { color: var(--plr-warn); background: warn(.14); }
     &.is-rejected { color: var(--plr-bad); background: bad(.14); }
     &.is-muted { color: var(--plr-muted); background: stroke(.08); text-transform: none; letter-spacing: .01em; }
 }
@@ -284,7 +287,33 @@
     gap: 14px;
 }
 
-/* ---- identity verification timeline ---- */
+/* ---- identity verification (IdentityCard.tsx) ----
+   Head, optional lead, a two-step timeline, the on-chain record and the
+   action, stacked 18px apart; the action sits at the foot of the card when
+   the grid row stretches it. */
+.settings-card-identity {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+
+    .settings-card-head { margin-bottom: 0; }
+
+    .settings-card-head h2 {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .settings-kyc-reason { margin: 0; }
+}
+
+.settings-identity-lead {
+    margin: -6px 0 0;
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--plr-text-3);
+}
+
 @keyframes settings-timeline-pulse {
     0%, 100% { box-shadow: 0 0 0 0 rgba(var(--plr-accent-rgb), .5); }
     70% { box-shadow: 0 0 0 7px rgba(var(--plr-accent-rgb), 0); }
@@ -292,72 +321,216 @@
 
 .settings-timeline {
     list-style: none;
-    margin: 16px 0 0;
+    margin: 0;
     padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
 
     li {
         position: relative;
         display: flex;
-        gap: 14px;
-        padding-bottom: 18px;
+        align-items: flex-start;
+        gap: 12px;
 
-        &:last-child { padding-bottom: 0; }
+        // the rail from one step's dot down to the next
+        &:not(:last-child)::after {
+            content: '';
+            position: absolute;
+            left: 13px;
+            top: 31px;
+            bottom: -11px;
+            width: 2px;
+            border-radius: 2px;
+            background: stroke(.18);
+        }
     }
 }
 
 .settings-timeline-dot {
-    position: relative;
-    z-index: 1;
-    flex-shrink: 0;
-    width: 26px;
-    height: 26px;
+    flex: none;
+    box-sizing: border-box;
+    width: 28px;
+    height: 28px;
     border-radius: 50%;
     display: grid;
     place-items: center;
-    background: transparent;
-    border: 1px solid stroke(.22);
-    color: var(--plr-faint);
+    border: 1px solid stroke(.24);
+    background: ink(.4);
+    color: var(--plr-muted);
 
-    svg { width: 12px; height: 12px; stroke-width: 3; }
+    svg { width: 14px; height: 14px; stroke-width: 2.6; }
 
-    .is-done & { background: ok(.14); border-color: ok(.45); color: var(--plr-ok); }
-    .is-current & { background: acc(.16); border-color: acc(.55); color: var(--plr-accent); animation: settings-timeline-pulse 1.8s infinite; }
-    .is-rejected & { background: bad(.14); border-color: bad(.55); color: var(--plr-bad); }
-}
-
-.settings-timeline-line {
-    position: absolute;
-    left: 12.5px;
-    top: 26px;
-    bottom: -4px;
-    width: 1px;
-    background: stroke(.16);
-
-    .is-done + & { background: ok(.35); }
+    .is-done & { border-color: ok(.45); background: ok(.14); color: var(--plr-ok); }
+    .is-current & { border-color: acc(.55); background: acc(.16); color: var(--plr-accent); animation: settings-timeline-pulse 1.8s infinite; }
+    .is-warn & { border-color: warn(.5); background: warn(.12); color: var(--plr-warn); }
+    .is-expired &, .is-rejected & { border-color: bad(.5); background: bad(.12); color: var(--plr-bad); }
 }
 
 .settings-timeline-body {
-    flex: 1;
-    padding-top: 2px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    padding-top: 4px;
 }
 
 .settings-timeline-title {
     margin: 0;
     font-size: 14px;
     font-weight: 600;
-    color: var(--plr-muted);
+    line-height: 19px;
+    color: var(--plr-text);
 
-    .is-done &, .is-current & { color: var(--plr-text); }
+    .is-todo & { color: var(--plr-muted); }
     .is-rejected & { color: var(--plr-bad); }
 }
 
 .settings-timeline-time {
-    margin: 2px 0 0;
+    margin: 0;
     font-size: 12px;
-    color: var(--plr-faint);
+    line-height: 16px;
+    color: var(--plr-muted);
+    font-variant-numeric: tabular-nums;
 }
 
-.settings-btn-full { width: 100%; justify-content: center; margin-top: 14px; }
+// the credit identity registered on Stellar: revision, network, hash, links
+.settings-identity-record {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    border-radius: 14px;
+    border: 1px solid stroke(.14);
+    background: ink(.28);
+}
+
+.settings-identity-record-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.settings-identity-record-label {
+    @include label;
+    margin-right: auto;
+}
+
+.settings-identity-rev {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 999px;
+    background: acc(.14);
+    color: var(--plr-accent);
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.settings-identity-net {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    box-sizing: border-box;
+    height: 22px;
+    padding: 0 9px;
+    border-radius: 999px;
+    border: 1px solid stroke(.2);
+    color: var(--plr-text-2);
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+
+    i {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--plr-warn);
+    }
+}
+
+.settings-identity-hash {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    box-sizing: border-box;
+    height: 44px;
+    padding: 0 2px 0 12px;
+    border-radius: 10px;
+    background: deep(.4);
+
+    code {
+        flex: 1;
+        min-width: 0;
+        font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+        font-size: 13px;
+        font-weight: 500;
+        letter-spacing: .02em;
+        color: var(--plr-text);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+}
+
+.settings-identity-copy {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--plr-muted);
+    cursor: pointer;
+    transition: background-color var(--plr-hover) ease, color var(--plr-hover) ease;
+
+    svg { width: 16px; height: 16px; }
+
+    &:focus-visible { outline: 2px solid var(--plr-accent); outline-offset: 2px; }
+    &.is-done { color: var(--plr-ok); }
+}
+
+// Side by side at equal widths while both labels fit, each on its own full-width
+// row once they don't: a pill never shrinks below its label and icon, so the
+// icon can't be pushed onto or past the border in a narrow card.
+.settings-identity-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+
+    a {
+        flex: 1 1 0;
+        min-width: max-content;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        box-sizing: border-box;
+        height: 40px;
+        padding: 0 8px;
+        border-radius: 999px;
+        border: 1px solid stroke(.2);
+        color: var(--plr-accent);
+        font-size: 13px;
+        font-weight: 600;
+        text-decoration: none;
+        white-space: nowrap;
+        transition: border-color var(--plr-hover) ease, background-color var(--plr-hover) ease;
+
+        svg { flex: none; width: 13px; height: 13px; }
+    }
+}
+
+@media (hover: hover) {
+    .settings-identity-copy:not(.is-done):hover { background-color: acc(.12); color: var(--plr-text); }
+    .settings-identity-links a:hover { border-color: acc(.55); background-color: acc(.08); }
+}
 
 /* ---- credit score (arc gauge) ---- */
 .settings-score {
@@ -513,6 +686,14 @@
     align-self: flex-start;
     padding: 0 18px;
     font-size: 13px;
+}
+
+// the identity card's full-width action, pinned to the card's foot
+.settings-btn-primary.settings-identity-btn {
+    align-self: stretch;
+    height: 48px;
+    margin-top: auto;
+    font-size: 15px;
 }
 
 /* ---- account: this-device row ---- */
