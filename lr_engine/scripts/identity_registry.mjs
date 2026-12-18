@@ -1,9 +1,7 @@
 // Invoked only by the private outbox worker. No raw KYC evidence or wallet data enters this process.
-import { createRequire } from 'node:module'
+import * as sdk from '@stellar/stellar-sdk'
 import { pathToFileURL } from 'node:url'
 import { readFileSync } from 'node:fs'
-const require = createRequire(new URL('../../lr_frontend/package.json', import.meta.url))
-const sdk = require('@stellar/stellar-sdk')
 const network = sdk.Networks.TESTNET
 const xdr = v => v.toXDR('base64')
 const hash = tx => tx.hash().toString('hex')

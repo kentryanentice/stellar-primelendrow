@@ -1,7 +1,9 @@
 //! Only authenticated server evidence and a consumed wallet challenge reach this module.
 //! The isolated signer receives a private authenticated decision. Only the public
 //! digests, revision and timestamps go into the Soroban invocation.
+mod dispatch;
 mod worker;
+pub(super) use dispatch::{handoff, launch};
 pub(crate) use worker::run;
 #[cfg(test)]
 pub(super) use worker::{Job, confirm, simulated_step};
@@ -24,7 +26,7 @@ pub(super) struct Policy {
     pub ttl: i64,
 }
 
-fn contract() -> Result<String, &'static str> {
+pub(super) fn contract() -> Result<String, &'static str> {
     if !matches!(
         env::var("STELLAR_NETWORK").as_deref(),
         Ok("testnet") | Err(env::VarError::NotPresent)
@@ -81,6 +83,7 @@ pub(super) async fn current_at(
 
 impl Policy {
     pub(super) fn configured(mode: Mode, threshold: f32) -> Result<Self, &'static str> {
+        dispatch::configured()?;
         let ttl = env::var("KYC_VERIFICATION_TTL_SECONDS")
             .ok()
             .and_then(|s| s.parse::<i64>().ok())
@@ -88,7 +91,7 @@ impl Policy {
             .ok_or("Set a positive KYC_VERIFICATION_TTL_SECONDS")?;
         Ok(Self {
             contract: contract()?,
-            verifier: mode.trusted().ok_or("Trusted verification required")?,
+            verifier: mode.enrollment().ok_or("Enrollment policy required")?,
             ttl,
             threshold,
         })

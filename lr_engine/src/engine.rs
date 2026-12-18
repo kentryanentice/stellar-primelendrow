@@ -28,9 +28,21 @@ async fn main() {
     tracing_subscriber::fmt::init();
     dotenv().ok();
 
+    let identity_worker = env::args().nth(1).as_deref() == Some("identity-worker");
+    if !identity_worker && env::var_os("CREDIT_IDENTITY_SIGNER_SECRET").is_some() {
+        eprintln!("Supply CREDIT_IDENTITY_SIGNER_SECRET only to identity-worker.");
+        std::process::exit(1);
+    }
+
+    let db_pool = init_db_pool().await;
+    if let Err(reason) = api::kyc::testnet::check_database(&db_pool).await {
+        eprintln!("Cannot start engine. {reason}");
+        std::process::exit(1);
+    }
+
     // Keep the Testnet signing credential out of the web deployment.
-    if env::args().nth(1).as_deref() == Some("identity-worker") {
-        if let Err(reason) = api::kyc::registry::run(init_db_pool().await).await {
+    if identity_worker {
+        if let Err(reason) = api::kyc::registry::run(db_pool).await {
             eprintln!("Identity worker unavailable. {reason}");
             std::process::exit(1);
         }
@@ -40,7 +52,7 @@ async fn main() {
     // Run the same read-only startup checks without starting the HTTP
     // listener, payment workers, database sweeps or sending any evidence.
     if env::args().nth(1).as_deref() == Some("kyc-check") {
-        match api::kyc::initialize(&init_db_pool().await).await {
+        match api::kyc::initialize(&db_pool).await {
             Ok(status) => println!("{status}"),
             Err(reason) => {
                 eprintln!("KYC unavailable. {reason}");
@@ -53,7 +65,7 @@ async fn main() {
     // `lr_engine reconcile` prints the collateral reconciliation report and
     // exits. Read-only, and nothing below starts — no server, no sweeps.
     if env::args().nth(1).as_deref() == Some("reconcile") {
-        std::process::exit(api::lending::drift_report(&init_db_pool().await).await);
+        std::process::exit(api::lending::drift_report(&db_pool).await);
     }
 
     let limiter = ConcurrencyLimiter::new(20);
@@ -204,7 +216,6 @@ async fn main() {
         // caching the preflight keeps that to one OPTIONS per endpoint per 10min.
         .max_age(Duration::from_secs(600));
 
-    let db_pool = init_db_pool().await;
     match api::kyc::initialize(&db_pool).await {
         Ok(status) => tracing::info!("{status}"),
         Err(reason) => tracing::warn!("KYC unavailable. {reason}"),

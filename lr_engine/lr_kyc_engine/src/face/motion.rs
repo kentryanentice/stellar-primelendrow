@@ -144,7 +144,7 @@ impl Engine {
                 .iter()
                 .any(|other| other.iter().zip(&sample).map(|(x, y)| x * y).sum::<f32>() < threshold)
             {
-                return Err(Error::Face);
+                return Err(Error::FaceInconsistent);
             }
             samples.push(sample);
         }

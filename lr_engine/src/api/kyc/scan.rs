@@ -6,6 +6,7 @@ use super::{
     registry::{self, Policy},
     shared::*,
     submit::{check_message, wallet_message},
+    testnet,
 };
 use crate::{
     api::users::shared::{E, require_user},
@@ -123,6 +124,7 @@ pub async fn initialize(pool: &PgPool) -> Result<&'static str, &'static str> {
         tracing::warn!("No ePhilID issuer key configured. PH1 fields are extraction only.");
     }
     let status = match verifier.mode() {
+        Mode::Testnet => "Testnet enrollment enabled. Server checks only, no issuer verification.",
         Mode::Local => {
             "Local KYC checks ready. Wallet testing enabled. Account activation disabled."
         }
@@ -146,19 +148,60 @@ pub(super) fn mode() -> Option<Mode> {
     RUNTIME.get().map(|runtime| runtime.verifier.mode())
 }
 
+pub(super) fn enrollment_policy() -> Option<&'static Policy> {
+    RUNTIME.get()?.policy.as_ref()
+}
+
+pub(super) fn testnet_threshold() -> Option<f32> {
+    RUNTIME
+        .get()
+        .filter(|r| r.verifier.mode() == Mode::Testnet)
+        .map(|r| r.threshold)
+}
+
 fn reserve() -> Result<(&'static Runtime, MutexGuard<'static, Engine>), E> {
     let runtime = RUNTIME.get().ok_or(UNAVAILABLE)?;
     let worker = runtime.engine.try_lock().map_err(|_| BUSY)?;
     Ok((runtime, worker))
 }
 
+enum CheckError {
+    Request(E),
+    Engine(Error),
+}
+
+impl From<E> for CheckError {
+    fn from(err: E) -> Self {
+        Self::Request(err)
+    }
+}
+
+impl From<Error> for CheckError {
+    fn from(err: Error) -> Self {
+        Self::Engine(err)
+    }
+}
+
 async fn run<T: Send + 'static>(
+    pool: &PgPool,
+    id: Uuid,
+    stage: &'static str,
     mut engine: MutexGuard<'static, Engine>,
-    f: impl FnOnce(&mut Engine) -> Result<T, E> + Send + 'static,
+    f: impl FnOnce(&mut Engine) -> Result<T, CheckError> + Send + 'static,
 ) -> Result<T, E> {
-    tokio::task::spawn_blocking(move || f(&mut engine))
+    match tokio::task::spawn_blocking(move || f(&mut engine))
         .await
         .map_err(|_| UNAVAILABLE)?
+    {
+        Ok(value) => Ok(value),
+        Err(CheckError::Request(e)) => Err(e),
+        Err(CheckError::Engine(err)) => {
+            if let Some(reason) = testnet::reason(&err) {
+                testnet::record(pool, id, stage, reason).await;
+            }
+            Err(failure(err))
+        }
+    }
 }
 
 fn failure(err: Error) -> E {
@@ -173,7 +216,7 @@ fn failure(err: Error) -> E {
             StatusCode::UNPROCESSABLE_ENTITY,
             "We could not read a valid Philippine ID. Check the dates, focus and lighting.",
         ),
-        Error::Face => (
+        Error::Face | Error::NoFace | Error::FaceMismatch | Error::FaceInconsistent => (
             StatusCode::UNPROCESSABLE_ENTITY,
             "We could not verify one clear face. Please scan your ID again.",
         ),
@@ -263,13 +306,13 @@ pub async fn scan(
     let now = Utc::now().timestamp();
     let session = binding(&headers)?;
     let attempt = begin(&pool, user, &session, left, now).await?;
-    let result = run(worker, move |engine| {
+    let result = run(&pool, attempt, "scan", worker, move |engine| {
         let (image, _, _) = decode_image(&input.id_image).map_err(|_| INVALID)?;
         let (identity, paper_ephilid) =
             match engine.scan_with_source(&image, Utc::now().date_naive()) {
                 Ok(identity) => identity,
                 Err(Error::Rejected(issue)) => return Ok(Err(issue)),
-                Err(err) => return Err(failure(err)),
+                Err(err) => return Err(err.into()),
             };
         let payload = Receipt {
             mode: runtime.verifier.mode(),
@@ -305,9 +348,19 @@ pub async fn scan(
     }
     let result = match result? {
         Ok(scan) => scan,
-        Err(issue) => return Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(issue)).into_response()),
+        Err(issue) => {
+            testnet::record(&pool, attempt, "scan", "DOCUMENT_REJECTED").await;
+            return Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(issue)).into_response());
+        }
     };
-    capture::publish(&pool, attempt, &session, &result.receipt, true).await?;
+    capture::publish_scan(
+        &pool,
+        attempt,
+        &session,
+        &result.receipt,
+        &result.identity.id_type,
+    )
+    .await?;
     Ok(Json(result).into_response())
 }
 
@@ -321,35 +374,41 @@ pub async fn verify(
     let attestation = input.attestation;
     let id = input.attempt;
     // Consume BEFORE inference. Failed challenges cannot be retried with different frames.
-    let left = capture::claim(&pool, id, user, &binding(&headers)?, &input.receipt).await?;
+    let left = capture::claim_for(
+        &pool,
+        id,
+        user,
+        &binding(&headers)?,
+        &input.receipt,
+        "verify",
+    )
+    .await?;
     let threshold = runtime.threshold;
-    let (identity, document, frames) = run(worker, move |engine| {
+    let (identity, document, frames) = run(&pool, id, "verify", worker, move |engine| {
         let mode = runtime.verifier.mode();
         let receipt = Receipt::open(&input.receipt, id, mode)?;
         let (document, _, _) = decode_image(&input.id_image).map_err(|_| INVALID)?;
         if Sha256::digest(&document)[..] != receipt.image_hash {
-            return Err(INVALID);
+            return Err(INVALID.into());
         }
         if receipt.identity.expiry.as_deref().is_some_and(|date| {
             date.parse::<chrono::NaiveDate>()
                 .ok()
                 .is_none_or(|d| d < Utc::now().date_naive())
         }) {
-            return Err(INVALID);
+            return Err(INVALID.into());
         }
         let [a, b, c] = input
             .captures
             .map(|frame| decode_image(&frame).map(|v| v.0).map_err(|_| INVALID));
         let frames = [a?, b?, c?];
         receipt.progress.authorize(mode, &frames)?;
-        engine
-            .compare(
-                &document,
-                &frames,
-                runtime.verifier.mode().challenge(left),
-                threshold,
-            )
-            .map_err(failure)?;
+        engine.compare(
+            &document,
+            &frames,
+            runtime.verifier.mode().challenge(left),
+            threshold,
+        )?;
         Ok((receipt.identity, document, frames))
     })
     .await?;
@@ -408,7 +467,7 @@ pub(super) async fn issue_wallet_challenge(
             .map_err(db)?;
             (rows, check_message(id, nonce, expires_at), false)
         }
-        Outcome::Authenticated { subject } => {
+        Outcome::Testnet | Outcome::Authenticated { .. } => {
             let (policy, document_until) = policy.ok_or(UNAVAILABLE)?;
             let until = document_until.min(now + policy.ttl);
             if expires_at <= now {
@@ -416,9 +475,20 @@ pub(super) async fn issue_wallet_challenge(
             }
             let index = registry::document_index(kind, number).ok_or(UNAVAILABLE)?;
             let doc_hash = crypto::blind_index(number).ok_or(UNAVAILABLE)?;
-            let subject_hash =
-                crypto::kyc_index(format!("PrimeLendRow/person/v1\0{subject}").as_bytes())
-                    .ok_or(UNAVAILABLE)?;
+            // Demo renewals require the same document. Never represent this
+            // document-scoped reference as an issuer-authenticated person.
+            let subject_hash = match outcome {
+                Outcome::Testnet if policy.verifier == "testnet" => crypto::kyc_index(
+                    format!("PrimeLendRow/testnet-document/v1\0{index}").as_bytes(),
+                ),
+                Outcome::Authenticated { subject }
+                    if matches!(policy.verifier, "signed" | "service") =>
+                {
+                    crypto::kyc_index(format!("PrimeLendRow/person/v1\0{subject}").as_bytes())
+                }
+                _ => return Err(INVALID),
+            }
+            .ok_or(UNAVAILABLE)?;
             let rows = sqlx::query(
                 "UPDATE public.kyc_attempts a SET state='verified',doc_type=$2,doc_hash=$3,
                 subject_hash=$4,wallet_nonce=$5,expires_at=$6,document_index=$8,
@@ -434,12 +504,12 @@ pub(super) async fn issue_wallet_challenge(
             )
             .bind(id)
             .bind(kind)
-            .bind(doc_hash)
+            .bind(&doc_hash)
             .bind(subject_hash)
             .bind(nonce)
             .bind(expires_at)
             .bind(now)
-            .bind(index)
+            .bind(&index)
             .bind(until)
             .bind(&policy.contract)
             .bind(policy.verifier)
@@ -447,6 +517,9 @@ pub(super) async fn issue_wallet_challenge(
             .execute(pool)
             .await
             .map_err(db)?;
+            if rows.rows_affected() == 0 {
+                testnet::document_conflict(pool, id, &index, &doc_hash).await;
+            }
             (
                 rows,
                 wallet_message(id, nonce, expires_at, &policy.contract),

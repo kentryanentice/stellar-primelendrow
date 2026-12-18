@@ -152,6 +152,7 @@ function Settings() {
         let aborted = false
         let timer: number
         let pending = false
+        let retries = 0
         const refresh = () => apiFetch(`${API}/kyc/status`, { credentials: 'include', cache: 'no-store' })
             .then(async res => {
                 if (!res.ok) throw new Error()
@@ -160,18 +161,31 @@ function Settings() {
             .then(data => {
                 if (aborted) return
                 setKyc(data)
+                setKycError(false)
+                retries = 0
                 if (data.registry?.pending) {
                     pending = true
                     timer = window.setTimeout(refresh, 5000)
-                } else if (pending && data.registry?.current) {
-                    window.dispatchEvent(new Event('session:refresh'))
+                } else {
+                    if ((pending || user?.role === 'Pending') && data.status === 'approved' && data.registry?.revision) {
+                        window.dispatchEvent(new Event('session:refresh'))
+                    }
+                    pending = false
+                    if (data.registry?.current && data.registry.expires_at) {
+                        const delay = data.registry.expires_at * 1000 - Date.now()
+                        timer = window.setTimeout(refresh, Math.min(2_147_483_647, Math.max(5000, delay + 1000)))
+                    }
                 }
             })
-            .catch(() => { if (!aborted) setKycError(true) })
+            .catch(() => {
+                if (aborted) return
+                if (pending && ++retries <= 3) timer = window.setTimeout(refresh, 5000)
+                else setKycError(true)
+            })
             .finally(() => { if (!aborted) setKycLoading(false) })
         void refresh()
         return () => { aborted = true; window.clearTimeout(timer) }
-    }, [])
+    }, [user?.id, user?.role])
 
     // lock the page behind the sign-out confirm so it can't be scrolled or clicked
     useEffect(() => {
@@ -389,9 +403,12 @@ function Settings() {
                             </ol>
                             {kyc.registry?.member_hash && (
                                 <p className='settings-muted' style={{ overflowWrap: 'anywhere' }}>
-                                    Credit identity · <code>{kyc.registry.member_hash}</code><br />
+                                    Credit identity · Revision {kyc.registry.revision}<br />
+                                    <code>{kyc.registry.member_hash}</code><br />
                                     {kyc.registry.tx_hash && <a href={`https://stellar.expert/explorer/testnet/tx/${kyc.registry.tx_hash}`}
                                         target='_blank' rel='noreferrer'>View confirmation on Stellar Testnet</a>}
+                                    {kyc.registry.contract_id && <><br /><a href={`https://lab.stellar.org/r/testnet/contract/${kyc.registry.contract_id}`}
+                                        target='_blank' rel='noreferrer'>View registry contract</a></>}
                                 </p>
                             )}
                             {kyc.registry && !kyc.registry.pending && kyc.enrollment_available && (

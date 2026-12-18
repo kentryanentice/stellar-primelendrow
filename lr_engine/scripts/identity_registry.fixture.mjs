@@ -1,9 +1,8 @@
 // Synthetic RPC for tests only. Uses no network, application credentials or real accounts.
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
-import { createRequire } from 'node:module'
+import * as sdk from '@stellar/stellar-sdk'
 import { processJob } from './identity_registry.mjs'
-const sdk = createRequire(new URL('../../lr_frontend/package.json', import.meta.url))('@stellar/stellar-sdk')
 export function mock(key, v) {
     return {
         sent: [],

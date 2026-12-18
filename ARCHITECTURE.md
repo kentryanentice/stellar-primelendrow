@@ -52,9 +52,10 @@ so the records never disagree with each other.
 | `lr-mailer` | Edge Worker that sends transactional email (OTP, resets) via Resend | Cloudflare Worker, TypeScript |
 | `lr-cdn` | Edge Worker proxying Supabase Storage for private ID photos with caching | Cloudflare Worker, TypeScript |
 
-The API and identity worker share PostgreSQL. The API commits each new enrollment
-to the registry queue. The worker has its own credentials and confirms the exact
-transaction before committing activation.
+The API image contains the Rust KYC engine and its models. After a verified
+submission the API requests a private Cloud Run Job. PostgreSQL holds the
+authenticated decision. The job uses its own credentials, confirms the exact
+Stellar transaction, activates the account and exits when the queue is empty.
 
 ---
 
@@ -166,13 +167,17 @@ route, never by the UI.
 ### 5.2 KYC & liveness → [User flow](README.md#how-it-works)
 
 The browser displays prompts and captures images. The Rust engine reads the document,
-checks liveness and face similarity, and verifies the trusted evidence and wallet
-challenge. Local scans only test the flow. Automated enrollment requires authenticated
-evidence and a one-time wallet signature bound to the same session and registry.
+checks liveness and face similarity, and verifies the wallet challenge. Default
+local scans only test the flow. Enrollment requires signed or service evidence
+unless the operator explicitly enables the [self-hosted Testnet demo](lr_engine/scripts/CREDIT_IDENTITY.md#self-hosted-testnet-demo)
+on a separate database pinned to one registry. The demo relies on the server's
+document and biometric checks. Every enrollment requires a one-time wallet
+signature bound to the same session and registry.
 
 The [credit identity worker](lr_engine/scripts/CREDIT_IDENTITY.md) signs the
 Testnet call and confirms the result before activating the account and wallet.
-Renewal preserves the reference. The legacy admin queue cannot approve a
+Settings links to the confirmed transaction and registry. Renewal repeats
+verification and preserves the reference. The legacy admin queue cannot approve a
 registration waiting for the registry. New automated cases keep images and
 extracted personal fields out of persistent storage.
 
@@ -501,8 +506,8 @@ for the public preview, full private build and isolated database tests.
   KYC capture on a real phone over LAN.
 - **Engine** — the Rust binary (`lr_engine`) against a **Supabase-hosted
   PostgreSQL** database; the schema is defined by the ordered migrations
-  `001`–`055` in `src/migrations/`.
-- **Identity worker** — [Testnet setup and release checks](lr_engine/scripts/CREDIT_IDENTITY.md).
+  `001`–`058` in `src/migrations/`.
+- **Identity worker** — [On-demand Testnet signing job](lr_engine/scripts/CREDIT_IDENTITY.md#deploy-the-on-demand-signer).
 - **Contracts** — the vault and four registries use `soroban-sdk` 30.
   [Build instructions](lr_contracts/README.md) use Stellar CLI 30.1.0 to
   finalize the WASM and run each suite against the compiled contract.

@@ -60,7 +60,7 @@ pub(crate) fn check_field_recovery(engine: &mut crate::Engine) {
     assert_eq!(id.middle_name, "SAMPLE");
     assert_eq!(id.dob, "1998-08-05");
     assert_eq!(id.id_number, "1234567812345678");
-    assert!(matches!(engine.face(&card), Err(crate::Error::Face)));
+    assert!(matches!(engine.face(&card), Err(crate::Error::NoFace)));
 }
 
 #[test]

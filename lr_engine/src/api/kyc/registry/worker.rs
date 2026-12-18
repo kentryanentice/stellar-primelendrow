@@ -23,6 +23,7 @@ pub(crate) struct Job {
     expires_at: i64,
     receipt: String,
     receipt_mac: String,
+    retry_at: i64,
     tx_hash: Option<String>,
     envelope: Option<String>,
 }
@@ -43,11 +44,17 @@ impl Job {
             valid_until: self.valid_until,
             expires_at: self.expires_at,
         };
+        let demo = crate::api::kyc::testnet::enabled().map_err(|_| UNAVAILABLE)?;
+        let allowed = if demo {
+            d.verifier == "testnet" && contract().as_deref() == Ok(pinned)
+        } else {
+            matches!(d.verifier.as_str(), "signed" | "service")
+        };
         if self.contract_id != pinned
             || d.invocation != expected
             || d.attempt != self.attempt_id
             || d.policy != 1
-            || !matches!(d.verifier.as_str(), "signed" | "service")
+            || !allowed
             || !(0.363..1.).contains(&d.face_threshold)
             || !(d.id_checked && d.liveness && d.face_match && d.wallet_proven)
         {
@@ -89,23 +96,52 @@ async fn invoke(job: &Job, decision: &Decision, mut process: Command) -> Result<
     serde_json::from_slice(&output.stdout).map_err(|_| UNAVAILABLE)
 }
 
-// Keep a single prepared transaction in flight per dedicated signing account.
-// A crashed worker leaves a short lease, never a second authorization.
-async fn step(pool: &PgPool, pinned: &str, process: Command) -> Result<(), E> {
+enum Work {
+    Idle,
+    Leased,
+    Advanced,
+}
+
+// Each execution can drain the same queue. Serialize the claim across
+// instances and prefer an existing lease, even when an older scan commits
+// later. Never hold a transaction over the Stellar RPC calls.
+async fn step(pool: &PgPool, pinned: &str, process: Command) -> Result<Work, E> {
+    let mut tx = pool
+        .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+        .await
+        .map_err(db)?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(pinned)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
     let now = Utc::now().timestamp();
     let job: Option<Job> = sqlx::query_as(
-        "UPDATE public.identity_registry_jobs SET retry_at=$1::bigint+45
-        WHERE attempt_id=(SELECT attempt_id FROM public.identity_registry_jobs
-            WHERE state IN ('queued','prepared') AND contract_id=$2
-            ORDER BY (state='prepared') DESC,verified_at,attempt_id LIMIT 1)
-        AND retry_at<=$1 AND state IN ('queued','prepared') RETURNING *",
+        "SELECT * FROM public.identity_registry_jobs
+         WHERE state IN ('queued','prepared') AND contract_id=$1
+         ORDER BY (state='prepared') DESC,(retry_at>$2) DESC,verified_at,attempt_id
+         LIMIT 1 FOR UPDATE",
     )
-    .bind(now)
     .bind(pinned)
-    .fetch_optional(pool)
+    .bind(now)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(db)?;
-    let Some(job) = job else { return Ok(()) };
+    let Some(job) = job else {
+        tx.commit().await.map_err(db)?;
+        return Ok(Work::Idle);
+    };
+    if job.retry_at > now {
+        tx.commit().await.map_err(db)?;
+        return Ok(Work::Leased);
+    }
+    sqlx::query("UPDATE public.identity_registry_jobs SET retry_at=$1 WHERE attempt_id=$2")
+        .bind(now + 45)
+        .bind(job.attempt_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    tx.commit().await.map_err(db)?;
     let decision = job.authenticate(pinned)?;
     let reply = if job.envelope.is_none() && job.valid_until <= now {
         Reply::Failed
@@ -156,7 +192,7 @@ async fn step(pool: &PgPool, pinned: &str, process: Command) -> Result<(), E> {
             .map_err(db)?;
         }
     }
-    Ok(())
+    Ok(Work::Advanced)
 }
 
 // Only the worker can call this after matching a successful ledger envelope
@@ -239,15 +275,7 @@ pub(crate) async fn confirm(
     tx.commit().await.map_err(db)
 }
 
-pub(crate) async fn run(pool: PgPool) -> Result<(), &'static str> {
-    let pinned = contract()?;
-    if crypto::kyc_index(b"").is_none()
-        || !env::var("CREDIT_IDENTITY_SIGNER_SECRET")
-            .is_ok_and(|s| s.parse::<stellar_strkey::ed25519::PrivateKey>().is_ok())
-    {
-        return Err("Check worker KYC_HASH_SECRET and CREDIT_IDENTITY_SIGNER_SECRET");
-    }
-    tracing::info!("Testnet credit identity worker started");
+async fn drain(pool: &PgPool, pinned: &str) -> Result<(), &'static str> {
     loop {
         let mut process = Command::new("node");
         process.arg("scripts/identity_registry.mjs").env_clear();
@@ -261,10 +289,46 @@ pub(crate) async fn run(pool: PgPool) -> Result<(), &'static str> {
                 process.env(name, value);
             }
         }
-        if step(&pool, &pinned, process).await.is_err() {
-            tracing::warn!("Registry confirmation pending. Check signer, RPC and outbox health.");
+        match step(pool, pinned, process).await {
+            Ok(Work::Idle) => return Ok(()),
+            Ok(Work::Advanced) => continue,
+            Ok(Work::Leased) => sleep(Duration::from_secs(2)).await,
+            Err(_) => return Err("Check signer, Stellar RPC and registry queue. Retry the job."),
         }
-        sleep(Duration::from_secs(2)).await;
+    }
+}
+
+pub(crate) async fn run(pool: PgPool) -> Result<(), &'static str> {
+    let pinned = contract()?;
+    if crypto::kyc_index(b"").is_none()
+        || !env::var("CREDIT_IDENTITY_SIGNER_SECRET")
+            .is_ok_and(|s| s.parse::<stellar_strkey::ed25519::PrivateKey>().is_ok())
+    {
+        return Err("Check worker KYC_HASH_SECRET and CREDIT_IDENTITY_SIGNER_SECRET");
+    }
+    // The deployed job never listens on a port and exits on an empty queue.
+    if env::args().nth(2).as_deref() != Some("--listen") {
+        tracing::info!("Processing pending Testnet credit identities");
+        return drain(&pool, &pinned).await;
+    }
+    if env::var_os("CLOUD_RUN_JOB").is_some() || env::var_os("K_SERVICE").is_some() {
+        return Err("--listen is only for local development");
+    }
+    // Subscribe before draining to cover submissions during startup. On
+    // connection loss, recheck durable work even if a notification was lost.
+    let mut listener = sqlx::postgres::PgListener::connect_with(&pool)
+        .await
+        .map_err(|_| "Cannot connect to the local listener")?;
+    listener
+        .listen("plr_identity_ready")
+        .await
+        .map_err(|_| "Cannot listen for registrations")?;
+    loop {
+        drain(&pool, &pinned).await?;
+        listener
+            .try_recv()
+            .await
+            .map_err(|_| "Registry listener disconnected")?;
     }
 }
 
@@ -275,5 +339,5 @@ pub(crate) async fn simulated_step(pool: &PgPool, pinned: &str) -> Result<(), E>
         .arg("scripts/identity_registry.fixture.mjs")
         .env_clear()
         .env("PATH", env::var_os("PATH").unwrap_or_default());
-    step(pool, pinned, process).await
+    step(pool, pinned, process).await.map(|_| ())
 }

@@ -1,6 +1,6 @@
 import { CheckCircle, Clock } from 'lucide-react'
 
-export default function SuccessScreen({ activated, pending, onDone }: { activated: boolean, pending: boolean, onDone: () => void }) {
+export default function SuccessScreen({ activated, pending, testnet, onDone }: { activated: boolean, pending: boolean, testnet: boolean, onDone: () => void }) {
     if (pending) return (
         <div className='kyc-success' role='status'>
             <div className='kyc-success-icon'><Clock /></div>
@@ -12,10 +12,11 @@ export default function SuccessScreen({ activated, pending, onDone }: { activate
     return (
         <div className='kyc-success'>
             <div className='kyc-success-icon'><CheckCircle /></div>
-            <h2>{activated ? 'Identity verified' : 'Wallet ownership confirmed'}</h2>
-            <p>{activated ? 'Your Stellar wallet is linked. Your account is ready to use.'
+            <h2>{activated ? (testnet ? 'Testnet identity confirmed' : 'Identity verified') : 'Wallet ownership confirmed'}</h2>
+            <p>{activated && testnet ? 'Your wallet is linked for this Testnet demo.'
+                : activated ? 'Your Stellar wallet is linked. Your account is ready to use.'
                 : 'Your account is still pending. Your wallet wasn’t linked.'}</p>
-            <button type='button' className='kyc-btn-primary' onClick={onDone}>Go to dashboard</button>
+            <button type='button' className='kyc-btn-primary' onClick={onDone}>{activated ? 'View credit identity' : 'Go to dashboard'}</button>
         </div>
     )
 }

@@ -1,0 +1,204 @@
+//! Launch the fixed private Cloud Run Job. No applicant data, commands or
+//! overrides are sent to Google. PostgreSQL holds the authenticated work.
+use super::*;
+use reqwest::Client;
+use std::time::Duration;
+
+const TOKEN: &str =
+    "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
+const RUN: &str = "https://run.googleapis.com";
+
+fn resource(name: Option<&str>, hosted: bool) -> Result<Option<&str>, &'static str> {
+    let Some(name) = name else {
+        return if hosted {
+            Err("Set CREDIT_IDENTITY_JOB to the full Cloud Run job resource name")
+        } else {
+            Ok(None)
+        };
+    };
+    let valid = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 63
+            && !s.starts_with('-')
+            && !s.ends_with('-')
+            && s.bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+    };
+    match name.split('/').collect::<Vec<_>>().as_slice() {
+        ["projects", project, "locations", region, "jobs", job]
+            if valid(project) && valid(region) && valid(job) =>
+        {
+            Ok(Some(name))
+        }
+        _ => Err("Expected CREDIT_IDENTITY_JOB=projects/PROJECT/locations/REGION/jobs/JOB"),
+    }
+}
+
+pub(super) fn configured() -> Result<Option<String>, &'static str> {
+    let job = env::var("CREDIT_IDENTITY_JOB").ok();
+    resource(job.as_deref(), env::var_os("K_SERVICE").is_some()).map(|v| v.map(str::to_owned))
+}
+
+// A job may start before /submit commits. Hold a shared transaction lock
+// through dispatch and commit. The signer's exclusive lock is taken in a
+// separate statement before its READ COMMITTED query for work.
+pub(crate) async fn handoff(
+    tx: &mut Transaction<'_, Postgres>,
+    pinned: &str,
+    launch: impl Future<Output = Result<(), E>>,
+) -> Result<(), E> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))")
+        .bind(pinned)
+        .execute(&mut **tx)
+        .await
+        .map_err(db)?;
+    launch.await?;
+    if configured().map_err(|_| UNAVAILABLE)?.is_none() {
+        // PostgreSQL only delivers NOTIFY after commit. No user data in the payload.
+        sqlx::query("NOTIFY plr_identity_ready")
+            .execute(&mut **tx)
+            .await
+            .map_err(db)?;
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Token {
+    access_token: String,
+}
+
+#[derive(Deserialize)]
+struct Operation {
+    name: String,
+    error: Option<serde_json::Value>,
+}
+
+async fn start(token_uri: &str, run_origin: &str, job: &str) -> Result<(), E> {
+    let client = Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(5))
+        .build()
+        .map_err(|_| UNAVAILABLE)?;
+    let metadata = client
+        .get(token_uri)
+        .header("Metadata-Flavor", "Google")
+        .send()
+        .await
+        .map_err(|_| UNAVAILABLE)?;
+    if !metadata.status().is_success() {
+        return Err(UNAVAILABLE);
+    }
+    let token = metadata.json::<Token>().await.map_err(|_| UNAVAILABLE)?;
+    if token.access_token.is_empty() {
+        return Err(UNAVAILABLE);
+    }
+    let response = client
+        .post(format!("{run_origin}/v2/{job}:run"))
+        .bearer_auth(token.access_token)
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .map_err(|_| UNAVAILABLE)?;
+    if !response.status().is_success() {
+        tracing::warn!(status = %response.status(), "Cloud Run rejected registry job launch");
+        return Err(UNAVAILABLE);
+    }
+    let operation = response
+        .json::<Operation>()
+        .await
+        .map_err(|_| UNAVAILABLE)?;
+    if operation.name.is_empty() || operation.error.is_some() {
+        return Err(UNAVAILABLE);
+    }
+    Ok(())
+}
+
+pub(crate) async fn launch() -> Result<(), E> {
+    let Some(job) = configured().map_err(|_| UNAVAILABLE)? else {
+        return Ok(()); // Local execution uses the transactional notification.
+    };
+    if !matches!(
+        tokio::time::timeout(Duration::from_secs(7), start(TOKEN, RUN, &job)).await,
+        Ok(Ok(()))
+    ) {
+        tracing::warn!("Registry job launch unavailable. Rolling back enrollment.");
+        return Err(UNAVAILABLE);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "uses a disposable loopback HTTP server in check_integration.sh"]
+    async fn cloud_run_dispatch_regression() {
+        use axum::{
+            Json, Router,
+            http::HeaderMap,
+            response::Redirect,
+            routing::{get, post},
+        };
+        use serde_json::{Value, json};
+        let app = Router::new()
+            .route(
+                "/token",
+                get(|h: HeaderMap| async move {
+                    assert_eq!(h["Metadata-Flavor"], "Google");
+                    assert!(!h.contains_key("authorization"));
+                    Json(json!({"access_token":"fake-access-token"}))
+                }),
+            )
+            .route(
+                "/v2/projects/p/locations/r/jobs/identity:run",
+                post(|h: HeaderMap, Json(body): Json<Value>| async move {
+                    assert_eq!(h["authorization"], "Bearer fake-access-token");
+                    assert_eq!(body, json!({}));
+                    Json(json!({"name":"operations/job", "done":false}))
+                }),
+            )
+            .route(
+                "/v2/failed:run",
+                post(|| async { Json(json!({"name":"operations/job", "error":{"code":7}})) }),
+            )
+            .route(
+                "/v2/redirect:run",
+                post(|| async {
+                    Redirect::temporary("/v2/projects/p/locations/r/jobs/identity:run")
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let token = format!("{base}/token");
+        let job = "projects/p/locations/r/jobs/identity";
+        start(&token, &base, job).await.unwrap();
+        for bad in ["missing", "failed", "redirect"] {
+            assert_eq!(start(&token, &base, bad).await, Err(UNAVAILABLE));
+        }
+        assert_eq!(start(&base, &base, job).await, Err(UNAVAILABLE));
+        server.abort();
+    }
+
+    #[test]
+    fn cloud_run_requires_a_fixed_job_name() {
+        let job = "projects/primelendrow/locations/asia-southeast1/jobs/plr-identity";
+        assert_eq!(resource(Some(job), true), Ok(Some(job)));
+        assert_eq!(resource(None, false), Ok(None));
+        assert!(resource(None, true).is_err());
+        for bad in [
+            "",
+            "https://example.com",
+            "../any",
+            "projects/a/locations/b/jobs/",
+            "projects/a/locations/b/jobs/x?override=y",
+            "projects/a/locations/b/services/x",
+            "projects/a/locations/b/jobs/../other",
+        ] {
+            assert!(resource(Some(bad), true).is_err());
+        }
+    }
+}

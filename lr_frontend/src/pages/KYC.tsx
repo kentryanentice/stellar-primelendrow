@@ -36,7 +36,8 @@ function Enrollment() {
     if (step === 6) {
         return (
             <main className='kyc'>
-                <SuccessScreen activated={kyc.activated} pending={kyc.pending} onDone={() => navigate(kyc.pending ? '/settings' : '/dashboard')} />
+                <SuccessScreen activated={kyc.activated} pending={kyc.pending} testnet={kyc.mode === 'testnet'}
+                    onDone={() => navigate(kyc.pending || kyc.activated ? '/settings' : '/dashboard')} />
             </main>
         )
     }
@@ -81,7 +82,7 @@ function Enrollment() {
 
     const expires = proof?.expires_at ?? scan?.expires_at
     const titles = {
-        1: kyc.cameraTarget === 'id' ? 'Line up your ID' : 'Upload your ID',
+        1: kyc.cameraTarget === 'id' ? 'Line up your ID' : kyc.renewing ? 'Verify your ID again' : 'Upload your ID',
         2: kyc.scanIssue ? 'ID scan unsuccessful' : 'Scan ID',
         3: kyc.mode === 'signed' ? 'Verify your signed capture' : 'Liveness check',
         4: 'Face comparison',
@@ -126,7 +127,7 @@ function Enrollment() {
             primaryLabel = busy ? 'Waiting for approval…' : 'Connect Varial wallet'
             primaryAction = kyc.connectWallet
         } else {
-            primaryLabel = busy === 'sign' ? 'Sign in wallet…' : busy ? 'Submitting…' : 'Sign and finish'
+            primaryLabel = busy === 'sign' ? 'Sign in wallet…' : busy ? 'Submitting…' : 'Sign and submit'
             primaryAction = finish
         }
     }
