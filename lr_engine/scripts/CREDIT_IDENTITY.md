@@ -147,6 +147,20 @@ psql -X -qAt -f scripts/kyc_testnet_report.sql
 - The report includes the configured threshold, never a similarity score. Document type is available after a successful scan. The report groups repeated reasons per attempt and stage, and records the last confirmed revision and expiry at rejection. Keep only redacted results. Dispose of temporary test resources after review.
 - Include the compiled contract tests for eligibility one second before and exactly at expiry. Check storage separately after success, failure and abandonment as described below.
 
+### Capture Deliverable 2 evidence
+
+Migration 059 adds the wallet links. Apply it after 058, then deploy the API and frontend together. Repeating it is safe. Link more wallets to a confirmed member under **Settings → Wallets** and run these read-only exports from `lr_engine`.
+
+```sh
+psql -X -qAt -f scripts/wallet_link_report.sql
+psql -X -qAt -v member="${member_hash:?set the member hash}" -f scripts/wallet_link_report.sql
+```
+
+- The first export counts the linked, public and removed wallets of every confirmed member. The second covers one member and adds their loans, payments and a checksum of their credit history. Copy the member hash from **Settings → Identity verification** or from the first export.
+- Export the member before and after switching, removing or linking a wallet, then compare the two files with `diff`. Only `exported_at`, the wallet counts and `linked` under a loan's collateral may differ.
+- While a loan backed by XLM is open, Borrow and Pay show the connected wallet beside the wallet that locked the XLM. The card is headed with the first eight characters of the loan ID. Save both pages with each wallet connected. Take payment IDs from the export because the pages do not show them.
+- The exports shorten wallet addresses and leave out names, emails, account IDs, scores and payment references. They still list loans and payments. Keep them in the same restricted storage as the Deliverable 1 snapshots.
+
 ## Configuration and rollout
 
 For standard signed or service verification, leave the Testnet enrollment switch unset and use the base migration below. For the self-hosted demo, use the opt-in command above.

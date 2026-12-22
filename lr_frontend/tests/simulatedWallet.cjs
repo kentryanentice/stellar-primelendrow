@@ -2,7 +2,7 @@
 // The keys are fixed test seeds, never real wallets, and nothing reaches a
 // network.
 const crypto = require('node:crypto')
-const { Keypair } = require('@stellar/stellar-sdk')
+const { Keypair, Networks } = require('@stellar/stellar-sdk')
 
 const keys = Object.fromEntries([...'ABCDEFG'].map((name, i) => [name, Keypair.fromRawEd25519Seed(Buffer.alloc(32, 41 + i))]))
 const address = name => keys[name].publicKey()
@@ -14,25 +14,28 @@ const signedBy = (account, message, signature) =>
     Keypair.fromPublicKey(account).verify(digest(message), Buffer.from(signature, 'base64'))
 
 // Call before the first navigation. The extension is on the account named by
-// `provider`, or signed out when that is null. `decline` turns down the next
-// access or signing prompt, the way a member closing it would. `prompts` counts
-// the message signatures asked for, and `transactions` keeps every transaction
-// put to the extension with the account asked to sign it.
+// `provider`, or signed out when that is null, and on `network`. Until the site
+// is `allowed`, only an access prompt gives out the address. `decline` turns
+// down the next access or signing prompt, the way a member closing it would.
+// `asked` counts access prompts and `prompts` the message signatures asked for.
+// `transactions` keeps every transaction put to the extension with the account
+// asked to sign it.
 async function simulateWallet(page) {
-    const wallet = { provider: 'A', decline: null, prompts: 0, transactions: [] }
+    const wallet = { provider: 'A', allowed: true, network: Networks.TESTNET,
+        decline: null, asked: 0, prompts: 0, transactions: [] }
     await page.exposeFunction('simWallet', ({ type, blob, transactionXdr, accountToSign }) => {
         const key = keys[wallet.provider]
         const rejected = { apiError: { code: -4, message: 'The user rejected this request.' } }
-        if (type === 'REQUEST_ALLOWED_STATUS') return { isAllowed: Boolean(key) }
+        if (type === 'REQUEST_ALLOWED_STATUS') return { isAllowed: Boolean(key) && wallet.allowed }
         if (type === 'REQUEST_CONNECTION_STATUS') return { isConnected: Boolean(key) }
-        if (type === 'REQUEST_NETWORK_DETAILS') {
-            return { networkDetails: { network: 'TESTNET', networkName: 'Testnet',
-                networkUrl: 'https://horizon.invalid', networkPassphrase: 'Test SDF Network ; September 2015' } }
-        }
+        if (type === 'REQUEST_NETWORK_DETAILS') return { networkDetails: { networkPassphrase: wallet.network } }
+        if (type === 'REQUEST_PUBLIC_KEY') return { publicKey: key && wallet.allowed ? key.publicKey() : '' }
         if (!key) return rejected
         const wrongAccount = { apiError: { code: -1, message: 'Wrong account' } }
-        if (type === 'REQUEST_ACCESS' || type === 'REQUEST_PUBLIC_KEY') {
+        if (type === 'REQUEST_ACCESS') {
+            wallet.asked++
             if (wallet.decline === 'access') { wallet.decline = null; return rejected }
+            wallet.allowed = true
             return { publicKey: key.publicKey() }
         }
         if (type === 'SUBMIT_BLOB') {

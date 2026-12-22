@@ -52,6 +52,16 @@ async function check(browser, width) {
     const loanId = member['/loans/history'].items[0].id
     const lockKey = `plr:lock:Test SDF Network ; September 2015:${vault}:${loanId}`
     const lockHash = 'a'.repeat(64)
+    // The member's loan list, with the loan backed by XLM from A instead.
+    const backedByA = (key, loan, collateral) => {
+        const data = structuredClone(member[key])
+        Object.assign((data.items ?? data.loans)[0], { product: 'xlm_collateral', ...loan, collateral: {
+            ...lockTerms, wallet_address: address('A'), locked_stroops: 0, lock_tx_hash: null,
+            principal_centavos: 60000, health_pct: null, ...collateral,
+        } })
+        return data
+    }
+    let links = [linkedWallet('A'), linkedWallet('B')]
     let mode = 'member'
     page.on('pageerror', err => errors.push(err.message))
     await page.route('**/*', async route => {
@@ -81,6 +91,8 @@ async function check(browser, width) {
         })
         if (mode === 'pending' && key === '/auth/session') return respond({ ...member[key], role: 'Pending' })
         if (mode === 'outage' && key === '/loans') return route.fulfill({ status: 503 })
+        // In any mode: a page being left can still ask for this.
+        if (key === '/loans/' + loanId + '/collateral') return route.fulfill({ status: 503 })
         if (mode === 'waiting' || mode === 'resume') {
             if (key === '/pool') {
                 const pool = structuredClone(member[key])
@@ -89,22 +101,29 @@ async function check(browser, width) {
             }
             if (key === '/wallets') return respond({ member_hash: null, wallets: [linkedWallet('A', 'disconnected'), linkedWallet('B')] })
             if (key === '/loans' || key === '/loans/history') {
-                const data = structuredClone(member[key])
-                const loan = (data.items ?? data.loans)[0]
                 const status = mode === 'waiting' ? 'pending' : 'cancelled'
-                Object.assign(loan, {
-                    product: 'xlm_collateral', status, schedule: [],
-                    collateral: {
-                        ...lockTerms, wallet_address: address('A'), status, locked_stroops: 0,
-                        lock_tx_hash: null, principal_centavos: 60000, health_pct: null,
-                    },
-                })
-                return respond(data)
+                return respond(backedByA(key, { status, schedule: [] }, { status }))
             }
-            if (key === '/loans/' + loanId + '/collateral') return route.fulfill({ status: 503 })
             if (key === '/collateral/confirm') {
                 confirmations.push(req.postDataJSON())
                 return respond({ message: 'Return queued' })
+            }
+        }
+        // One of three installments paid.
+        if (mode === 'repaying') {
+            if (key === '/wallets') {
+                return links ? respond({ member_hash: null, wallets: links }) : route.fulfill({ status: 503 })
+            }
+            if (key === '/loans' || key === '/loans/history') {
+                const [first, ...rest] = member['/loans'].loans[0].schedule
+                const paid = { ...first, principal_paid: first.principal_due, interest_paid: first.interest_due, status: 'paid' }
+                return respond(backedByA(key, { principal_outstanding: 40000, schedule: [paid, ...rest] },
+                    { status: 'locked', locked_stroops: lockTerms.required_stroops, lock_tx_hash: lockHash, health_pct: 150 }))
+            }
+            if (key === '/loans/payments') {
+                const split = { amount_received: 21200, arrears_paid: 0, interest_paid: 1200, principal_paid: 20000, fee_paid: 0 }
+                return respond({ ...member[key], total: 1, totals: split,
+                    items: [{ id: 7, loan_id: loanId, product: 'xlm_collateral', excess: 0, paid_at: 1800000000, ...split }] })
             }
         }
         if (key === '/credit/score') return respond({ score: 50 })
@@ -169,8 +188,13 @@ async function check(browser, width) {
     assert.doesNotMatch(await body.innerText(), /No open loan/i)
     await visit('/borrow')
     await page.getByText('Overdue installments', { exact: true }).waitFor()
+    // No XLM behind this loan, so its wallets have nothing to show.
+    const walletsCard = page.locator('.lending-card-wallets')
+    assert.equal(await walletsCard.count(), 0)
     await visit('/pay')
     await page.getByText(/Paying early does not change/).waitFor()
+    await page.getByText('Repayment schedule', { exact: true }).waitFor()
+    assert.equal(await walletsCard.count(), 0)
     await visit('/lending')
     await page.getByText('Total deposited', { exact: true }).waitFor()
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0)
@@ -254,6 +278,88 @@ async function check(browser, width) {
         resume.click(),
     ])
     assert.deepEqual(confirmations, [{ loan_id: loanId, tx_hash: lockHash }])
+
+    // W11-01 and W11-02, the browser part: a loan locked from A, with one
+    // payment. Its two rows follow the wallet app and the member's links.
+    const brief = name => address(name).slice(0, 5) + '…' + address(name).slice(-4)
+    const showsWallets = async (connected, collateral) => {
+        const expected = ['Connected wallet' + connected, 'Collateral wallet' + collateral]
+        const until = Date.now() + 6000
+        let rows
+        do {
+            rows = await walletsCard.locator('.lending-quote-row').allTextContents()
+            if (rows.join() === expected.join()) return
+            await page.waitForTimeout(50)
+        } while (Date.now() < until)
+        assert.deepEqual(rows, expected)
+    }
+    // Everything else the two pages say about the loan and its payments.
+    const loanOn = async route => {
+        await visit(route, 'repaying')
+        const parts = route === '/borrow' ? ['.lending-open-loan', '.lending-loans'] : ['.lending-pay-loan',
+            '.lending-card-repay .lending-funds-grid', '.lending-card-payment-summary', '.lending-payment-history']
+        await page.locator(route === '/borrow' ? 'button.lending-loan-summary' : '.lending-payment-toggle').first().waitFor()
+        if (route === '/pay') await page.locator('.lending-repay-methods').waitFor()
+        return Promise.all(['.lending-card-wallets .lending-card-head', ...parts].map(part => page.locator(part).innerText()))
+    }
+    const goesBack = walletsCard.getByText('Once it’s repaid, the XLM goes back to the collateral wallet.')
+    // Looking never opens the wallet. Only the button asks for access.
+    Object.assign(wallet, { provider: 'A', allowed: false, asked: 0 })
+    await visit('/pay', 'repaying')
+    await showsWallets('Connect', brief('A') + ' Linked')
+    assert.equal(wallet.asked, 0)
+    await walletsCard.getByRole('button', { name: 'Connect' }).click()
+    await showsWallets(brief('A') + ' Linked', brief('A') + ' Linked')
+    assert.equal(wallet.asked, 1)
+    assert.equal(await goesBack.count(), 0)
+    // Switching accounts in the wallet app shows up without a reload.
+    wallet.provider = 'B'
+    await showsWallets(brief('B') + ' Linked', brief('A') + ' Linked')
+    await goesBack.waitFor()
+
+    const original = {}
+    for (const [provider, removed] of [['A', false], ['B', false], ['B', true]]) {
+        wallet.provider = provider
+        links = [linkedWallet('A', removed ? 'disconnected' : 'active'), linkedWallet('B')]
+        for (const route of ['/borrow', '/pay']) {
+            const loan = await loanOn(route)
+            await showsWallets(brief(provider) + ' Linked', brief('A') + (removed ? ' Not linked' : ' Linked'))
+            original[route] ??= loan
+            assert.deepEqual(loan, original[route])
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0)
+            if (route === '/pay') continue
+            // No second loan, whichever wallet would back it.
+            assert.deepEqual(await walletChoices(), removed ? ['wallet-B'] : ['wallet-A', 'wallet-B'])
+            await choice.selectOption('wallet-B')
+            await page.getByText('Your existing loan is active. Resolve it before applying again.').waitFor()
+            assert.equal(await page.getByRole('button', { name: 'Apply for this loan' }).isDisabled(), true)
+        }
+    }
+    assert.match(original['/borrow'].join(), /₱400\.00/)
+    assert.match(original['/pay'].join(), /₱400\.00[^]*₱212\.00/)
+    assert.equal(original['/borrow'][0], original['/pay'][0])
+
+    // An address that isn't the member's, a wallet on another network, and one
+    // that is locked are each shown as what they are.
+    wallet.provider = 'C'
+    await visit('/pay', 'repaying')
+    await showsWallets(brief('C') + ' Not linked', brief('A') + ' Not linked')
+    wallet.network = Networks.PUBLIC
+    await visit('/pay', 'repaying')
+    await showsWallets('—', brief('A') + ' Not linked')
+    await walletsCard.getByText('Your wallet is on Mainnet, but PrimeLendRow runs on Testnet.').waitFor()
+    wallet.provider = null
+    await visit('/pay', 'repaying')
+    await showsWallets('Connect', brief('A') + ' Not linked')
+    assert.equal(wallet.asked, 1)
+    // While the member's links can't be loaded, the card doesn't say either way.
+    links = null
+    Object.assign(wallet, { provider: 'B', network: Networks.TESTNET })
+    const unavailable = page.waitForResponse(res => res.url().endsWith('/wallets') && res.status() === 503)
+    await visit('/pay', 'repaying')
+    await unavailable
+    await page.waitForTimeout(100)
+    await showsWallets(brief('B'), brief('A'))
     assert.deepEqual(errors, [])
     console.log('Passed at', width, 'px')
     await page.close()
@@ -262,7 +368,7 @@ async function check(browser, width) {
 ;(async () => {
     const browser = await chromium.launch({ headless: true })
     try {
-        for (const width of [390, 1440]) await check(browser, width)
+        await Promise.all([390, 1440].map(width => check(browser, width)))
     } finally {
         await browser.close()
     }

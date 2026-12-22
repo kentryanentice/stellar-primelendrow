@@ -1,4 +1,5 @@
 import {
+    getAddress as varialGetAddress,
     getNetworkDetails as varialGetNetworkDetails,
     isConnected as varialIsConnected,
     requestAccess as varialRequestAccess,
@@ -210,6 +211,29 @@ export async function connectVarial(): Promise<ConnectResult> {
     } finally {
         closed.stop()
     }
+}
+
+/**
+ * The account the member's wallet app is on, read without opening a prompt.
+ * Null when there is none to read: no wallet here, or one that is locked or
+ * hasn't been given access, which is what connectVarial asks for.
+ */
+export async function currentWallet(): Promise<ConnectResult | null> {
+    const { isConnected: hasExtension } = await varialIsConnected()
+    if (!hasExtension) {
+        // Only a wallet paired since the page was opened. Starting
+        // WalletConnect just to look would contact its relay.
+        const account = wcModule?.signClient?.session
+            .getAll()
+            .flatMap(session => session.namespaces.stellar?.accounts ?? [])
+            .filter(account => account.startsWith(`${WC_CHAIN}:`))
+            .at(-1)
+        return account ? { address: account.slice(WC_CHAIN.length + 1) } : null
+    }
+    const { address } = await varialGetAddress()
+    if (!address) return null
+    const networkError = await extensionNetworkError()
+    return networkError ? { error: networkError } : { address }
 }
 
 /** No-op when the active connection was the browser extension — nothing to tear down there. */

@@ -105,4 +105,4 @@ pub use withdraw::withdraw;
 pub(crate) use withdraw::refund_if_failed as refund_failed_withdrawal;
 
 #[cfg(test)]
-mod regression;
+pub(crate) mod regression;

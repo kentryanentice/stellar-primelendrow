@@ -67,7 +67,7 @@ lr_engine/       Rust engine — the primary backend
   src/api/         users/ · kyc/ · wallets/ · credit/ · lending/
   src/routes/      the HTTP surface (/api/v1)
   src/infra/       database, storage, mailer client, price oracle, crypto helpers
-  src/migrations/  the SQL schema, 001 … 058 (applied in order)
+  src/migrations/  the SQL schema, 001 … 059 (applied in order)
   scripts/         registry signing, integration checks and operations
 lr_contracts/    Soroban contracts (soroban-sdk 30):
   collateral_vault    XLM collateral custody (lock / release / seize)
@@ -201,6 +201,10 @@ leaves its loans and collateral as they were. The **last** linked wallet can't b
 removed, because renewing a verification needs a signature from an active one.
 It is replaced instead: the new wallet is linked first, then the old one signs
 its own removal.
+
+A loan belongs to the member, not to a wallet. While a loan backed by XLM is
+open, Borrow and Pay show the wallet the app is connected to beside the one that
+locked the XLM. Switching between them changes nothing about the loan.
 
 ### 5.4 The lending pool → [User flow](README.md#how-it-works)
 
@@ -514,7 +518,7 @@ for the public preview, full private build and isolated database tests.
   KYC capture on a real phone over LAN.
 - **Engine** — the Rust binary (`lr_engine`) against a **Supabase-hosted
   PostgreSQL** database; the schema is defined by the ordered migrations
-  `001`–`058` in `src/migrations/`.
+  `001`–`059` in `src/migrations/`.
 - **Identity worker** — [On-demand Testnet signing job](lr_engine/scripts/CREDIT_IDENTITY.md#deploy-the-on-demand-signer).
 - **Contracts** — the vault and four registries use `soroban-sdk` 30.
   [Build instructions](lr_contracts/README.md) use Stellar CLI 30.1.0 to

@@ -4,7 +4,7 @@ use serde_json::{from_value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-async fn member(pool: &PgPool, role: &str) -> (Uuid, String, HeaderMap) {
+pub(crate) async fn member(pool: &PgPool, role: &str) -> (Uuid, String, HeaderMap) {
     let username = format!("sim{}", Uuid::new_v4().simple());
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO users(username,email,role,password_hash) VALUES($1,$2,$3,'fake') RETURNING id",

@@ -9,7 +9,7 @@ use super::{
     proof::{Action, Context, issue, redeem_at, session_binding},
     public::{PublicWallets, published},
 };
-use crate::api::{kyc::regression as kyc, users::shared::E};
+use crate::api::{kyc::regression as kyc, lending, users::shared::E};
 use axum::{
     Extension, Json,
     http::{HeaderMap, StatusCode},
@@ -1034,5 +1034,45 @@ async fn the_last_wallet_stays_until_its_replacement_is_linked() {
     assert!(links.contains(&(address(131), "active".to_string())));
     assert_eq!(through_a, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!((renewed, revision), (hash, 2));
+    assert!(unchanged);
+}
+
+#[tokio::test]
+#[ignore = "requires a fresh, disposable PLR_TEST_DATABASE_URL with all migrations"]
+async fn an_open_loan_refuses_a_second_one_through_any_wallet() {
+    let pool = pool().await;
+    let (user, _, h) = lending::regression::member(&pool, "User").await;
+    let a = link(&pool, &h, 140).await.unwrap();
+    link(&pool, &h, 141).await.unwrap();
+    // An XLM application needs live prices before it gets to this rule, so
+    // this one is backed by a deposit. The rule doesn't look at the product.
+    let apply = async || {
+        let input = json!({ "product": "deposit_backed", "amount": 60000, "term_months": 3 });
+        let input = Json(serde_json::from_value(input).unwrap());
+        let applied = lending::apply(Extension(pool.clone()), h.clone(), input).await;
+        applied.err().map(|(status, reason)| (status.as_u16(), reason))
+    };
+    // With no loan yet, only the unconfirmed terms stop it.
+    let first = apply().await;
+
+    // W11-02: the loan A backs is partly repaid. Removing A changes nothing.
+    let loan = position(&pool, user, &address(140), &CASES[1]).await;
+    let original = snapshot(&pool, loan).await;
+    let through_both = apply().await;
+    assert_eq!(unlink(&pool, &h, a, 140).await, StatusCode::OK);
+    let through_b = apply().await;
+    let unchanged = snapshot(&pool, loan).await == original;
+    let loans: i64 = sqlx::query_scalar("SELECT count(*) FROM loans WHERE borrower_id=$1")
+        .bind(user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    println!(
+        "wallet-check | W11-02 | second loan (engine part) | no loan yet {first:?} | A and B linked {through_both:?} | A removed {through_b:?} | loans {loans} | first loan unchanged {unchanged}"
+    );
+    let refused = Some((409, "You have an outstanding loan — settle it before borrowing again"));
+    assert_ne!(first, refused);
+    assert_eq!((through_both, through_b), (refused, refused));
+    assert_eq!(loans, 1);
     assert!(unchanged);
 }

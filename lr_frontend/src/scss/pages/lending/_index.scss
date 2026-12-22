@@ -1265,6 +1265,7 @@ select.lending-input option {
     &.is-good { background: ok(.13); color: var(--plr-ok); }
     &.is-progress { background: acc(.14); color: var(--plr-accent); }
     &.is-warn { background: warn(.13); color: var(--plr-warn); }
+    &.is-muted { background: stroke(.1); color: var(--plr-muted); }
 }
 
 /* ---- borrow ---- */
