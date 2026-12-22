@@ -67,7 +67,7 @@ lr_engine/       Rust engine — the primary backend
   src/api/         users/ · kyc/ · wallets/ · credit/ · lending/
   src/routes/      the HTTP surface (/api/v1)
   src/infra/       database, storage, mailer client, price oracle, crypto helpers
-  src/migrations/  the SQL schema, 001 … 058 (applied in order)
+  src/migrations/  the SQL schema, 001 … 059 (applied in order)
   scripts/         registry signing, integration checks and operations
 lr_contracts/    Soroban contracts (soroban-sdk 30):
   collateral_vault    XLM collateral custody (lock / release / seize)
@@ -112,7 +112,7 @@ without stranding old clients.
 
 ## 4. Data model
 
-The private schema spans migrations `001`–`058`. The following tables cover the main components.
+The private schema spans migrations `001`–`059`. The following tables cover the main components.
 
 **Identity & sessions**
 - `users` — account, role (`Pending` → `User` → admin), password hash (Argon2)
@@ -120,7 +120,7 @@ The private schema spans migrations `001`–`058`. The following tables cover th
 - `password_reset_codes` — reset flow
 - `sessions`, `access_tokens` — authenticated sessions, keyed to a user
 - `login_lockout` — throttles brute-force login attempts
-- `used_nonces` — spent wallet-challenge nonces (replay protection)
+- `used_nonces` — spent sign-in request nonces (replay protection)
 
 **KYC**
 - `kyc_attempts` tracks one-time challenges and session bindings.
@@ -131,6 +131,7 @@ The private schema spans migrations `001`–`058`. The following tables cover th
 - `credit_score` — the member's score (starts at 50) and its history
 - `wallets` — connected Stellar wallets: address, optional label, source
   (KYC-verified / user-added), status (Registering / Active / Disconnected)
+- `wallet_challenges` — one-time signing requests for wallet changes
 
 **Lending ledger**
 - `ledger` — the append-only record of every financial event
@@ -184,15 +185,26 @@ extracted personal fields out of persistent storage.
 ### 5.3 Wallet management → [User flow](README.md#how-it-works)
 
 The KYC-verified wallet is active on approval. From Settings a user may connect
-**additional** Stellar wallets (Varial, Lobstr, Albedo, and others via
-`@creit.tech/stellar-wallets-kit`), up to **5 active** at once.
+any number of **additional** Stellar wallets (Varial, Lobstr, Albedo, and others
+via `@creit.tech/stellar-wallets-kit`).
 
-Each connection is proven by a **challenge–response**, not a bare address: the
-engine issues a random nonce, the wallet signs it, and the engine verifies the
-Ed25519 signature (`ed25519-dalek`) against the Stellar address
-(`stellar-strkey`). Spent nonces are recorded in `used_nonces` so a signature
-can never be replayed. Disconnected wallets are retained as history, never
-deleted.
+Linking a wallet, listing it publicly and removing it are each proven by a
+**challenge–response**, not a bare address: the engine issues a one-time message
+naming that exact change, the wallet it concerns signs it, and the engine
+verifies the Ed25519 signature (`ed25519-dalek`) against the Stellar address
+(`stellar-strkey`). A challenge in `wallet_challenges` belongs to the session
+that asked for it and is deleted on first use, so a signature can never be
+replayed.
+
+Disconnected wallets are retained as history, never deleted, and removing one
+leaves its loans and collateral as they were. The **last** linked wallet can't be
+removed, because renewing a verification needs a signature from an active one.
+It is replaced instead: the new wallet is linked first, then the old one signs
+its own removal.
+
+A loan belongs to the member, not to a wallet. While a loan backed by XLM is
+open, Borrow and Pay show the wallet the app is connected to beside the one that
+locked the XLM. Switching between them changes nothing about the loan.
 
 ### 5.4 The lending pool → [User flow](README.md#how-it-works)
 
@@ -506,7 +518,7 @@ for the public preview, full private build and isolated database tests.
   KYC capture on a real phone over LAN.
 - **Engine** — the Rust binary (`lr_engine`) against a **Supabase-hosted
   PostgreSQL** database; the schema is defined by the ordered migrations
-  `001`–`058` in `src/migrations/`.
+  `001`–`059` in `src/migrations/`.
 - **Identity worker** — [On-demand Testnet signing job](lr_engine/scripts/CREDIT_IDENTITY.md#deploy-the-on-demand-signer).
 - **Contracts** — the vault and four registries use `soroban-sdk` 30.
   [Build instructions](lr_contracts/README.md) use Stellar CLI 30.1.0 to

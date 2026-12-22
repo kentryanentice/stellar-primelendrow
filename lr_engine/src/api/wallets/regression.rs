@@ -4,11 +4,12 @@
 use super::{
     challenge, connect, disconnect,
     identity::confirmed_member,
+    list,
     obligations::{Refusal, claim, reserve_for_collateral},
+    proof::{Action, Context, issue, redeem_at, session_binding},
     public::{PublicWallets, published},
-    shared::{challenge_message, redeem_challenge_at},
 };
-use crate::api::{kyc::regression as kyc, users::shared::E};
+use crate::api::{kyc::regression as kyc, lending, users::shared::E};
 use axum::{
     Extension, Json,
     http::{HeaderMap, StatusCode},
@@ -41,22 +42,37 @@ fn sign(seed: u8, message: &str) -> String {
     STANDARD.encode(key(seed).sign(&digest).to_bytes())
 }
 
-fn code(result: &Result<(), E>) -> u16 {
+fn code<T>(result: &Result<T, E>) -> u16 {
     match result {
-        Ok(()) => 200,
+        Ok(_) => 200,
         Err((status, _)) => status.as_u16(),
     }
 }
 
-/// Settings: a fresh challenge signed by the key behind `seed`, then connect.
-async fn link(pool: &PgPool, h: &HeaderMap, seed: u8) -> Result<Uuid, StatusCode> {
-    let Json(c) = challenge(Extension(pool.clone()), h.clone())
+/// A fresh challenge for `request`, signed by the key behind `seed`.
+async fn signed(
+    pool: &PgPool,
+    h: &HeaderMap,
+    request: serde_json::Value,
+    seed: u8,
+) -> Result<(String, String), StatusCode> {
+    let input = serde_json::from_value(request).unwrap();
+    let Json(c) = challenge(Extension(pool.clone()), h.clone(), Json(input))
         .await
         .map_err(|e| e.0)?;
+    Ok((c.nonce, sign(seed, &c.message)))
+}
+
+async fn connect_with(
+    pool: &PgPool,
+    h: &HeaderMap,
+    address: &str,
+    (nonce, signature): (String, String),
+) -> Result<Uuid, StatusCode> {
     let input = serde_json::from_value(json!({
-        "nonce": c.nonce,
-        "address": address(seed),
-        "signature": sign(seed, &c.message),
+        "nonce": nonce,
+        "address": address,
+        "signature": signature,
     }))
     .unwrap();
     connect(Extension(pool.clone()), h.clone(), Json(input))
@@ -65,12 +81,54 @@ async fn link(pool: &PgPool, h: &HeaderMap, seed: u8) -> Result<Uuid, StatusCode
         .map_err(|e| e.0)
 }
 
-async fn unlink(pool: &PgPool, h: &HeaderMap, wallet: Uuid) -> StatusCode {
-    let input = serde_json::from_value(json!({ "wallet_id": wallet })).unwrap();
+async fn disconnect_with(
+    pool: &PgPool,
+    h: &HeaderMap,
+    wallet: Uuid,
+    (nonce, signature): (String, String),
+) -> StatusCode {
+    let input = serde_json::from_value(json!({
+        "wallet_id": wallet,
+        "nonce": nonce,
+        "signature": signature,
+    }))
+    .unwrap();
     match disconnect(Extension(pool.clone()), h.clone(), Json(input)).await {
         Ok(_) => StatusCode::OK,
         Err(e) => e.0,
     }
+}
+
+/// Settings: a signed link for the key behind `seed`, with a listing choice.
+async fn link_as(
+    pool: &PgPool,
+    h: &HeaderMap,
+    seed: u8,
+    publish: Option<bool>,
+) -> Result<Uuid, StatusCode> {
+    let request = json!({ "action": "link", "address": address(seed), "publish": publish });
+    let proof = signed(pool, h, request, seed).await?;
+    connect_with(pool, h, &address(seed), proof).await
+}
+
+async fn link(pool: &PgPool, h: &HeaderMap, seed: u8) -> Result<Uuid, StatusCode> {
+    link_as(pool, h, seed, None).await
+}
+
+/// Settings: a signed removal of `wallet`, by the key behind `seed`.
+async fn unlink(pool: &PgPool, h: &HeaderMap, wallet: Uuid, seed: u8) -> StatusCode {
+    match signed(pool, h, json!({ "action": "unlink", "wallet_id": wallet }), seed).await {
+        Ok(proof) => disconnect_with(pool, h, wallet, proof).await,
+        Err(code) => code,
+    }
+}
+
+async fn status_of(pool: &PgPool, wallet: Uuid) -> String {
+    sqlx::query_scalar("SELECT status FROM wallets WHERE id=$1")
+        .bind(wallet)
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 /// Identities, confirmed identities, registry jobs, live wallet rows, wallet audit rows.
@@ -241,25 +299,24 @@ async fn proofs_expire_on_the_second_and_repeats_are_not_transitions() {
     let (user, h, _) = kyc::enroll(&pool, "wallet-doc-150", "wallet-person-150", 150, 400).await;
 
     // A challenge is valid while now < expires_at, and only once.
-    let expires = Utc::now().timestamp() + 60;
-    let pubkey = key(151).verifying_key().to_bytes();
-    let issue = async || {
-        let nonce = Uuid::new_v4().to_string();
-        sqlx::query("INSERT INTO wallet_challenges(nonce,user_id,expires_at) VALUES($1,$2,$3)")
-            .bind(&nonce)
-            .bind(user)
-            .bind(expires)
-            .execute(&pool)
+    let request = || json!({ "action": "link", "address": address(151) });
+    let expiry = async |nonce: &str| -> i64 {
+        sqlx::query_scalar("SELECT expires_at FROM wallet_challenges WHERE nonce=$1")
+            .bind(nonce)
+            .fetch_one(&pool)
             .await
-            .unwrap();
-        let signature = sign(151, &challenge_message(&nonce, expires));
-        (nonce, signature)
+            .unwrap()
     };
-    let (nonce, signature) = issue().await;
-    let at_expiry = redeem_challenge_at(&pool, user, &nonce, &pubkey, &signature, expires).await;
-    let (nonce, signature) = issue().await;
-    let earlier = redeem_challenge_at(&pool, user, &nonce, &pubkey, &signature, expires - 1).await;
-    let replay = redeem_challenge_at(&pool, user, &nonce, &pubkey, &signature, expires - 1).await;
+    let redeem = async |nonce: &str, signature: &str, now: i64| {
+        redeem_at(&pool, &h, user, nonce, Action::Link, &address(151), signature, now).await
+    };
+    let (nonce, signature) = signed(&pool, &h, request(), 151).await.unwrap();
+    let expires = expiry(&nonce).await;
+    let at_expiry = redeem(&nonce, &signature, expires).await;
+    let (nonce, signature) = signed(&pool, &h, request(), 151).await.unwrap();
+    let expires = expiry(&nonce).await;
+    let earlier = redeem(&nonce, &signature, expires - 1).await;
+    let replay = redeem(&nonce, &signature, expires - 1).await;
     println!(
         "wallet-check | W6-03 | proof at expires_at {} | one second earlier {} | replay {}",
         code(&at_expiry),
@@ -285,16 +342,12 @@ async fn proofs_expire_on_the_second_and_repeats_are_not_transitions() {
     assert_eq!((after.3 - before.3, after.4 - before.4), (1, 1));
 
     // Each change commits with exactly one audit row; removing B leaves A.
-    assert_eq!(unlink(&pool, &h, b).await, StatusCode::OK);
-    let twice = unlink(&pool, &h, b).await;
+    assert_eq!(unlink(&pool, &h, b, 152).await, StatusCode::OK);
+    let twice = unlink(&pool, &h, b, 152).await;
     let back = link(&pool, &h, 152).await.unwrap();
     let trail = audits(&pool, b).await;
     let a = wallet_id(&pool, user, 150).await;
-    let a_status: String = sqlx::query_scalar("SELECT status FROM wallets WHERE id=$1")
-        .bind(a)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let a_status = status_of(&pool, a).await;
     println!(
         "wallet-check | audit | add, remove, remove again ({}), re-add | trail {trail:?} | original row reused {} | A {a_status}",
         twice.as_u16(),
@@ -380,14 +433,14 @@ async fn identity_links_resolve_one_member_and_publish_only_consented_addresses(
     assert_eq!(after.3 - before.3, 1);
     assert_eq!(first_revision, last_revision);
 
-    // W5-03: A stays private (an older link with no choice), B consents,
-    // C consented and was then unlinked, and another member's pending
-    // reservation carries a choice. The signed opt-in itself arrives in PR2,
-    // so the choices are written directly here.
-    publish(&pool, m, &address(161)).await;
-    let c = link(&pool, &h, 162).await.unwrap();
-    publish(&pool, m, &address(162)).await;
-    assert_eq!(unlink(&pool, &h, c).await, StatusCode::OK);
+    // W5-03: A stays private (an older link with no choice), B opts in
+    // through a signed listing choice, C was added public and then unlinked,
+    // and another member's pending reservation carries a choice. Enrollment
+    // proofs carry no listing choice, so that one is written directly to
+    // check the view still waits for confirmation.
+    assert_eq!(link_as(&pool, &h, 161, Some(true)).await, Ok(b));
+    let c = link_as(&pool, &h, 162, Some(true)).await.unwrap();
+    assert_eq!(unlink(&pool, &h, c, 162).await, StatusCode::OK);
     let c_cleared: bool = sqlx::query_scalar("SELECT public_since IS NULL FROM wallets WHERE id=$1")
         .bind(c)
         .fetch_one(&pool)
@@ -454,7 +507,7 @@ async fn reassignment_waits_for_every_obligation_on_the_address() {
         link(&pool, &oh, 200 + n).await.unwrap();
         let loan = position(&pool, owner, &address(seed), case).await;
         let original = snapshot(&pool, loan).await;
-        assert_eq!(unlink(&pool, &oh, a).await, StatusCode::OK);
+        assert_eq!(unlink(&pool, &oh, a, seed).await, StatusCode::OK);
 
         let reason = decision(&pool, claimant, seed).await;
         let settings = link(&pool, &ch, seed).await;
@@ -485,7 +538,7 @@ async fn reassignment_waits_for_every_obligation_on_the_address() {
                     .await
                     .unwrap();
             assert_eq!((by, from), (owner, address(seed)), "{}", case.name);
-            assert_eq!(unlink(&pool, &ch, id).await, StatusCode::OK);
+            assert_eq!(unlink(&pool, &ch, id, seed).await, StatusCode::OK);
         }
 
         if i == 0 {
@@ -548,7 +601,7 @@ async fn reassignment_waits_for_every_obligation_on_the_address() {
                 "wallet-check | W10-04 | late lock after the return is confirmed | settings {}",
                 cleared.map_or_else(|c| c.as_u16(), |_| 200)
             );
-            assert_eq!(unlink(&pool, &ch, cleared.unwrap()).await, StatusCode::OK);
+            assert_eq!(unlink(&pool, &ch, cleared.unwrap(), seed).await, StatusCode::OK);
         }
     }
 }
@@ -579,7 +632,7 @@ async fn concurrent_claims_leave_one_owner_and_keep_reservations_in_place() {
         };
         assert_eq!(loser, StatusCode::CONFLICT);
         outcomes.push(format!("1 live/{}", loser.as_u16()));
-        assert_eq!(unlink(&pool, h, winner).await, StatusCode::OK);
+        assert_eq!(unlink(&pool, h, winner, seed).await, StatusCode::OK);
     }
     println!(
         "wallet-check | W10-06 | two members race for one address x5 | {}",
@@ -633,7 +686,7 @@ async fn concurrent_claims_leave_one_owner_and_keep_reservations_in_place() {
     });
     ready.await.unwrap();
     let started = Instant::now();
-    let unlinked = unlink(&pool, &h1, w).await;
+    let unlinked = unlink(&pool, &h1, w, 230).await;
     let waited = started.elapsed();
     let claimed = link(&pool, &h2, 230).await;
     let loan = reserving.await.unwrap();
@@ -654,4 +707,372 @@ async fn concurrent_claims_leave_one_owner_and_keep_reservations_in_place() {
     assert!(waited >= Duration::from_millis(200));
     assert_eq!(claimed, Err(StatusCode::CONFLICT));
     assert_eq!((by, from), (m1, address(230)));
+}
+
+#[tokio::test]
+#[ignore = "requires a fresh, disposable PLR_TEST_DATABASE_URL with all migrations"]
+async fn every_change_needs_a_fresh_proof_for_exactly_that_change() {
+    let pool = pool().await;
+    let registry = kyc::test_registry();
+    let (user, h, _) = kyc::enroll(&pool, "wallet-doc-240", "wallet-person-240", 240, 460).await;
+    let a = wallet_id(&pool, user, 240).await;
+    let hash = confirmed_member(&pool, user, &registry).await.unwrap().unwrap();
+
+    // W6-01: a signed add of B, then a separate signed removal of B.
+    let start = totals(&pool).await;
+    let b = link(&pool, &h, 241).await.unwrap();
+    let added = totals(&pool).await;
+    let removed = unlink(&pool, &h, b, 241).await;
+    let end = totals(&pool).await;
+    let trail = audits(&pool, b).await;
+    let a_status = status_of(&pool, a).await;
+    println!(
+        "wallet-check | W6-01 | signed add then signed removal of B | add: live {:+}, audit {:+} | removal {}: live {:+}, audit {:+} | trail {trail:?} | A {a_status}",
+        added.3 - start.3,
+        added.4 - start.4,
+        removed.as_u16(),
+        end.3 - added.3,
+        end.4 - added.4
+    );
+    assert_eq!((added.3 - start.3, added.4 - start.4), (1, 1));
+    assert_eq!(removed, StatusCode::OK);
+    assert_eq!((end.3 - added.3, end.4 - added.4), (-1, 1));
+    assert_eq!(trail, ["connected", "disconnected"]);
+    assert_eq!(a_status, "active");
+
+    // W6-02: a proof made for anything else is refused and changes nothing.
+    // D (244) is the address being added; A and C are active links.
+    let c = link(&pool, &h, 242).await.unwrap();
+    let second_session = kyc::session(&pool, user).await;
+    let (_, stranger, _) =
+        kyc::enroll(&pool, "wallet-doc-243", "wallet-person-243", 243, 461).await;
+    let link_d = || json!({ "action": "link", "address": address(244) });
+    let unlink_a = || json!({ "action": "unlink", "wallet_id": a });
+    let planted = async |change: fn(&mut Context)| {
+        let mut context = Context::current(&pool, user, Action::Link, address(244), None)
+            .await
+            .unwrap();
+        change(&mut context);
+        let session = session_binding(&h).unwrap();
+        let (message, nonce, _) = issue(&pool, user, &session, &context, Utc::now().timestamp())
+            .await
+            .unwrap();
+        (nonce, sign(244, &message))
+    };
+    let added = |r: Result<Uuid, StatusCode>| r.map_or_else(|c| c.as_u16(), |_| 200);
+    let before = (totals(&pool).await, audits(&pool, a).await, audits(&pool, c).await);
+
+    let mut refusals: Vec<(&str, u16)> = Vec::new();
+    let (nonce, _) = signed(&pool, &h, link_d(), 244).await.unwrap();
+    let r = connect_with(&pool, &h, &address(244), (nonce, String::new())).await;
+    refusals.push(("missing signature", added(r)));
+    let proof = signed(&pool, &h, link_d(), 99).await.unwrap();
+    refusals.push(("signed by another key", added(connect_with(&pool, &h, &address(244), proof).await)));
+    let proof = signed(&pool, &h, link_d(), 245).await.unwrap();
+    refusals.push(("proof for D used to add E", added(connect_with(&pool, &h, &address(245), proof).await)));
+    let proof = signed(&pool, &h, link_d(), 244).await.unwrap();
+    let r = connect_with(&pool, &second_session, &address(244), proof).await;
+    refusals.push(("other session", added(r)));
+    let proof = signed(&pool, &h, link_d(), 244).await.unwrap();
+    refusals.push(("other member", added(connect_with(&pool, &stranger, &address(244), proof).await)));
+    let proof = planted(|c| c.network = "public".into()).await;
+    refusals.push(("other network", added(connect_with(&pool, &h, &address(244), proof).await)));
+    let proof =
+        planted(|c| c.registry = Some(format!("{}", stellar_strkey::Contract([25; 32])))).await;
+    refusals.push(("other registry", added(connect_with(&pool, &h, &address(244), proof).await)));
+    let proof = planted(|c| c.member_hash = Some(vec![7; 32])).await;
+    refusals.push(("other member hash", added(connect_with(&pool, &h, &address(244), proof).await)));
+    let request = json!({ "action": "link", "address": address(240) });
+    let proof = signed(&pool, &h, request, 240).await.unwrap();
+    refusals.push(("link proof used to remove A", disconnect_with(&pool, &h, a, proof).await.as_u16()));
+    let proof = signed(&pool, &h, unlink_a(), 240).await.unwrap();
+    refusals.push(("removal proof used to add A", added(connect_with(&pool, &h, &address(240), proof).await)));
+    let proof = signed(&pool, &h, unlink_a(), 240).await.unwrap();
+    refusals.push(("removal proof for A used on C", disconnect_with(&pool, &h, c, proof).await.as_u16()));
+    let proof = signed(&pool, &h, unlink_a(), 240).await.unwrap();
+    let r = disconnect_with(&pool, &second_session, a, proof).await;
+    refusals.push(("removal from other session", r.as_u16()));
+    let proof = signed(&pool, &h, unlink_a(), 99).await.unwrap();
+    refusals.push(("removal signed by another key", disconnect_with(&pool, &h, a, proof).await.as_u16()));
+    let r = disconnect_with(&pool, &h, a, (Uuid::new_v4().to_string(), String::new())).await;
+    refusals.push(("removal with no proof", r.as_u16()));
+
+    let after = (totals(&pool).await, audits(&pool, a).await, audits(&pool, c).await);
+    let d_rows = holds(&pool, user, 244).await;
+    let still = (status_of(&pool, a).await, status_of(&pool, c).await);
+    println!(
+        "wallet-check | W6-02 | wrong signing context | {} | live wallets {:+} | audit rows {:+} | D rows {d_rows} | A {} C {}",
+        refusals
+            .iter()
+            .map(|(name, code)| format!("{name} {code}"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        after.0.3 - before.0.3,
+        after.0.4 - before.0.4,
+        still.0,
+        still.1
+    );
+    for (name, code) in &refusals {
+        assert!((400..500).contains(code), "{name} returned {code}");
+    }
+    assert_eq!(before, after);
+    assert_eq!(d_rows, 0);
+    assert_eq!(still, ("active".to_string(), "active".to_string()));
+
+    // Task 5 consent through the app: a signed choice on an existing link
+    // changes only its listing. An identical retry is a no-op.
+    let row = async |id: Uuid| -> (String, i64, bool) {
+        sqlx::query_as(
+            "SELECT source, connected_at, public_since IS NOT NULL FROM wallets WHERE id=$1",
+        )
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let original = row(a).await;
+    let live = totals(&pool).await.3;
+    let publish = link_as(&pool, &h, 240, Some(true)).await;
+    let listed = published(&pool, &hash, &registry).await.unwrap();
+    let retry = link_as(&pool, &h, 240, Some(true)).await;
+    let withdraw = link_as(&pool, &h, 240, Some(false)).await;
+    let unlisted = published(&pool, &hash, &registry).await.unwrap();
+    let changed = row(a).await;
+    let trail = audits(&pool, a).await;
+    let rows = totals(&pool).await.3 - live;
+    println!(
+        "wallet-check | W5-03 | signed listing choice on the enrollment wallet | publish {} listed {} | identical retry {} | withdraw {} listed {} | source and activation unchanged {} | live rows {rows:+} | trail {trail:?}",
+        added(publish),
+        listed.len(),
+        added(retry),
+        added(withdraw),
+        unlisted.len(),
+        (&changed.0, changed.1) == (&original.0, original.1)
+    );
+    assert_eq!((publish, retry, withdraw), (Ok(a), Ok(a), Ok(a)));
+    assert_eq!(listed, [address(240)]);
+    assert!(unlisted.is_empty());
+    assert_eq!((changed.0, changed.1, changed.2), (original.0, original.1, false));
+    assert_eq!(rows, 0);
+    assert_eq!(trail, ["connected", "published", "unpublished"]);
+
+    // A new address added with the choice is listed at once, as one event.
+    let e = link_as(&pool, &h, 246, Some(true)).await.unwrap();
+    let shown = published(&pool, &hash, &registry).await.unwrap();
+    let e_trail = audits(&pool, e).await;
+    println!(
+        "wallet-check | W5-03 | new link with the choice | listed {} | trail {e_trail:?}",
+        shown.len()
+    );
+    assert_eq!(shown, [address(246)]);
+    assert_eq!(e_trail, ["connected"]);
+}
+
+#[tokio::test]
+#[ignore = "requires a fresh, disposable PLR_TEST_DATABASE_URL with all migrations"]
+async fn no_count_limits_the_wallets_of_one_member() {
+    let pool = pool().await;
+    let (user, h, _) = kyc::enroll(&pool, "wallet-doc-120", "wallet-person-120", 120, 470).await;
+    let before = totals(&pool).await;
+
+    // W8-01: A from enrollment, then B to F. A later sign-in lists all six,
+    // and they belong to one member.
+    for seed in 121..126 {
+        link(&pool, &h, seed).await.unwrap();
+    }
+    let later = kyc::session(&pool, user).await;
+    let Json(seen) = list(Extension(pool.clone()), later).await.unwrap();
+    let active: Vec<&str> = seen
+        .wallets
+        .iter()
+        .filter(|w| w.status == "active")
+        .map(|w| w.address.as_str())
+        .collect();
+    let (distinct, members): (i64, i64) = sqlx::query_as(
+        "SELECT count(DISTINCT address), count(DISTINCT member_hash) FROM wallet_identity_links
+          WHERE user_id=$1 AND status='active' AND contract_id=$2",
+    )
+    .bind(user)
+    .bind(kyc::test_registry())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    println!(
+        "wallet-check | W8-01 | six wallets (engine part) | active after signing in again {} | distinct addresses {distinct} | member hashes {members}",
+        active.len()
+    );
+    assert!((120..126).all(|seed| active.contains(&address(seed).as_str())));
+    assert_eq!((active.len(), distinct, members), (6, 6, 1));
+
+    // W8-02: a seventh is accepted. Adding it again changes nothing.
+    let seventh = link(&pool, &h, 126).await;
+    let added = totals(&pool).await;
+    let again = link(&pool, &h, 126).await;
+    let after = totals(&pool).await;
+    println!(
+        "wallet-check | W8-02 | seventh address {} | repeated add {}, same row {}, totals unchanged {} | live wallets {:+} | audit rows {:+} | identities {:+} | confirmed {:+} | jobs {:+}",
+        seventh.map_or_else(|c| c.as_u16(), |_| 200),
+        again.map_or_else(|c| c.as_u16(), |_| 200),
+        again == seventh,
+        after == added,
+        after.3 - before.3,
+        after.4 - before.4,
+        after.0 - before.0,
+        after.1 - before.1,
+        after.2 - before.2
+    );
+    assert!(seventh.is_ok());
+    assert_eq!(again, seventh);
+    assert_eq!(after, added);
+    assert_eq!((after.3 - before.3, after.4 - before.4), (6, 6));
+    assert_eq!((after.0, after.1, after.2), (before.0, before.1, before.2));
+}
+
+#[tokio::test]
+#[ignore = "requires a fresh, disposable PLR_TEST_DATABASE_URL with all migrations"]
+async fn the_last_wallet_stays_until_its_replacement_is_linked() {
+    let pool = pool().await;
+    let (user, h, _) = kyc::enroll(&pool, "wallet-doc-130", "wallet-person-130", 130, 471).await;
+    let a = wallet_id(&pool, user, 130).await;
+    let hash = member_hash(&pool, user).await;
+    let removal = |wallet: Uuid| json!({ "action": "unlink", "wallet_id": wallet });
+
+    // An open loan backed by A, with payments and a score.
+    let (_, loan) = kyc::seed_history(&pool, user).await;
+    sqlx::query(
+        "INSERT INTO xlm_collateral(loan_id,user_id,wallet_address,required_stroops,locked_stroops,
+            status,principal_centavos)
+         VALUES($1,$2,$3,1000000000,1000000000,'locked',60000)",
+    )
+    .bind(loan)
+    .bind(user)
+    .bind(address(130))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let finances = async || (kyc::history(&pool, user).await, snapshot(&pool, loan).await);
+    let original = finances().await;
+
+    // W9-02: A is the only wallet, so its removal is refused before anything
+    // is signed. A proof made while B was linked doesn't get around that.
+    let asked = signed(&pool, &h, removal(a), 130).await.unwrap_err();
+    let b = link(&pool, &h, 131).await.unwrap();
+    let earlier = signed(&pool, &h, removal(a), 130).await.unwrap();
+    assert_eq!(unlink(&pool, &h, b, 131).await, StatusCode::OK);
+    let before = (totals(&pool).await, audits(&pool, a).await);
+    let signed_earlier = disconnect_with(&pool, &h, a, earlier).await;
+    let after = (totals(&pool).await, audits(&pool, a).await);
+    println!(
+        "wallet-check | W9-02 | removal of the only wallet | request {} | with an earlier proof {} | nothing changed {}",
+        asked.as_u16(),
+        signed_earlier.as_u16(),
+        after == before
+    );
+    assert_eq!((asked, signed_earlier), (StatusCode::CONFLICT, StatusCode::CONFLICT));
+    assert_eq!(after, before);
+
+    // Two valid removals sent together leave one wallet, five times.
+    let mut outcomes = Vec::new();
+    for _ in 0..5 {
+        for seed in [130, 131] {
+            link(&pool, &h, seed).await.unwrap();
+        }
+        let proof_a = signed(&pool, &h, removal(a), 130).await.unwrap();
+        let proof_b = signed(&pool, &h, removal(b), 131).await.unwrap();
+        let (one, two) = tokio::join!(
+            disconnect_with(&pool, &h, a, proof_a),
+            disconnect_with(&pool, &h, b, proof_b)
+        );
+        let left = wallets_of(&pool, user).await.iter().filter(|w| w.1 == "active").count();
+        outcomes.push(format!("{}/{} leaves {left}", one.as_u16(), two.as_u16()));
+        let mut codes = [one, two];
+        codes.sort();
+        assert_eq!(codes, [StatusCode::OK, StatusCode::CONFLICT]);
+        assert_eq!(left, 1);
+    }
+    println!(
+        "wallet-check | W9-02 | both remaining wallets removed at once x5 | {}",
+        outcomes.join(", ")
+    );
+
+    // W9-01 and W9-02: with B linked, A signs its own removal and stays in
+    // history. A can no longer renew the identity and B can, under the same
+    // hash. The loan A backs, its payments and the score stay as they were.
+    for seed in [130, 131] {
+        link(&pool, &h, seed).await.unwrap();
+    }
+    let removed = unlink(&pool, &h, a, 130).await;
+    let links = wallets_of(&pool, user).await;
+    let renew = async |seed: u8| {
+        let (attempt, proof) =
+            kyc::renewal(&pool, user, &h, "wallet-doc-130", "wallet-person-130", seed).await;
+        (attempt, kyc::finish(&pool, &h, &proof).await)
+    };
+    let (_, through_a) = renew(130).await;
+    let (attempt, through_b) = renew(131).await;
+    assert_eq!(through_b, StatusCode::ACCEPTED);
+    kyc::confirmed(&pool, attempt, 472).await;
+    let (renewed, revision): (Vec<u8>, i64) =
+        sqlx::query_as("SELECT member_hash,revision FROM credit_identities WHERE user_id=$1")
+            .bind(user)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let unchanged = finances().await == original;
+    println!(
+        "wallet-check | W9-01, W9-02 | A replaced by B | removal {} | A {} B {} | renewal through A {}, through B {} | same member hash {} | revision {revision} | loan, collateral, payments and score unchanged {unchanged}",
+        removed.as_u16(),
+        status_of(&pool, a).await,
+        status_of(&pool, b).await,
+        through_a.as_u16(),
+        through_b.as_u16(),
+        renewed == hash
+    );
+    assert_eq!(removed, StatusCode::OK);
+    assert_eq!(links.len(), 2);
+    assert!(links.contains(&(address(130), "disconnected".to_string())));
+    assert!(links.contains(&(address(131), "active".to_string())));
+    assert_eq!(through_a, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!((renewed, revision), (hash, 2));
+    assert!(unchanged);
+}
+
+#[tokio::test]
+#[ignore = "requires a fresh, disposable PLR_TEST_DATABASE_URL with all migrations"]
+async fn an_open_loan_refuses_a_second_one_through_any_wallet() {
+    let pool = pool().await;
+    let (user, _, h) = lending::regression::member(&pool, "User").await;
+    let a = link(&pool, &h, 140).await.unwrap();
+    link(&pool, &h, 141).await.unwrap();
+    // An XLM application needs live prices before it gets to this rule, so
+    // this one is backed by a deposit. The rule doesn't look at the product.
+    let apply = async || {
+        let input = json!({ "product": "deposit_backed", "amount": 60000, "term_months": 3 });
+        let input = Json(serde_json::from_value(input).unwrap());
+        let applied = lending::apply(Extension(pool.clone()), h.clone(), input).await;
+        applied.err().map(|(status, reason)| (status.as_u16(), reason))
+    };
+    // With no loan yet, only the unconfirmed terms stop it.
+    let first = apply().await;
+
+    // W11-02: the loan A backs is partly repaid. Removing A changes nothing.
+    let loan = position(&pool, user, &address(140), &CASES[1]).await;
+    let original = snapshot(&pool, loan).await;
+    let through_both = apply().await;
+    assert_eq!(unlink(&pool, &h, a, 140).await, StatusCode::OK);
+    let through_b = apply().await;
+    let unchanged = snapshot(&pool, loan).await == original;
+    let loans: i64 = sqlx::query_scalar("SELECT count(*) FROM loans WHERE borrower_id=$1")
+        .bind(user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    println!(
+        "wallet-check | W11-02 | second loan (engine part) | no loan yet {first:?} | A and B linked {through_both:?} | A removed {through_b:?} | loans {loans} | first loan unchanged {unchanged}"
+    );
+    let refused = Some((409, "You have an outstanding loan — settle it before borrowing again"));
+    assert_ne!(first, refused);
+    assert_eq!((through_both, through_b), (refused, refused));
+    assert_eq!(loans, 1);
+    assert!(unchanged);
 }

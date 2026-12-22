@@ -14,6 +14,8 @@ import type { PolicyParams } from '../functions/Lending/types'
 // lazy alongside it so the page shell paints first.
 const BorrowCard = lazy(() => import('../elements/Lending/BorrowCard'))
 const LoanHistoryCard = lazy(() => import('../elements/Lending/LoanHistoryCard'))
+// Only for an open loan with XLM behind it.
+const LoanWalletsCard = lazy(() => import('../elements/Lending/LoanWalletsCard'))
 
 // Stands in only until GET /pool resolves: useBorrowForm needs a PolicyParams
 // shape to initialize (term defaults to its min; validation reads min_loan),
@@ -123,7 +125,16 @@ function Borrow() {
             <div className='lending-borrow-layout'>
                 <aside className='lending-borrow-sidebar'>
                     <EligibilityCard data={data} />
-                    {loans.loading ? <OpenLoanSkeleton /> : !loans.error && <OpenLoanCard loan={openLoan} />}
+                    {loans.loading ? <OpenLoanSkeleton /> : !loans.error && (
+                        <>
+                            <OpenLoanCard loan={openLoan} />
+                            {openLoan?.collateral && (
+                                <Suspense fallback={null}>
+                                    <LoanWalletsCard loan={openLoan} />
+                                </Suspense>
+                            )}
+                        </>
+                    )}
                     {!loans.loading && !loans.error && loans.loans.length > 0 && (
                         <div className='lending-lifetime-stats'>
                             <span className='lending-stat-label'>Borrowing lifetime stats</span>

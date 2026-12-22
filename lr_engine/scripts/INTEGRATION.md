@@ -1,6 +1,6 @@
 # Lending integration checks
 
-The reference application pairs `lr_frontend` with the PostgreSQL engine in `lr_engine`. The contract interface is unchanged. The full integration check uses private migrations through 058. See the [credit identity guide](CREDIT_IDENTITY.md) for Testnet setup. Keep the private migration set and identity verification implementation in their approved locations outside the public checkout.
+The reference application pairs `lr_frontend` with the PostgreSQL engine in `lr_engine`. The contract interface is unchanged. The full integration check uses private migrations through 059. See the [credit identity guide](CREDIT_IDENTITY.md) for Testnet setup. Keep the private migration set and identity verification implementation in their approved locations outside the public checkout.
 
 ## Public checkout
 
@@ -27,13 +27,13 @@ cd ..
 bash lr_engine/scripts/check_integration.sh
 ```
 
-The script creates a temporary cluster on a private Unix socket, applies the migrations, exercises the handlers with synthetic members and payment confirmations, tests deposit lot release, then checks the full frontend. It counts reads for both loan lists over 1, 10 and 100 closed loans using `pg_stat_statements`. It shuts down the cluster and removes the temporary files on exit. The database tests deliberately create and consume test lots. Always use the isolated script for these tests. The market feed test remains optional.
+The script creates a temporary cluster on a private Unix socket, applies the migrations, exercises the handlers with synthetic members and payment confirmations, tests deposit lot release, then checks the full frontend. It counts reads for both loan lists over 1, 10 and 100 closed loans using `pg_stat_statements`. It exports the [wallet report](CREDIT_IDENTITY.md#capture-deliverable-2-evidence) for the synthetic members, checks that it holds no private fields, and checks that linking a wallet again changes only the links. It shuts down the cluster and removes the temporary files on exit. The database tests deliberately create and consume test lots. Always use the isolated script for these tests. The market feed test remains optional.
 
 With the [KYC models](../lr_kyc_engine/README.md) installed under `lr_engine/target/kyc-models` or an explicit `KYC_MODEL_DIR`, the script also runs `reject_spoofed_browser_inputs`. The suite runs once with service verification and again on a database clone with an existing test account and wallet. It checks the optional registry setting in migration 058, repeat application and a refused registry change. It sends synthetic JSON through the API router after transport decryption. A server-created scan receipt isolates the capture and verification checks. A simulated trusted decision and a real test wallet signature exercise the pending state. The Testnet run covers database isolation, a five-second expiry, renewal under the same member hash, a duplicate document, rejected attempts and the redacted report. Blank frames exercise the real detector. Face mismatch, motion and presentation errors are injected at the engine boundary for reporting tests. These runs use no live verifier or Stellar connection. It does not measure resistance to realistic video or document forgeries.
 
 The registry tests use a temporary loopback HTTP server for the Cloud Run request. They check the service token, empty job body, redirect refusal, failed dispatch rollback, an early signer waiting for commit, and a local notification with no applicant data. The [deployment guide](CREDIT_IDENTITY.md#deploy-the-on-demand-signer) covers live job configuration.
 
-To run the browser checks, make Playwright and Chromium available to Node. Keep the test build outside the release directory.
+When Node can resolve Playwright from `lr_frontend` (for example through `NODE_PATH`) and Chromium is installed, the script also builds a separate test bundle in its temporary directory and runs `tests/lendingFlows.cjs`, `tests/creditIdentity.cjs` and `tests/walletLinks.cjs`. They use a simulated wallet extension that signs with fixed test keys, and the lending test answers the Stellar RPC itself. That test also switches wallets on Borrow and Pay and checks that the loan and its payments stay the same. Otherwise the script prints a skip notice. To run them by hand against a kept snapshot:
 
 ```sh
 work=$(mktemp -d)
@@ -42,6 +42,7 @@ cd lr_frontend
 VITE_STELLAR_NETWORK=testnet VITE_API_URL=/__audit VITE_PAYLOAD_PUBLIC_KEY='' VITE_PAYLOAD_TUNNEL=false npm run build -- --outDir "$work/ui"
 node tests/lendingFlows.cjs "$work/ui" "$work/member.json"
 node tests/creditIdentity.cjs "$work/ui"
+node tests/walletLinks.cjs "$work/ui"
 ```
 
 The browser uses a synthetic member snapshot from the engine, intercepts the API, and blocks external traffic. Discard the temporary browser build after the checks. This does not validate deployed transport or live providers.

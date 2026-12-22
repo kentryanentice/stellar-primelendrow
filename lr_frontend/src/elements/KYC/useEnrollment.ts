@@ -5,7 +5,7 @@ import { apiFetch } from '../../functions/apiFetch'
 import { clearKycDraft } from '../../functions/draftCleanup'
 import type { RegistryStatus } from '../../functions/creditIdentity'
 import { fileToDataUrl } from '../../functions/KYC/image'
-import { CONNECT_CANCELLED, connectVarial, disconnectVarial, signChallenge } from '../../functions/Wallet/wallet'
+import { CONNECT_CANCELLED, SIGN_CANCELLED, connectVarial, disconnectVarial, signChallenge } from '../../functions/Wallet/wallet'
 import { followPoses } from './faceCamera'
 import { watchDocument, type DocumentGuide } from './documentCamera'
 import type { Burst, Guidance, Prompt } from './faceChallenge'
@@ -52,6 +52,13 @@ function scanIssueFrom(text: string): ScanIssue | null {
 
 const API = import.meta.env.VITE_API_URL ?? ''
 
+/**
+ * Mirrors lr_engine::api::wallets::UNAVAILABLE_ADDRESS. The engine rolls the
+ * whole submit back on this refusal, so the verified attempt stays usable
+ * with another wallet.
+ */
+const ADDRESS_UNAVAILABLE = 'This wallet address can\'t be linked to your account'
+
 async function readStatus(signal: AbortSignal) {
     const res = await apiFetch(`${API}/kyc/status`, { credentials: 'include', cache: 'no-store', signal })
     if (!res.ok) throw new Error('Unable to check verification status')
@@ -68,7 +75,8 @@ export default function useEnrollment() {
     const [activated, setActivated] = useState(false)
     const [pending, setPending] = useState(false)
     const [canRenew, setCanRenew] = useState(false)
-    const [renewing, setRenewing] = useState(false)
+    // The confirmed revision when this page loaded. Above 0, this is a renewal.
+    const [revision, setRevision] = useState(0)
     const [busy, setBusy] = useState<'upload' | 'scan' | 'verify' | 'wallet' | 'sign' | 'submit' | null>(null)
     const [idImageUrl, setImage] = useState<string | null>(null)
     const [idFileName, setFile] = useState('')
@@ -131,7 +139,7 @@ export default function useEnrollment() {
                 .then(({ verification_mode: value, registry }) => {
                     if (!request.signal.aborted) {
                         setCanRenew(!!registry && (value === 'signed' || value === 'service' || value === 'testnet'))
-                        setRenewing((registry?.revision ?? 0) > 0)
+                        setRevision(registry?.revision ?? 0)
                         if (registry?.pending) {
                             setPending(true)
                             setStep(6)
@@ -275,7 +283,9 @@ export default function useEnrollment() {
                     throw new Error(issue.message, { cause: 422 })
                 }
             }
-            throw new Error(message && message.length < 200 ? message : 'Unable to verify. Please try again.')
+            // finish() decides from the status whether the attempt survived.
+            throw new Error(message && message.length < 200 ? message : 'Unable to verify. Please try again.',
+                path === 'submit' ? { cause: res.status } : undefined)
         }
         return res.json()
     }
@@ -407,6 +417,21 @@ export default function useEnrollment() {
         finally { setBusy(null) }
     }
 
+    // A lost reply can hide a submit that went through: a registration is
+    // pending, or was confirmed since this page loaded. The confirmation
+    // screen takes over from there.
+    async function recoverSubmission() {
+        try {
+            const { registry } = await readStatus(AbortSignal.timeout(10_000))
+            if (!mounted.current || !registry) return false
+            if (!registry.pending && registry.revision <= revision) return false
+            setPending(true)
+            resetId()
+            setStep(6)
+            return true
+        } catch { return false }
+    }
+
     async function finish() {
         if (busy || step !== 5 || !proof || !scan || !walletAddress) return
         setBusy('sign')
@@ -414,26 +439,55 @@ export default function useEnrollment() {
         try {
             const signed = await signChallenge(proof.message, walletAddress)
             if (!mounted.current || request !== generation.current) return
-            if ('error' in signed) { toast.error(signed.error); return }
+            if ('error' in signed) {
+                // Nothing was submitted, so the verified attempt is still valid.
+                if (signed.error === SIGN_CANCELLED) toast.info('Signature cancelled. You can sign again before the timer runs out.')
+                else toast.error(signed.error)
+                return
+            }
             setBusy('submit')
             const result = await post<{ activated: boolean, registry_pending: boolean }>('submit', {
                 attempt: scan.attempt, wallet_address: walletAddress, wallet_signature: signed.signature,
             })
             if (!mounted.current) return
             if (result.activated !== false || result.registry_pending !== proof.activation_eligible) {
-                throw new Error('Check your account status in Settings.')
+                throw new Error('Check your account status in Settings.', { cause: 'settings' })
             }
             setPending(result.registry_pending)
             resetId()
             setStep(6)
         } catch (e) {
-            if (!(e instanceof Error && e.cause === 503)) resetId()
-            toast.error(e instanceof Error ? e.message : 'Could not link your wallet. Check your status in Settings.')
+            if (!mounted.current) return
+            const cause = e instanceof Error ? e.cause : undefined
+            const status = typeof cause === 'number' ? cause : null
+            // A thrown fetch or an unreadable body leaves no status at all.
+            const lostReply = status === null ? cause === undefined : status >= 500 && status !== 503
+            const message = e instanceof Error ? e.message : 'Could not link your wallet. Check your status in Settings.'
+            if (status === 503) {
+                toast.error(message)
+            } else if (status === 409 && message === ADDRESS_UNAVAILABLE) {
+                // Refused before anything was saved. Keep the verification and
+                // let the member choose another wallet.
+                setWallet(null)
+                void disconnectVarial()
+                toast.error(`${message}. Choose another wallet.`)
+            } else {
+                // No usable reply, or an attempt that is already spent. Look up
+                // what happened before asking for a signature or a rescan.
+                const recovered = (lostReply || status === 409) && await recoverSubmission()
+                if (recovered || !mounted.current) return
+                if (lostReply) {
+                    toast.error('Couldn’t confirm the submission. Sign again before the timer runs out.')
+                } else {
+                    resetId()
+                    toast.error(message)
+                }
+            }
         } finally { setBusy(null) }
     }
 
     return {
-        step, maxStep, goToStep, busy, scan, scanIssue, proof, captures, mode, activated, pending, canRenew, renewing, importSignedCapture,
+        step, maxStep, goToStep, busy, scan, scanIssue, proof, captures, mode, activated, pending, canRenew, renewing: revision > 0, importSignedCapture,
         canContinue: !busy && step < maxStep, advance: () => goToStep((step + 1) as KYCStep),
         back: () => goToStep((step - 1) as KYCStep), finish, scanId, compareFaces: () => verifyFrames(captures),
         cameraTarget, videoRef, openCamera, closeCamera, captureId: () => manualCapture.current?.(), documentGuide, guidance,

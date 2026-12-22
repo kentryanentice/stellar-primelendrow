@@ -11,6 +11,8 @@ import PaySkeleton, { RepayCardSkeleton, PaymentHistoryCardSkeleton } from '../e
 // shell (and the summary/history cards) paint first.
 const RepayCard = lazy(() => import('../elements/Lending/RepayCard'))
 const PaymentHistoryCard = lazy(() => import('../elements/Lending/PaymentHistoryCard'))
+// Only for a loan being repaid with XLM behind it.
+const LoanWalletsCard = lazy(() => import('../elements/Lending/LoanWalletsCard'))
 
 /**
  * The Pay page: settle the next installment on the caller's one open loan —
@@ -33,6 +35,8 @@ function Pay() {
     // its hold rather than blocking the loan's next payment for an hour.
     const { cancelCheckout } = useStripeCheckout()
     const toast = useToast()
+    // The loan RepayCard collects for.
+    const repaying = loansError ? undefined : loans.find(l => l.status === 'active' || l.status === 'reconciling')
 
     // Coming back from Stripe Checkout. A card repayment is confirmed on page
     // *load*, because the borrower has been away paying on stripe.com — unlike
@@ -96,6 +100,11 @@ function Pay() {
                     </div>
                     <div className='lending-column'>
                         <PaymentSummaryCard totals={payments.totals} count={payments.total} />
+                        {repaying?.collateral && (
+                            <Suspense fallback={null}>
+                                <LoanWalletsCard loan={repaying} />
+                            </Suspense>
+                        )}
                         <Suspense fallback={<PaymentHistoryCardSkeleton />}>
                             <PaymentHistoryCard payments={payments} />
                         </Suspense>

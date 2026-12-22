@@ -63,8 +63,8 @@ export function IdentityTimelineSkeleton() {
  *  `loading` branch), so its in-place loading state uses this directly
  *  instead of the section-wrapped WalletsCardSkeleton below, which would
  *  duplicate the head. Modeled on "has one connected wallet," the common
- *  case once scoreEligible — omits the "previously connected" history and
- *  "limit reached" states, both conditional on data this can't know yet. */
+ *  case once scoreEligible — omits the "previously connected" history, which
+ *  depends on data this can't know yet. */
 export function WalletsCardBody() {
     return (
         <>

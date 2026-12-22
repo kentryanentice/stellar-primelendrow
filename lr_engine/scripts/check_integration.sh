@@ -26,6 +26,8 @@ unset CREDIT_IDENTITY_CONTRACT_ID CREDIT_IDENTITY_SIGNER_SECRET KYC_TESTNET_ENRO
 unset CREDIT_IDENTITY_JOB K_SERVICE CLOUD_RUN_JOB
 export DATABASE_URL="postgresql://$PGUSER@localhost:$PGPORT/$PGDATABASE?host=$PGHOST"
 export PLR_TEST_DATABASE_URL="$DATABASE_URL"
+# The lending regression writes the synthetic member the browser checks replay.
+export PLR_TEST_SNAPSHOT="${PLR_TEST_SNAPSHOT:-$scratch/member.json}"
 # Disposable keys keep the regression suite independent of application secrets.
 export KYC_HASH_SECRET=plr-integration-tests-only-disposable-secret
 export KYC_ENC_KEY=0101010101010101010101010101010101010101010101010101010101010101
@@ -84,6 +86,18 @@ if [[ -n "${KYC_MODEL_DIR:-}" || -d target/kyc-models ]]; then
 fi
 node --test scripts/identity_registry.test.mjs
 cargo test --locked --bin lr_engine regression -- --include-ignored --test-threads=1 --show-output
+# The wallet report, on the members those checks leave behind: everyone's
+# counts, then the member whose open loan is backed by a wallet they removed,
+# before and after linking it again.
+wallet_report() { psql -X -qAt "$@" -f scripts/wallet_link_report.sql; }
+wallet_report > "$scratch/links.json"
+member=$(psql -X -qAt -v ON_ERROR_STOP=1 -c "SELECT DISTINCT encode(i.member_hash,'hex') FROM public.credit_identities i
+  JOIN public.xlm_collateral x ON x.user_id=i.user_id JOIN public.loan_payments p ON p.loan_id=x.loan_id")
+wallet_report -v member="$member" > "$scratch/removed.json"
+psql -X -v ON_ERROR_STOP=1 -q -c "UPDATE public.wallets SET status='active', disconnected_at=NULL WHERE status='disconnected'
+  AND user_id=(SELECT user_id FROM public.credit_identities WHERE encode(member_hash,'hex')='$member')"
+wallet_report -v member="$member" > "$scratch/linked.json"
+node scripts/check_wallet_report.mjs "$scratch/links.json" "$scratch/removed.json" "$scratch/linked.json"
 # Model-backed API checks need their own process since KYC initializes once.
 if [[ -n "${KYC_MODEL_DIR:-}" || -d target/kyc-models ]]; then
   (
@@ -131,3 +145,13 @@ cd ../lr_frontend
 npm run lint
 npm run test:liveness
 npm run build -- --outDir "$scratch/ui"
+# Browser checks run against a separate test build that intercepts the API.
+if node -e "require.resolve('playwright')" 2>/dev/null; then
+  VITE_STELLAR_NETWORK=testnet VITE_API_URL=/__audit VITE_PAYLOAD_PUBLIC_KEY='' VITE_PAYLOAD_TUNNEL=false \
+    npm run build -- --outDir "$scratch/audit-ui"
+  node tests/lendingFlows.cjs "$scratch/audit-ui" "$PLR_TEST_SNAPSHOT"
+  node tests/creditIdentity.cjs "$scratch/audit-ui"
+  node tests/walletLinks.cjs "$scratch/audit-ui"
+else
+  echo "Skipping browser checks. Make Playwright and Chromium available to Node."
+fi
