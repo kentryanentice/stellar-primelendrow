@@ -683,3 +683,439 @@ async fn registry_worker_uses_authenticated_job_and_real_testnet_xdr() {
     );
     assert_eq!(require_verified_user(&pool, &h).await.unwrap(), user);
 }
+
+// Totals across every account, so a refusal that wrote anything anywhere shows
+// up: identities, confirmed identities, registry jobs, submissions, wallets.
+type Counts = (i64, i64, i64, i64, i64);
+type Identity = (Vec<u8>, i64, Option<i64>, bool);
+
+async fn counts(pool: &PgPool) -> Counts {
+    sqlx::query_as(
+        "SELECT (SELECT count(*) FROM credit_identities),
+                (SELECT count(*) FROM credit_identities WHERE revision>0),
+                (SELECT count(*) FROM identity_registry_jobs),
+                (SELECT count(*) FROM kyc_submissions),
+                (SELECT count(*) FROM wallets WHERE status IN ('registering','active'))",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn identity(pool: &PgPool, user: Uuid) -> Identity {
+    sqlx::query_as(
+        "SELECT member_hash,revision,expires_at,pending FROM credit_identities WHERE user_id=$1",
+    )
+    .bind(user)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+fn delta(before: Counts, after: Counts) -> String {
+    format!(
+        "identities {:+} | confirmed {:+} | jobs {:+} | submissions {:+} | wallets {:+}",
+        after.0 - before.0,
+        after.1 - before.1,
+        after.2 - before.2,
+        after.3 - before.3,
+        after.4 - before.4
+    )
+}
+
+// A refusal changes no total and leaves the first member exactly as it was.
+async fn refused(
+    pool: &PgPool,
+    first: (Uuid, &Identity),
+    case: &str,
+    code: StatusCode,
+    before: Counts,
+) {
+    let after = counts(pool).await;
+    let unchanged = identity(pool, first.0).await == *first.1;
+    println!(
+        "refusal | {case} | {} | {} | first member unchanged {unchanged}",
+        code.as_u16(),
+        delta(before, after)
+    );
+    assert_eq!(after, before, "{case}");
+    assert!(unchanged, "{case}");
+}
+
+async fn confirmed(pool: &PgPool, id: Uuid, ledger: u32) {
+    let hash = format!("{:064x}", 9000 + ledger);
+    let job = prepared(pool, id, &hash).await;
+    registry::confirm(pool, &job, &policy().contract, &hash, ledger)
+        .await
+        .unwrap();
+}
+
+async fn enroll(
+    pool: &PgPool,
+    doc: &str,
+    person: &str,
+    seed: u8,
+    ledger: u32,
+) -> (Uuid, HeaderMap, serde_json::Value) {
+    let (user, h) = account(pool).await;
+    let id = attempt(pool, user, &h).await;
+    let proof = verified(pool, id, doc, person, seed).await;
+    assert_eq!(finish(pool, &h, &proof).await, StatusCode::ACCEPTED);
+    confirmed(pool, id, ledger).await;
+    (user, h, proof)
+}
+
+// A fresh check by the same member, with a policy ending after the first one.
+async fn renewal(
+    pool: &PgPool,
+    user: Uuid,
+    h: &HeaderMap,
+    doc: &str,
+    person: &str,
+    seed: u8,
+) -> (Uuid, serde_json::Value) {
+    let id = attempt(pool, user, h).await;
+    let proof = verified(pool, id, doc, person, seed).await;
+    sqlx::query("UPDATE kyc_attempts SET policy_until=$2 WHERE id=$1")
+        .bind(id)
+        .bind(Utc::now().timestamp() + 90000)
+        .execute(pool)
+        .await
+        .unwrap();
+    (id, proof)
+}
+
+// Fictional history: a closed and an active loan, three schedule rows, two
+// payments, a score and two score changes. Returns the closed and active loans.
+pub(super) async fn seed_history(pool: &PgPool, user: Uuid) -> (Uuid, Uuid) {
+    let now = Utc::now().timestamp();
+    let day = 86400;
+    let rules: i64 = sqlx::query_scalar("SELECT id FROM policy_versions WHERE active")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let loan = async |principal: i64, status: &str, outstanding: i64, from: i64, to: Option<i64>| {
+        sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO loans(borrower_id,product,principal,rate_bps,term_months,policy_version,
+                status,principal_outstanding,disbursed_at,closed_at)
+             VALUES($1,'deposit_backed',$2,200,3,$3,$4,$5,$6,$7) RETURNING id",
+        )
+        .bind(user)
+        .bind(principal)
+        .bind(rules)
+        .bind(status)
+        .bind(outstanding)
+        .bind(from)
+        .bind(to)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    };
+    let closed = loan(60000, "closed", 0, now - 200 * day, Some(now - 100 * day)).await;
+    let active = loan(90000, "active", 60000, now - 40 * day, None).await;
+    sqlx::query(
+        "INSERT INTO loan_schedule(loan_id,installment,due_at,principal_due,interest_due,
+            principal_paid,interest_paid,status)
+         VALUES($1,1,$2,30000,1800,30000,1800,'paid'),($1,2,$3,30000,1200,0,0,'scheduled'),
+               ($1,3,$4,30000,600,0,0,'scheduled')",
+    )
+    .bind(active)
+    .bind(now - 10 * day)
+    .bind(now + 20 * day)
+    .bind(now + 50 * day)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO loan_payments(loan_id,user_id,amount_received,interest_paid,principal_paid,rail_ref,paid_at)
+         VALUES($1,$3,61200,1200,60000,$4,$5),($2,$3,31800,1800,30000,$6,$7)",
+    )
+    .bind(closed)
+    .bind(active)
+    .bind(user)
+    .bind(format!("sim:{closed}"))
+    .bind(now - 100 * day)
+    .bind(format!("sim:{active}"))
+    .bind(now - 10 * day)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO credit_scores(user_id,score) VALUES($1,60)
+         ON CONFLICT(user_id) DO UPDATE SET score=60",
+    )
+    .bind(user)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO credit_score_log(user_id,old_score,new_score,reason,loan_id,created_at)
+         VALUES($1,50,55,'Synthetic closed loan',$2,$3),($1,55,60,'Synthetic on-time payment',$4,$5)",
+    )
+    .bind(user)
+    .bind(closed)
+    .bind(now - 100 * day)
+    .bind(active)
+    .bind(now - 10 * day)
+    .execute(pool)
+    .await
+    .unwrap();
+    (closed, active)
+}
+
+// Exact copy of every loan, schedule, payment and score row for this member.
+pub(super) async fn history(pool: &PgPool, user: Uuid) -> serde_json::Value {
+    let text: String = sqlx::query_scalar(
+        "SELECT json_build_object(
+            'loans',(SELECT coalesce(json_agg(l ORDER BY l.created_at,l.id),'[]') FROM loans l
+                     WHERE l.borrower_id=$1),
+            'schedule',(SELECT coalesce(json_agg(s ORDER BY s.loan_id,s.installment),'[]')
+                        FROM loan_schedule s JOIN loans l ON l.id=s.loan_id WHERE l.borrower_id=$1),
+            'payments',(SELECT coalesce(json_agg(p ORDER BY p.id),'[]') FROM loan_payments p
+                        WHERE p.user_id=$1),
+            'score',(SELECT row_to_json(c) FROM credit_scores c WHERE c.user_id=$1),
+            'score_log',(SELECT coalesce(json_agg(g ORDER BY g.id),'[]') FROM credit_score_log g
+                         WHERE g.user_id=$1))::text",
+    )
+    .bind(user)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires a fresh, disposable PLR_TEST_DATABASE_URL with all migrations"]
+async fn refusals_leave_identity_and_job_counts_unchanged() {
+    use crate::infra::crypto;
+    let pool = PgPool::connect(&std::env::var("PLR_TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let doc = crypto::blind_index("DUP-0001").unwrap();
+    let person = crypto::kyc_index(b"PrimeLendRow/person/v1\0dup-member-a").unwrap();
+    let (a, ah, submitted) = enroll(&pool, &doc, &person, 31, 70).await;
+    let original = identity(&pool, a).await;
+    assert_eq!(original.1, 1);
+    let first = (a, &original);
+
+    // A second account presents the registered document or person at submission.
+    let (b, bh) = account(&pool).await;
+    for (case, document, subject) in [
+        ("registered document, second account", doc.as_str(), "other-person-b"),
+        ("registered person, different document", "other-document-b", person.as_str()),
+    ] {
+        let id = attempt(&pool, b, &bh).await;
+        let proof = verified(&pool, id, document, subject, 32).await;
+        let before = counts(&pool).await;
+        let code = finish(&pool, &bh, &proof).await;
+        assert_eq!(code, StatusCode::CONFLICT);
+        refused(&pool, first, case, code, before).await;
+    }
+
+    // The same duplicates at the trusted decision: no signature is requested.
+    for (case, number, subject) in [
+        ("registered document, before signing", "DUP 0001", "dup-member-b"),
+        ("registered person, before signing", "OTHER-0002", "dup-member-a"),
+    ] {
+        let id = attempt(&pool, b, &bh).await;
+        let session = binding(&bh).unwrap();
+        publish(&pool, id, &session, "final", true).await.unwrap();
+        claim(&pool, id, b, &session, "final").await.unwrap();
+        let before = counts(&pool).await;
+        let decision = Outcome::Authenticated {
+            subject: subject.into(),
+        };
+        let response = issue_wallet_challenge(
+            &pool,
+            id,
+            number,
+            "passport",
+            decision,
+            Some((&policy(), i64::MAX)),
+        )
+        .await;
+        let Err((code, _)) = response else {
+            panic!("{case}: a wallet signature was requested");
+        };
+        let unsigned: bool =
+            sqlx::query_scalar("SELECT wallet_nonce IS NULL FROM kyc_attempts WHERE id=$1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(unsigned, "{case}");
+        refused(&pool, first, case, code, before).await;
+    }
+
+    // Failed checks and closed sessions, from a third account.
+    let (c, ch) = account(&pool).await;
+    let alternate = session(&pool, c).await;
+    for (case, change) in [
+        // The engine refused the evidence, so the attempt never became 'verified'.
+        ("verification did not pass", "UPDATE kyc_attempts SET state='checking' WHERE id=$1"),
+        ("expired attempt", "UPDATE kyc_attempts SET expires_at=0 WHERE id=$1"),
+    ] {
+        let id = attempt(&pool, c, &ch).await;
+        let proof = verified(&pool, id, "document-c", "person-c", 33).await;
+        sqlx::query(change).bind(id).execute(&pool).await.unwrap();
+        let before = counts(&pool).await;
+        let code = finish(&pool, &ch, &proof).await;
+        assert_eq!(code, StatusCode::CONFLICT);
+        refused(&pool, first, case, code, before).await;
+    }
+    let id = attempt(&pool, c, &ch).await;
+    let live = verified(&pool, id, "document-c", "person-c", 33).await;
+    for (case, headers) in [
+        ("another session of the same account", &alternate),
+        ("another account", &bh),
+    ] {
+        let before = counts(&pool).await;
+        let code = finish(&pool, headers, &live).await;
+        assert_eq!(code, StatusCode::CONFLICT);
+        refused(&pool, first, case, code, before).await;
+    }
+
+    let before = counts(&pool).await;
+    let code = finish(&pool, &ah, &submitted).await;
+    assert_eq!(code, StatusCode::CONFLICT);
+    refused(&pool, first, "repeat of a successful submission", code, before).await;
+
+    // Control: the original member renews with the same document and wallet.
+    let (id, proof) = renewal(&pool, a, &ah, &doc, &person, 31).await;
+    let before = counts(&pool).await;
+    assert_eq!(finish(&pool, &ah, &proof).await, StatusCode::ACCEPTED);
+    assert_eq!(
+        counts(&pool).await,
+        (before.0, before.1, before.2 + 1, before.3, before.4)
+    );
+    assert_eq!(
+        identity(&pool, a).await,
+        (original.0.clone(), 1, original.2, true)
+    );
+    confirmed(&pool, id, 71).await;
+    let renewed = identity(&pool, a).await;
+    assert_eq!((&renewed.0, renewed.1, renewed.3), (&original.0, 2, false));
+    assert!(renewed.2 > original.2);
+    println!(
+        "renewal | same member, document and wallet | 202 | {} | revision 1 -> 2, same member hash, later expiry",
+        delta(before, counts(&pool).await)
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires a fresh, disposable PLR_TEST_DATABASE_URL with all migrations"]
+async fn expiry_and_failed_renewal_keep_credit_history() {
+    let pool = PgPool::connect(&std::env::var("PLR_TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let (a, ah, _) = enroll(&pool, "history-doc", "history-person", 34, 80).await;
+    let first = identity(&pool, a).await;
+    let (closed_loan, active_loan) = seed_history(&pool, a).await;
+    let before = history(&pool, a).await;
+    let contract = policy().contract;
+    let eligible = async |at: i64| {
+        let mut tx = pool.begin().await.unwrap();
+        registry::current_at(&mut tx, a, &contract, at)
+            .await
+            .unwrap()
+    };
+    let expiry = first.2.unwrap();
+    assert!(eligible(expiry - 1).await);
+    assert!(!eligible(expiry).await);
+    println!("expiry | controlled clock | one second before: eligible | exact second: not eligible");
+
+    // Two failed renewals while the verification is still valid.
+    let id = attempt(&pool, a, &ah).await;
+    let proof = verified(&pool, id, "history-doc", "history-person", 34).await;
+    sqlx::query("UPDATE kyc_attempts SET state='checking' WHERE id=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(finish(&pool, &ah, &proof).await, StatusCode::CONFLICT);
+    assert_eq!(identity(&pool, a).await, first);
+    let (id, proof) = renewal(&pool, a, &ah, "history-doc", "history-person", 34).await;
+    assert_eq!(finish(&pool, &ah, &proof).await, StatusCode::ACCEPTED);
+    prepared(&pool, id, &format!("{:064x}", 9081)).await;
+    sqlx::query("UPDATE identity_registry_jobs SET state='failed',envelope=NULL WHERE attempt_id=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(identity(&pool, a).await, first);
+    assert!(eligible(Utc::now().timestamp()).await);
+    println!(
+        "failed renewal while valid | refused check, then failed registry job | revision 1 kept | expiry kept | still eligible"
+    );
+
+    // Move the confirmed dates into the past. The verification is now expired.
+    let now = Utc::now().timestamp();
+    sqlx::query(
+        "UPDATE identity_registry_jobs SET verified_at=$2-1000,valid_until=$2-900,expires_at=$2-10
+         WHERE member_hash=$1 AND state='confirmed'",
+    )
+    .bind(&first.0)
+    .bind(now)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(!eligible(now).await);
+    assert_eq!(require_verified_user(&pool, &ah).await.unwrap(), a);
+    let ext = axum::Extension(pool.clone());
+    let empty = serde_json::json!({});
+    let loans = crate::api::lending::loans_list(
+        ext.clone(),
+        ah.clone(),
+        axum::extract::Query(serde_json::from_value(serde_json::json!({"recent":false})).unwrap()),
+    )
+    .await
+    .unwrap();
+    assert!(serde_json::to_string(&loans.0).unwrap().contains(&active_loan.to_string()));
+    let input = || serde_json::from_value(empty.clone()).unwrap();
+    let past = crate::api::lending::loans_history(ext.clone(), ah.clone(), axum::Json(input()))
+        .await
+        .unwrap();
+    assert!(serde_json::to_string(&past.0).unwrap().contains(&closed_loan.to_string()));
+    let input = || serde_json::from_value(empty.clone()).unwrap();
+    let paid = crate::api::lending::payments_list(ext.clone(), ah.clone(), axum::Json(input()))
+        .await
+        .unwrap();
+    assert_eq!(paid.0.items.len(), 2);
+    let credit = crate::api::lending::credit_history(ext.clone(), ah.clone())
+        .await
+        .unwrap();
+    assert!(serde_json::to_string(&credit.0).unwrap().contains(&active_loan.to_string()));
+    let repayment =
+        crate::api::lending::intents::reserve_repay(&pool, a, "stripe", active_loan).await;
+    assert!(repayment.is_ok(), "{:?}", repayment.err());
+    println!(
+        "after expiry | not eligible for new loans | loans, loan history, payments, credit history: available | repayment checkout reserved"
+    );
+
+    // Renewal after expiry: fresh check, same member hash, one revision more.
+    let (id, proof) = renewal(&pool, a, &ah, "history-doc", "history-person", 34).await;
+    assert_eq!(finish(&pool, &ah, &proof).await, StatusCode::ACCEPTED);
+    confirmed(&pool, id, 82).await;
+    let renewed = identity(&pool, a).await;
+    assert_eq!((&renewed.0, renewed.1, renewed.3), (&first.0, 2, false));
+    assert!(renewed.2 > first.2);
+    assert!(eligible(Utc::now().timestamp()).await);
+    let after = history(&pool, a).await;
+    assert_eq!(after, before);
+    let rows = |key: &str| after[key].as_array().map_or(0, Vec::len);
+    println!(
+        "history | {}",
+        serde_json::json!({
+            "result": "PASS",
+            "revision_before": first.1,
+            "revision_after": renewed.1,
+            "same_member_hash": true,
+            "later_expiry": true,
+            "loan_rows_preserved": rows("loans"),
+            "schedule_rows_preserved": rows("schedule"),
+            "payments_preserved": rows("payments"),
+            "score_history_rows_preserved": rows("score_log"),
+            "same_loan_and_credit_snapshot": true,
+        })
+    );
+}

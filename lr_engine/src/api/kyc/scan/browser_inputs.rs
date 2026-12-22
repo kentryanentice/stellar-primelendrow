@@ -28,6 +28,15 @@ async fn request(
     body: Option<Value>,
     expected: u16,
 ) -> Value {
+    let (status, bytes) = send(app, h, path, body).await;
+    assert_eq!(status, expected, "{path}");
+    if expected >= 400 {
+        return Value::String(String::from_utf8(bytes).unwrap());
+    }
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+async fn send(app: &Router, h: &HeaderMap, path: &str, body: Option<Value>) -> (u16, Vec<u8>) {
     let cookie = format!(
         "{}; {}=test-csrf; role=User",
         h["cookie"].to_str().unwrap(),
@@ -44,12 +53,9 @@ async fn request(
         .body(body.map_or_else(Body::empty, |v| Body::from(v.to_string())))
         .unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(res.status().as_u16(), expected, "{path}");
+    let status = res.status().as_u16();
     let bytes = to_bytes(res.into_body(), 65536).await.unwrap();
-    if expected >= 400 {
-        return Value::String(String::from_utf8(bytes.to_vec()).unwrap());
-    }
-    serde_json::from_slice(&bytes).unwrap()
+    (status, bytes.to_vec())
 }
 
 fn blank_jpeg(shade: u8) -> Vec<u8> {
@@ -126,7 +132,69 @@ async fn unchanged(app: &Router, pool: &PgPool, user: Uuid, h: &HeaderMap) {
     request(app, h, "/credit/score", None, 403).await;
 }
 
+// Nothing the browser sent may persist. Scan every text, JSON and binary column
+// for the synthetic identity in scanned(), the trusted subject and JPEG data.
+async fn retention(pool: &PgPool, demo: bool) {
+    const MARKERS: &str = r"EXAMPLE|1999-01-01|synthetic-owner-117|(^|[^0-9A-Za-z])0{16}([^0-9A-Za-z]|$)|/9j/|data:image";
+    let columns: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT c.table_name::text, c.column_name::text, c.data_type::text
+           FROM information_schema.columns c
+           JOIN information_schema.tables t USING (table_schema, table_name)
+          WHERE c.table_schema='public' AND t.table_type='BASE TABLE'
+            AND c.data_type IN ('text','character varying','character','json','jsonb','bytea')
+          ORDER BY 1, 2",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let quote = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));
+    let mut hits = Vec::new();
+    for (table, column, kind) in &columns {
+        let field = quote(column);
+        let test = if kind == "bytea" {
+            format!("encode({field},'escape') ~ $1 OR encode({field},'hex') LIKE 'ffd8ff%'")
+        } else {
+            format!("{field}::text ~ $1")
+        };
+        let sql = format!("SELECT count(*) FROM public.{} WHERE {test}", quote(table));
+        let found: i64 = sqlx::query_scalar(&sql)
+            .bind(MARKERS)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        if found > 0 {
+            hits.push(format!("{table}.{column}: {found}"));
+        }
+    }
+    let (personal, envelopes): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM kyc_submissions WHERE member_reference IS NOT NULL
+                   AND (first_name_enc IS NOT NULL OR middle_name_enc IS NOT NULL
+                        OR last_name_enc IS NOT NULL OR dob_enc IS NOT NULL OR id_number_enc IS NOT NULL
+                        OR face_match_score IS NOT NULL OR id_image_path IS NOT NULL
+                        OR selfie_image_path IS NOT NULL)),
+                (SELECT count(*) FROM identity_registry_jobs WHERE state='confirmed' AND envelope IS NOT NULL)",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let attempts: Vec<(String, i64)> =
+        sqlx::query_as("SELECT state, count(*) FROM kyc_attempts GROUP BY state ORDER BY state")
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    println!(
+        "retention | {} database | {} columns scanned | marker hits {} | automated submissions with personal fields {personal} | confirmed jobs keeping a signed envelope {envelopes} | attempts by state {attempts:?}",
+        if demo { "Testnet" } else { "service" },
+        columns.len(),
+        hits.len()
+    );
+    assert!(hits.is_empty(), "{hits:?}");
+    assert_eq!((personal, envelopes), (0, 0));
+}
+
 pub(crate) async fn check_browser_inputs(api: Router) {
+    // Put the engine's own log lines in the run output for the log scan.
+    let _ = tracing_subscriber::fmt::try_init();
     let demo = testnet::enabled().unwrap();
     if !demo {
         assert_eq!(
@@ -388,6 +456,7 @@ pub(crate) async fn check_browser_inputs(api: Router) {
     if demo {
         testnet_controls(&app, &pool, owner, &oh, &doc).await;
     }
+    retention(&pool, demo).await;
 }
 
 // Positive decisions and the three specific engine failures below are
@@ -411,6 +480,25 @@ async fn testnet_controls(app: &Router, pool: &PgPool, owner: Uuid, oh: &HeaderM
     let first = current().await;
     assert_eq!(first.1, 1);
     assert!(!first.3);
+
+    // New loans need a current verification. Repayment and history do not.
+    use crate::api::kyc::regression::{history, seed_history};
+    let (_, active_loan) = seed_history(pool, owner).await;
+    let stored = history(pool, owner).await;
+    let views = async || {
+        json!({
+            "loans": request(app, oh, "/loans?recent=false", None, 200).await,
+            "history": request(app, oh, "/loans/history", Some(json!({})), 200).await,
+            "payments": request(app, oh, "/loans/payments", Some(json!({})), 200).await,
+            "credit": request(app, oh, "/credit/history", None, 200).await,
+        })
+    };
+    let records = views().await;
+    let apply = json!({"product":"deposit_backed","amount":60000,"term_months":3});
+    let (code, _) = send(app, oh, "/loans/apply", Some(apply.clone())).await;
+    assert_ne!(code, 403);
+    println!("borrowing while current: /loans/apply -> {code}, past the verification gate (a loan is already open)");
+
     let mut tx = pool.begin().await.unwrap();
     assert!(
         registry::current_at(&mut tx, owner, &policy.contract, first.2 - 1)
@@ -468,6 +556,18 @@ async fn testnet_controls(app: &Router, pool: &PgPool, owner: Uuid, oh: &HeaderM
     let wait_ms = (first.2 * 1000 - Utc::now().timestamp_millis()).clamp(0, 5000);
     tokio::time::sleep(std::time::Duration::from_millis(wait_ms as u64 + 20)).await;
     assert!(Utc::now().timestamp() >= first.2);
+    let (code, body) = send(app, oh, "/loans/apply", Some(apply)).await;
+    let body = String::from_utf8(body).unwrap();
+    assert_eq!(code, 403, "{body}");
+    assert!(body.contains("Current credit identity verification required"), "{body}");
+    assert_eq!(views().await, records);
+    let repayment = crate::api::lending::intents::reserve_repay(pool, owner, "stripe", active_loan).await;
+    assert!(repayment.is_ok(), "{:?}", repayment.err());
+    println!(
+        "after expiry: /loans/apply -> 403 current verification required | /loans, /loans/history, /loans/payments, /credit/history -> 200, unchanged | repayment checkout reserved"
+    );
+    // The reservation may show on the loan views. Compare from here on.
+    let records = views().await;
     let id = take(owner, oh).await;
     let (_, worker) = reserve().unwrap();
     let rejected = run::<()>(pool, id, "verify", worker, |_| {
@@ -477,6 +577,7 @@ async fn testnet_controls(app: &Router, pool: &PgPool, owner: Uuid, oh: &HeaderM
     assert_eq!(rejected, Err(failure(Error::Face)));
     request(app, oh, "/kyc/submit", Some(wallet(id, "unverified")), 409).await;
     assert_eq!(current().await, first);
+    assert_eq!(views().await, records);
 
     let id = take(owner, oh).await;
     let proof = challenge(id).await.unwrap();
@@ -493,6 +594,11 @@ async fn testnet_controls(app: &Router, pool: &PgPool, owner: Uuid, oh: &HeaderM
     assert_eq!(renewed.0, first.0);
     assert_eq!(renewed.1, 2);
     assert!(renewed.2 > first.2 && !renewed.3);
+    assert_eq!(views().await, records);
+    assert_eq!(history(pool, owner).await, stored);
+    println!(
+        "history | Testnet run | same loans, schedule, payments and score through expiry, a failed renewal and renewal to revision 2"
+    );
     println!(
         "Testnet simulation passed issuance, expired renewal, duplicate, rejected renewal and replay controls"
     );
