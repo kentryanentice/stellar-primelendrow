@@ -1,9 +1,11 @@
 // Full frontend built with VITE_API_URL=/__audit and payload encryption off.
 // Simulate the API and serve all assets in memory. No real accounts or uploads.
 const assert = require('node:assert/strict')
+const crypto = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
 const { chromium } = require('playwright')
+const { address, signedBy, simulateWallet } = require('./simulatedWallet.cjs')
 const dist = path.resolve(process.argv[2])
 const origin = 'https://identity.invalid'
 const marker = 'fictional-document-82944'
@@ -11,6 +13,33 @@ const publicHash = 'f'.repeat(64)
 const registryContract = 'CAPR6HY7D4PR6HY7D4PR6HY7D4PR6HY7D4PR6HY7D4PR6HY7D4PR77LP'
 const image = Buffer.from('synthetic-' + marker)
 const data = 'data:image/png;base64,' + image.toString('base64')
+// The app recognizes this refusal by its text, so take the engine's own.
+const unavailable = fs.readFileSync(path.join(__dirname, '../../lr_engine/src/api/wallets/obligations.rs'), 'utf8')
+    .match(/UNAVAILABLE_ADDRESS: E = \(\s*StatusCode::CONFLICT,\s*"([^"]+)"/)[1]
+
+// The built app on a phone-sized page. `api` answers the engine's routes and
+// nothing else leaves the test.
+async function openPage(browser, errors, api) {
+    const page = await browser.newPage({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } })
+    page.setDefaultTimeout(8000)
+    page.on('pageerror', error => errors.push(error.message))
+    page.on('console', msg => {
+        if (msg.text().includes(marker) || msg.text().includes(data)) errors.push('unexpected browser logging')
+    })
+    await page.route('**/*', async route => {
+        const request = route.request()
+        const url = new URL(request.url())
+        if (url.origin !== origin) return route.abort()
+        if (!url.pathname.startsWith('/__audit/')) {
+            const file = path.join(dist, request.isNavigationRequest() ? 'index.html' : url.pathname)
+            if (file.startsWith(dist + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) return route.fulfill({ path: file })
+            return route.fulfill({ status: 404 })
+        }
+        const ok = json => route.fulfill({ json, headers: { 'x-csrf-token': 'test' } })
+        return api(url.pathname.slice('/__audit'.length), { route, request, ok })
+    })
+    return page
+}
 
 async function checkStorage(page) {
     const snapshot = await page.evaluate(async () => {
@@ -32,28 +61,201 @@ async function checkStorage(page) {
     assert.deepEqual(snapshot.caches, [])
 }
 
+// Enrollment from the scan to the signature. 'signed' mode takes a capture
+// file, so no camera is needed. The simulated engine spends an attempt in the
+// same cases as the real one (see lr_engine/src/api/kyc/submit.rs).
+async function checkEnrollment(browser) {
+    const errors = []
+    const engine = {}
+    const soon = () => Math.floor(Date.now() / 1000) + 600
+    const page = await openPage(browser, errors, (key, { route, request, ok }) => {
+        const refuse = (status, body) => route.fulfill({ status, body, contentType: 'text/plain' })
+        const body = request.method() === 'POST' ? request.postDataJSON() : null
+        if (body) engine.calls.push({ key, body })
+        const { registry } = engine
+        if (key === '/auth/session') {
+            return ok({ id: 'test', username: 'fixture', email: 'test@example.invalid',
+                role: registry?.current ? 'User' : 'Pending', created_at: 1800000000 })
+        }
+        if (key === '/kyc/status') {
+            if (engine.offline) return route.abort('failed')
+            return ok({ verification_mode: 'signed', enrollment_available: true,
+                status: registry?.current ? 'approved' : registry ? 'registering' : 'none', registry })
+        }
+        if (key === '/kyc/scan') {
+            return ok({ paper_ephilid: false, verification_mode: 'signed', attempt: crypto.randomUUID(), receipt: 'scan',
+                turn: 'left', prompt: null, expires_at: soon(), identity: { id_type: 'passport', first_name: 'Test',
+                    middle_name: '', last_name: 'Member', id_number: marker, dob: '1990-01-01' } })
+        }
+        if (key === '/kyc/verify') {
+            const message = 'PrimeLendRow identity verification\nAttempt: ' + body.attempt
+            engine.verified.set(body.attempt, message)
+            return ok({ message, expires_at: soon(), activation_eligible: true })
+        }
+        if (key === '/kyc/submit') {
+            const { fault } = engine
+            engine.fault = null
+            if (fault === 'request lost') return route.abort('failed')
+            if (fault === 'signer busy') return refuse(503, 'Unavailable')
+            const message = engine.verified.get(body.attempt)
+            if (!message) return refuse(409, 'Verification expired or already used. Please scan your ID again.')
+            const proven = signedBy(body.wallet_address, message, body.wallet_signature)
+            // A refused address rolls back, so only this case keeps the attempt.
+            if (proven && body.wallet_address === engine.taken) return refuse(409, unavailable)
+            engine.verified.delete(body.attempt)
+            if (!proven) return refuse(422, 'Verification failed. Please scan your ID again.')
+            engine.jobs++
+            engine.registry = { pending: true, current: false, last_failed: false, revision: 0, member_hash: null,
+                contract_id: null, tx_hash: null, expires_at: null }
+            // The submission commits, then the reply is lost on the way back.
+            if (fault === 'reply lost') return route.abort('failed')
+            return route.fulfill({ status: 202, json: { activated: false, registry_pending: true, message: 'Waiting' } })
+        }
+        return ok({})
+    })
+    const wallet = await simulateWallet(page)
+    const button = name => page.getByRole('button', { name, exact: true })
+    const heading = name => page.getByRole('heading', { name, exact: true })
+    const toast = text => page.getByText(text, { exact: true }).first().waitFor()
+    const connect = button('Connect Varial wallet')
+    const sign = button('Sign and submit')
+    const pending = heading('Confirming your credit identity')
+    const retry = 'Couldn’t confirm the submission. Sign again before the timer runs out.'
+    const count = key => engine.calls.filter(call => call.key === key).length
+    const confirm = () => {
+        engine.registry = { ...engine.registry, pending: false, current: true, revision: 1, member_hash: publicHash,
+            contract_id: registryContract, tx_hash: 'c'.repeat(64), expires_at: 1900000000 }
+    }
+    // A new member, up to the wallet step. One scan and one check get there.
+    const verified = async () => {
+        Object.assign(engine, { calls: [], verified: new Map(), registry: null, jobs: 0, taken: null, fault: null, offline: false })
+        wallet.provider = 'A'
+        wallet.prompts = 0
+        await page.goto(origin + '/verification', { waitUntil: 'domcontentloaded' })
+        await page.locator('input[type=file]').setInputFiles({ name: 'id.png', mimeType: 'image/png', buffer: image })
+        await button('Continue').click()
+        await button('Looks right').click()
+        const capture = { attempt: await page.locator('.kyc-camera code').textContent(),
+            captures: ['front', 'turn', 'return'], attestation: { payload: 'capture', signature: 'capture' } }
+        await page.locator('input[accept*=json]').setInputFiles({ name: 'capture.json', mimeType: 'application/json',
+            buffer: Buffer.from(JSON.stringify(capture)) })
+        await button('Verify').click()
+        await button('Continue').click()
+        await connect.waitFor()
+    }
+
+    // W7-01: closing the chooser or the signing prompt submits nothing. The
+    // retry, double-clicked, reuses the verification and registers once.
+    await verified()
+    wallet.decline = 'access'
+    await connect.click()
+    await connect.click()
+    wallet.decline = 'sign'
+    await sign.click()
+    await toast('Signature cancelled. You can sign again before the timer runs out.')
+    assert.equal(count('/kyc/submit'), 0)
+    await sign.dblclick()
+    await pending.waitFor()
+    assert.deepEqual(engine.calls.map(call => call.key), ['/kyc/scan', '/kyc/verify', '/kyc/submit'])
+    assert.deepEqual([wallet.prompts, engine.jobs], [2, 1])
+    confirm()
+    await heading('Identity verified').waitFor()
+    assert.equal(count('/kyc/submit'), 1)
+    await checkStorage(page)
+
+    // An address this member can't use keeps the verification. Another wallet
+    // finishes the same attempt.
+    await verified()
+    engine.taken = address('A')
+    await connect.click()
+    await sign.click()
+    await toast(unavailable + '. Choose another wallet.')
+    wallet.provider = 'B'
+    await connect.click()
+    await sign.click()
+    await pending.waitFor()
+    assert.deepEqual([count('/kyc/scan'), count('/kyc/verify'), engine.jobs], [1, 1, 1])
+    assert.deepEqual(engine.calls.slice(2).map(call => call.body.wallet_address), [address('A'), address('B')])
+
+    // W7-04: the submission commits but its reply is lost. The pending screen
+    // opens without a reload, and nothing is sent again.
+    await verified()
+    await connect.click()
+    engine.fault = 'reply lost'
+    await sign.click()
+    await pending.waitFor()
+    assert.deepEqual([count('/kyc/submit'), engine.jobs], [1, 1])
+
+    // W7-04: the connection drops, so the status can't be read either. Signing
+    // again finds the registration, pending or already confirmed, instead of
+    // asking for a new scan.
+    for (const settled of [false, true]) {
+        await verified()
+        await connect.click()
+        Object.assign(engine, { fault: 'reply lost', offline: true })
+        await sign.click()
+        await toast(retry)
+        if (settled) confirm()
+        engine.offline = false
+        await sign.click()
+        await (settled ? heading('Identity verified') : pending).waitFor()
+        assert.deepEqual([count('/kyc/scan'), count('/kyc/submit'), engine.jobs], [1, 2, 1])
+    }
+
+    // The submission never arrives, or the signer is busy. Either way the
+    // same verification is signed again.
+    for (const [fault, message] of [['request lost', retry],
+        ['signer busy', 'Registration is temporarily unavailable. Try signing again before the timer expires.']]) {
+        await verified()
+        await connect.click()
+        engine.fault = fault
+        await sign.click()
+        await toast(message)
+        assert.equal(engine.jobs, 0)
+        await sign.click()
+        await pending.waitFor()
+        assert.deepEqual([count('/kyc/scan'), count('/kyc/submit'), engine.jobs], [1, 2, 1])
+    }
+
+    // An attempt the engine no longer accepts, and a signature it can't
+    // verify, both need a new scan.
+    for (const [change, message] of [
+        [() => engine.verified.clear(), 'Verification expired or already used. Please scan your ID again.'],
+        [() => engine.verified.forEach((_, id, all) => all.set(id, 'another message')), 'Verification failed. Please scan your ID again.'],
+    ]) {
+        await verified()
+        await connect.click()
+        change()
+        await sign.click()
+        await toast(message)
+        await heading('Upload your ID').waitFor()
+        assert.equal(engine.jobs, 0)
+    }
+
+    // W7-02: the attempt runs out after a cancelled signature. Nothing was
+    // submitted, and the member starts from a new scan.
+    await page.clock.install()
+    await verified()
+    await connect.click()
+    wallet.decline = 'sign'
+    await sign.click()
+    await toast('Signature cancelled. You can sign again before the timer runs out.')
+    await page.clock.fastForward(600_000)
+    await toast('Verification expired. Please scan your ID again.')
+    await heading('Upload your ID').waitFor()
+    assert.deepEqual([count('/kyc/submit'), engine.jobs], [0, 0])
+
+    assert.deepEqual(errors, [])
+    console.log('Passed enrollment signature cancellation, refused address, lost reply and expiry checks')
+    await page.close()
+}
+
 async function run() {
     const browser = await chromium.launch({ headless: true, args: ['--disable-background-networking'] })
     try {
-        const page = await browser.newPage({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } })
-        page.setDefaultTimeout(8000)
         let mode = 'abandon', sessions = 0, scans = 0
         const errors = []
-        page.on('pageerror', error => errors.push(error.message))
-        page.on('console', msg => {
-            if (msg.text().includes(marker) || msg.text().includes(data)) errors.push('unexpected browser logging')
-        })
-        await page.route('**/*', async route => {
-            const request = route.request()
-            const url = new URL(request.url())
-            if (url.origin !== origin) return route.abort()
-            if (!url.pathname.startsWith('/__audit/')) {
-                const file = path.join(dist, request.isNavigationRequest() ? 'index.html' : url.pathname)
-                if (file.startsWith(dist + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) return route.fulfill({ path: file })
-                return route.fulfill({ status: 404 })
-            }
-            const key = url.pathname.slice('/__audit'.length)
-            const ok = json => route.fulfill({ json, headers: { 'x-csrf-token': 'test' } })
+        const page = await openPage(browser, errors, (key, { route, request, ok }) => {
             if (key === '/wallets') return ok({ wallets: [] })
             if (key === '/credit/score') return ok({ score: 50, updated_at: 1800000000 })
             if (key === '/auth/session') {
@@ -127,6 +329,7 @@ async function run() {
         await page.getByText(/Testnet only.*without contacting the issuer/).waitFor({ state: 'visible' })
         assert.deepEqual(errors, [])
         console.log('Passed abandonment, rejection, simulated confirmation, session refresh, renewal, and browser storage checks')
+        await checkEnrollment(browser)
     } finally {
         await browser.close()
     }

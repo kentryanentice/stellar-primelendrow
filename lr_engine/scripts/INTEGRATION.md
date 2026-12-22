@@ -33,7 +33,7 @@ With the [KYC models](../lr_kyc_engine/README.md) installed under `lr_engine/tar
 
 The registry tests use a temporary loopback HTTP server for the Cloud Run request. They check the service token, empty job body, redirect refusal, failed dispatch rollback, an early signer waiting for commit, and a local notification with no applicant data. The [deployment guide](CREDIT_IDENTITY.md#deploy-the-on-demand-signer) covers live job configuration.
 
-To run the browser checks, make Playwright and Chromium available to Node. Keep the test build outside the release directory.
+When Node can resolve Playwright from `lr_frontend` (for example through `NODE_PATH`) and Chromium is installed, the script also builds a separate test bundle in its temporary directory and runs `tests/lendingFlows.cjs`, `tests/creditIdentity.cjs` and `tests/walletLinks.cjs`. They use a simulated wallet extension that signs with fixed test keys, and the lending test answers the Stellar RPC itself. Otherwise the script prints a skip notice. To run them by hand against a kept snapshot:
 
 ```sh
 work=$(mktemp -d)
@@ -42,6 +42,7 @@ cd lr_frontend
 VITE_STELLAR_NETWORK=testnet VITE_API_URL=/__audit VITE_PAYLOAD_PUBLIC_KEY='' VITE_PAYLOAD_TUNNEL=false npm run build -- --outDir "$work/ui"
 node tests/lendingFlows.cjs "$work/ui" "$work/member.json"
 node tests/creditIdentity.cjs "$work/ui"
+node tests/walletLinks.cjs "$work/ui"
 ```
 
 The browser uses a synthetic member snapshot from the engine, intercepts the API, and blocks external traffic. Discard the temporary browser build after the checks. This does not validate deployed transport or live providers.

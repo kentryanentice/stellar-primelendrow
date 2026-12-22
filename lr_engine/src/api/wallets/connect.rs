@@ -8,19 +8,19 @@ use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::obligations::{UNAVAILABLE_ADDRESS, claim};
-use super::shared::{MAX_LABEL_LEN, MAX_WALLETS_PER_USER, audit, parse_address};
-use super::redeem_challenge;
+use super::proof::{Action, DISCLOSURE_VERSION, redeem};
+use super::shared::{MAX_LABEL_LEN, audit, parse_address};
 use crate::api::users::shared::{E, require_verified_user};
 
 /// The wallet row the upsert returns: id, address, label, source, status,
-/// connected_at.
-type ConnectedRow = (Uuid, String, Option<String>, String, String, i64);
+/// connected_at, public.
+type ConnectedRow = (Uuid, String, Option<String>, String, String, i64, bool);
 
 #[derive(Deserialize)]
 pub struct ConnectInput {
     nonce: String,
     address: String,
-    /// Base64 Ed25519 signature (SEP-0053) over the challenge message.
+    /// Base64 Ed25519 signature (SEP-0053) over the link challenge message.
     signature: String,
     #[serde(default)]
     label: Option<String>,
@@ -34,6 +34,8 @@ pub struct WalletResponse {
     pub source: String,
     pub status: String,
     pub connected_at: i64,
+    /// Whether the address is listed in the public lookup.
+    pub public: bool,
 }
 
 pub async fn connect(
@@ -44,8 +46,7 @@ pub async fn connect(
     let user_id = require_verified_user(&pool, &headers).await?;
 
     let address = p.address.trim().to_string();
-    let pubkey_bytes =
-        parse_address(&address).map_err(|m| (StatusCode::UNPROCESSABLE_ENTITY, m))?;
+    parse_address(&address).map_err(|m| (StatusCode::UNPROCESSABLE_ENTITY, m))?;
 
     let label = match p.label.as_deref().map(str::trim) {
         Some(l) if !l.is_empty() => {
@@ -57,10 +58,12 @@ pub async fn connect(
         _ => None,
     };
 
-    // The one-time challenge is used up here whether or not the signature
-    // holds — see `redeem_challenge`.
-    redeem_challenge(&pool, user_id, &p.nonce, &pubkey_bytes, &p.signature).await?;
+    // The one-time challenge is used up here whether or not the proof holds
+    // (see `proof::redeem`). It must be a link proof for this exact address.
+    let signed = redeem(&pool, &headers, user_id, &p.nonce, Action::Link, &address, &p.signature).await?;
     let now = Utc::now().timestamp();
+    let listed_since = (signed.publish == Some(true)).then_some(now);
+    let listing_version = listed_since.map(|_| DISCLOSURE_VERSION);
     let fail = |e: sqlx::Error| {
         tracing::error!("DB wallet connect: {e}");
         (
@@ -69,7 +72,7 @@ pub async fn connect(
         )
     };
 
-    // The read, the limit check, the change and its audit row commit together.
+    // The read, the change and its audit row commit together.
     let mut tx = pool.begin().await.map_err(fail)?;
 
     // Account first, then address (see `obligations`). Another member's
@@ -87,10 +90,37 @@ pub async fn connect(
 
     // A repeated or double-clicked request for an address the caller already
     // holds is not another transition: return the row unchanged, no audit.
-    // A row still registering belongs to the enrollment worker.
+    // A signed listing choice that differs from the current one changes only
+    // the listing, never the source, activation time or row count. A row
+    // still registering belongs to the enrollment worker.
     if let Some(row) = own_row(&mut tx, user_id, &address).await.map_err(fail)? {
         match row.4.as_str() {
-            "active" => return Ok(Json(response(row))),
+            "active" => {
+                let Some(publish) = signed.publish.filter(|&p| p != row.6) else {
+                    return Ok(Json(response(row)));
+                };
+                let row: ConnectedRow = sqlx::query_as(
+                    "UPDATE public.wallets
+                        SET public_since = $2, disclosure_version = $3, updated_at = $4
+                      WHERE id = $1
+                      RETURNING id, address, label, source, status, connected_at,
+                                public_since IS NOT NULL",
+                )
+                .bind(row.0)
+                .bind(listed_since)
+                .bind(listing_version)
+                .bind(now)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(fail)?;
+                let event = if publish { "published" } else { "unpublished" };
+                audit(&mut *tx, row.0, user_id, &row.1, event)
+                    .await
+                    .map_err(fail)?;
+                tx.commit().await.map_err(fail)?;
+                tracing::info!(%user_id, wallet_id = %row.0, event, "wallet listing changed");
+                return Ok(Json(response(row)));
+            }
             "registering" => {
                 return Err((
                     StatusCode::CONFLICT,
@@ -101,20 +131,6 @@ pub async fn connect(
         }
     }
 
-    let active_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM public.wallets WHERE user_id = $1 AND status = 'active'",
-    )
-    .bind(user_id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(fail)?;
-    if active_count >= MAX_WALLETS_PER_USER {
-        return Err((
-            StatusCode::CONFLICT,
-            "Wallet limit reached — disconnect one before adding another",
-        ));
-    }
-
     // Upsert on (user_id, address): reconnecting an address the caller has
     // used before (and just re-proved ownership of) flips it back to active
     // instead of forking a duplicate row. Only a disconnected row is
@@ -123,23 +139,30 @@ pub async fn connect(
     // conflict against the *other* unique indexes (another account holds
     // this address active or registering) isn't this statement's target, so
     // it surfaces as a real unique-violation error instead of upserting.
+    // The listing comes only from this proof: a reconnected address starts
+    // from the new choice, private when none was signed.
     let row: Result<Option<ConnectedRow>, sqlx::Error> = sqlx::query_as(
         "INSERT INTO public.wallets
-            (user_id, address, label, source, status, connected_at, created_at, updated_at)
-         VALUES ($1, $2, $3, 'user_added', 'active', $4, $4, $4)
+            (user_id, address, label, source, status, connected_at, created_at, updated_at,
+             public_since, disclosure_version)
+         VALUES ($1, $2, $3, 'user_added', 'active', $4, $4, $4, $5, $6)
          ON CONFLICT (user_id, address) DO UPDATE
             SET status = 'active',
                 disconnected_at = NULL,
                 label = COALESCE(EXCLUDED.label, wallets.label),
                 connected_at = EXCLUDED.connected_at,
-                updated_at = EXCLUDED.updated_at
+                updated_at = EXCLUDED.updated_at,
+                public_since = EXCLUDED.public_since,
+                disclosure_version = EXCLUDED.disclosure_version
           WHERE wallets.status = 'disconnected'
-         RETURNING id, address, label, source, status, connected_at",
+         RETURNING id, address, label, source, status, connected_at, public_since IS NOT NULL",
     )
     .bind(user_id)
     .bind(&address)
     .bind(&label)
     .bind(now)
+    .bind(listed_since)
+    .bind(listing_version)
     .fetch_optional(&mut *tx)
     .await;
 
@@ -180,7 +203,7 @@ async fn own_row(
     address: &str,
 ) -> Result<Option<ConnectedRow>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, address, label, source, status, connected_at
+        "SELECT id, address, label, source, status, connected_at, public_since IS NOT NULL
            FROM public.wallets WHERE user_id = $1 AND address = $2 FOR UPDATE",
     )
     .bind(user_id)
@@ -189,7 +212,9 @@ async fn own_row(
     .await
 }
 
-fn response((id, address, label, source, status, connected_at): ConnectedRow) -> WalletResponse {
+fn response(
+    (id, address, label, source, status, connected_at, public): ConnectedRow,
+) -> WalletResponse {
     WalletResponse {
         id,
         address,
@@ -197,5 +222,6 @@ fn response((id, address, label, source, status, connected_at): ConnectedRow) ->
         source,
         status,
         connected_at,
+        public,
     }
 }

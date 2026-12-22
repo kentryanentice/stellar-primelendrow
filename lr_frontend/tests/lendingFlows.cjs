@@ -4,25 +4,66 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { chromium } = require('playwright')
+const { Address, Networks, SorobanDataBuilder, StrKey, TransactionBuilder, xdr } = require('@stellar/stellar-sdk')
+const { address, simulateWallet } = require('./simulatedWallet.cjs')
 
 const dist = path.resolve(process.argv[2])
 const member = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'))
 const origin = 'https://plr.invalid'
+const vault = StrKey.encodeContract(Buffer.alloc(32, 7))
+const linkedWallet = (name, status = 'active') => ({
+    id: 'wallet-' + name, address: address(name), label: null, source: 'user_added', status,
+    connected_at: 1800000000, disconnected_at: status === 'active' ? null : 1800000100, public: false,
+})
+// What the vault is asked to lock, and the price pinned to the loan.
+const lockTerms = {
+    required_stroops: 600000000, priced_centavos_per_xlm: 1200,
+    priced_usd_per_xlm_e8: 20000000, priced_usd_php_centavos: 6000,
+}
+
+// The Stellar RPC, up to the point where the wallet is asked to sign: every
+// account exists and every simulation succeeds.
+function rpcResult({ method, params }) {
+    if (method === 'getLedgerEntries') {
+        const [key] = params.keys
+        const entry = xdr.LedgerEntryData.account(new xdr.AccountEntry({
+            accountId: xdr.LedgerKey.fromXDR(key, 'base64').account().accountId(),
+            balance: xdr.Int64.fromString('10000000000'), seqNum: xdr.Int64.fromString('1'), numSubEntries: 0,
+            inflationDest: null, flags: 0, homeDomain: '', thresholds: Buffer.from([1, 0, 0, 0]), signers: [],
+            ext: new xdr.AccountEntryExt(0),
+        }))
+        return { latestLedger: 1, entries: [{ key, xdr: entry.toXDR('base64'), lastModifiedLedgerSeq: 1 }] }
+    }
+    if (method === 'simulateTransaction') {
+        return { latestLedger: 1, minResourceFee: '100', transactionData: new SorobanDataBuilder().build().toXDR('base64'),
+            results: [{ auth: [], xdr: xdr.ScVal.scvVoid().toXDR('base64') }] }
+    }
+    throw new Error('Unexpected RPC call ' + method)
+}
 
 async function check(browser, width) {
     const page = await browser.newPage({ viewport: { width, height: 940 }, serviceWorkers: 'block' })
     page.setDefaultTimeout(6000)
+    const wallet = await simulateWallet(page)
     const errors = []
     const requests = []
+    const applications = []
     const confirmations = []
     const loanId = member['/loans/history'].items[0].id
-    const lockKey = 'plr:lock:Test SDF Network ; September 2015:fixture:' + loanId
+    const lockKey = `plr:lock:Test SDF Network ; September 2015:${vault}:${loanId}`
     const lockHash = 'a'.repeat(64)
     let mode = 'member'
     page.on('pageerror', err => errors.push(err.message))
     await page.route('**/*', async route => {
         const req = route.request()
         const url = new URL(req.url())
+        if (url.origin !== origin && req.postData()?.includes('"jsonrpc"')) {
+            const call = req.postDataJSON()
+            try {
+                return await route.fulfill({ json: { jsonrpc: '2.0', id: call.id, result: rpcResult(call) },
+                    headers: { 'access-control-allow-origin': '*' } })
+            } catch (err) { errors.push(err.message) }
+        }
         if (url.origin !== origin) return route.abort()
         if (!url.pathname.startsWith('/__audit/')) {
             const file = path.join(dist, req.isNavigationRequest() ? 'index.html' : url.pathname)
@@ -34,24 +75,28 @@ async function check(browser, width) {
         const key = url.pathname.slice('/__audit'.length)
         const respond = json => route.fulfill({ json, headers: { 'x-csrf-token': 'synthetic' } })
         if (mode === 'guest') return route.fulfill({ status: 401 })
+        if (key === '/kyc/status') return respond({
+            verification_mode: 'signed', enrollment_available: true,
+            status: mode === 'pending' ? 'none' : 'approved', registry: null,
+        })
         if (mode === 'pending' && key === '/auth/session') return respond({ ...member[key], role: 'Pending' })
         if (mode === 'outage' && key === '/loans') return route.fulfill({ status: 503 })
-        if (mode === 'resume') {
+        if (mode === 'waiting' || mode === 'resume') {
             if (key === '/pool') {
                 const pool = structuredClone(member[key])
-                pool.params.collateral_contract = 'fixture'
+                pool.params.collateral_contract = vault
                 return respond(pool)
             }
+            if (key === '/wallets') return respond({ member_hash: null, wallets: [linkedWallet('A', 'disconnected'), linkedWallet('B')] })
             if (key === '/loans' || key === '/loans/history') {
                 const data = structuredClone(member[key])
                 const loan = (data.items ?? data.loans)[0]
+                const status = mode === 'waiting' ? 'pending' : 'cancelled'
                 Object.assign(loan, {
-                    product: 'xlm_collateral', status: 'cancelled', schedule: [],
+                    product: 'xlm_collateral', status, schedule: [],
                     collateral: {
-                        wallet_address: 'fixture', status: 'cancelled', required_stroops: 600000000,
-                        locked_stroops: 0, lock_tx_hash: null, principal_centavos: 60000,
-                        health_pct: null, priced_centavos_per_xlm: 1200,
-                        priced_usd_per_xlm_e8: 20000000, priced_usd_php_centavos: 6000,
+                        ...lockTerms, wallet_address: address('A'), status, locked_stroops: 0,
+                        lock_tx_hash: null, principal_centavos: 60000, health_pct: null,
                     },
                 })
                 return respond(data)
@@ -69,6 +114,24 @@ async function check(browser, width) {
             if (requests.length === 1) return route.fulfill({ status: 503 })
             if (requests.length === 2) return route.fulfill({ body: 'truncated' })
             return respond({ message: 'Confirmed', payout: { id: 'synthetic', amount: requests.at(-1).amount } })
+        }
+        if (mode === 'wallets') {
+            if (key === '/loans') return respond({ loans: [] })
+            if (key === '/wallets') return respond({ member_hash: null, wallets: [...'ABCDEFG'].map(name => linkedWallet(name)) })
+            if (key === '/loans/quote') {
+                const q = structuredClone(member[key])
+                Object.assign(q, { eligible: true, fx: { ...q.fx, live: true } })
+                Object.assign(q.products.find(p => p.product === 'xlm_collateral'),
+                    { eligible: true, reason: null, required_stroops: lockTerms.required_stroops })
+                return respond(q)
+            }
+            if (key === '/loans/apply') {
+                applications.push(req.postDataJSON())
+                return respond({ ...lockTerms, loan_id: loanId, status: 'pending', rate_bps: 200, principal: 60000,
+                    collateral_principal_centavos: 60000, collateral_contract: vault, priced_at: null, price_method: null,
+                    collateral_ratio_bps: 12000, cover_required: null, cover_deposit: null, cover_xlm: null,
+                    guarantor_gap: null, message: 'Application recorded' })
+            }
         }
         if (mode === 'apply' && key === '/loans') return respond({ loans: [] })
         if (mode === 'apply' && key === '/loans/quote') {
@@ -93,8 +156,9 @@ async function check(browser, width) {
     await page.getByLabel('Password', { exact: true }).first().waitFor()
     await visit('/lending', 'pending')
     await page.waitForURL('**/verification')
-    await page.locator('.kyc-step[aria-current="step"]').waitFor()
-    assert.equal(await page.locator('.kyc-step[aria-label]').count(), 5)
+    // Narrow screens hide the stepper and show only the current step heading.
+    await page.locator(width < 700 ? '.kyc-mobile-heading' : '.kyc-step[aria-current="step"]').waitFor()
+    assert.equal(await page.locator('.kyc-step').count(), 5)
     await visit('/dashboard')
     await page.getByText('A payment is late', { exact: true }).waitFor()
     const summary = await page.locator('.dash-tiles').innerText()
@@ -135,9 +199,51 @@ async function check(browser, width) {
     await amount.fill('600')
     await page.locator('.lending-consent').filter({ hasText: '666.67' }).waitFor()
     assert.equal(await consent.isChecked(), false)
+
+    // W8-01: any of seven linked wallets can back an XLM loan.
+    await visit('/borrow', 'wallets')
+    const choice = page.locator('#lending-borrow-wallet')
+    const walletChoices = async () => {
+        await page.getByRole('radio', { name: /XLM-collateral loan/ }).click()
+        await choice.waitFor()
+        return choice.locator('option').evaluateAll(options => options.map(o => o.value))
+    }
+    assert.deepEqual(await walletChoices(), [...'ABCDEFG'].map(name => 'wallet-' + name))
+    await choice.selectOption('wallet-C')
+    await amount.fill('600')
+    await consent.check()
+    await page.getByRole('button', { name: 'Apply for this loan' }).click()
+    const lock = page.getByRole('button', { name: 'Lock with Varial', exact: true })
+    await lock.waitFor()
+    assert.deepEqual(applications.map(a => a.wallet_id), ['wallet-C'])
+
+    // W9-04: a pending lock stays with the wallet the loan was taken with,
+    // though the wallet app is on B. For each transaction put to the app: the
+    // account asked to sign, the one paying, and the one whose XLM is locked.
+    const lockedFrom = () => wallet.transactions.map(({ xdr: envelope, account }) => {
+        const tx = TransactionBuilder.fromXDR(envelope, Networks.TESTNET)
+        const [from] = tx.operations[0].func.invokeContract().args()
+        return [account, tx.source, Address.fromScVal(from).toString()]
+    })
+    const refused = page.getByText('Wrong account', { exact: true }).first()
+    wallet.provider = 'B'
+    await lock.click()
+    await refused.waitFor()
+    assert.deepEqual(lockedFrom(), [Array(3).fill(address('C'))])
+    // The same after a reload, for a loan taken with A, which B has replaced
+    // since. A new loan could only use B.
+    await visit('/borrow', 'waiting')
+    assert.deepEqual(await walletChoices(), ['wallet-B'])
+    // The loading placeholder has the same class but isn't a button.
+    const loanRow = page.locator('button.lending-loan-summary').first()
+    await loanRow.click()
+    await page.getByRole('button', { name: /^Lock .+ with Varial$/ }).click()
+    await refused.waitFor()
+    assert.deepEqual(lockedFrom().slice(1), [Array(3).fill(address('A'))])
+
     await page.evaluate(([key, hash]) => localStorage.setItem(key, hash), [lockKey, lockHash])
     await visit('/borrow', 'resume')
-    await page.locator('.lending-loan-summary').first().click()
+    await loanRow.click()
     const resume = page.getByRole('button', { name: 'Resume confirmation' })
     await resume.waitFor()
     // Another tab cleared the hash. A cancelled loan may only confirm the

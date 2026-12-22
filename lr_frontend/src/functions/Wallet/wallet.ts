@@ -176,6 +176,7 @@ export async function connectVarial(): Promise<ConnectResult> {
     const { isConnected: hasExtension } = await varialIsConnected()
     if (hasExtension) {
         const { address, error } = await varialRequestAccess()
+        if (declined(error)) return { error: CONNECT_CANCELLED }
         if (error || !address) return { error: error?.message ?? 'Unable to connect wallet' }
         const networkError = await extensionNetworkError()
         if (networkError) return { error: networkError }
@@ -223,6 +224,20 @@ export async function disconnectVarial(): Promise<void> {
 
 export type SignResult = { signature: string } | { error: string }
 
+export const SIGN_CANCELLED = 'Signature request cancelled'
+
+/**
+ * Whether a wallet error means the member declined the prompt. Freighter-
+ * compatible extensions report code -4 and WalletConnect wallets 5000; both
+ * also say so in the message, which older builds rely on.
+ */
+function declined(error: unknown): boolean {
+    if (typeof error !== 'object' || error === null) return false
+    const { code, message } = error as { code?: unknown, message?: unknown }
+    return code === -4 || code === 5000
+        || (typeof message === 'string' && /reject|declin|cancel|denied/i.test(message))
+}
+
 /**
  * Signs an arbitrary message (SEP-0053) with the given address, proving
  * control of its private key — used to prove ownership of a wallet before
@@ -233,6 +248,9 @@ export type SignResult = { signature: string } | { error: string }
  * Deliberately does not call disconnectVarial(): tearing down the live
  * wallet session is a separate concern from marking a database row
  * "disconnected".
+ *
+ * A declined prompt returns SIGN_CANCELLED, so callers can treat it as a
+ * choice rather than a failure.
  */
 export async function signChallenge(message: string, address: string): Promise<SignResult> {
     const { isConnected: hasExtension } = await varialIsConnected()
@@ -240,6 +258,7 @@ export async function signChallenge(message: string, address: string): Promise<S
         const networkError = await extensionNetworkError()
         if (networkError) return { error: networkError }
         const { signedMessage, error } = await varialSignMessage(message, { address })
+        if (declined(error)) return { error: SIGN_CANCELLED }
         if (error || !signedMessage) return { error: error?.message ?? 'Unable to sign verification message' }
         // Older extension builds (protocol v3) return the raw signature as a
         // Buffer instead of an already-base64 string (v4) — normalize to the
@@ -259,20 +278,32 @@ export async function signChallenge(message: string, address: string): Promise<S
         const { signedMessage } = await wc.signMessage(message, { address, networkPassphrase: NETWORK_PASSPHRASE })
         return { signature: signedMessage }
     } catch (e) {
+        if (declined(e)) return { error: SIGN_CANCELLED }
         return { error: e instanceof Error ? e.message : 'Unable to sign verification message' }
     }
 }
 
-export type ProofResult = { nonce: string; signature: string } | { error: string }
+/** `stale`: the engine refused because the member's links have changed since
+ *  the page read them, usually in another tab. */
+export type ProofResult = { nonce: string; signature: string } | { error: string; stale?: boolean }
 
 /**
- * Proves the connected wallet controls `address`: asks the engine for a
- * one-time challenge (POST /wallets/challenge) and has the wallet sign it.
- * Wherever the proof is needed — connecting a wallet from Settings, or
- * submitting KYC — the engine uses the pair up exactly once, so a fresh one
- * is made for every attempt rather than kept.
+ * One Settings change to prove. A link adds `address` or changes its public
+ * listing; an unlink removes one of the member's wallets, whose address the
+ * engine reads from its own records.
  */
-export async function proveWallet(address: string, csrfToken: string | null): Promise<ProofResult> {
+export type WalletAction =
+    | { action: 'link', address: string, publish?: boolean }
+    | { action: 'unlink', wallet_id: string }
+
+/**
+ * Proves `address` approves `request`: asks the engine for a one-time
+ * challenge (POST /wallets/challenge) naming that exact change, and has the
+ * wallet sign it. The engine uses the pair up exactly once, in this session,
+ * so a fresh one is made for every attempt rather than kept. KYC enrollment
+ * signs its own message instead.
+ */
+export async function proveWallet(request: WalletAction, address: string, csrfToken: string | null): Promise<ProofResult> {
     let challenge: { nonce: string; message: string }
     try {
         const res = await apiFetch(`${API}/wallets/challenge`, {
@@ -282,8 +313,13 @@ export async function proveWallet(address: string, csrfToken: string | null): Pr
                 'Content-Type': 'application/json',
                 ...(csrfToken ? { 'x-csrf-token': csrfToken } : {}),
             },
+            body: JSON.stringify(request),
         })
-        if (!res.ok) return { error: await res.text() || 'Unable to start wallet verification' }
+        if (!res.ok) {
+            // Already removed (404), or by now the only link (409).
+            const stale = res.status === 404 || res.status === 409
+            return { error: await res.text() || 'Unable to start wallet verification', stale }
+        }
         challenge = await res.json() as { nonce: string; message: string }
     } catch {
         return { error: 'Unable to start wallet verification' }

@@ -66,7 +66,7 @@ pub(crate) async fn account(pool: &PgPool) -> (Uuid, HeaderMap) {
     (user, session(pool, user).await)
 }
 
-pub(super) async fn session(pool: &PgPool, user: Uuid) -> HeaderMap {
+pub(crate) async fn session(pool: &PgPool, user: Uuid) -> HeaderMap {
     let sid = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO sessions(id,user_id,created_at,expires_at) VALUES($1,$2,0,2100000000)",
@@ -771,7 +771,7 @@ pub(crate) async fn enroll(
 }
 
 // A fresh check by the same member, with a policy ending after the first one.
-async fn renewal(
+pub(crate) async fn renewal(
     pool: &PgPool,
     user: Uuid,
     h: &HeaderMap,
@@ -792,7 +792,7 @@ async fn renewal(
 
 // Fictional history: a closed and an active loan, three schedule rows, two
 // payments, a score and two score changes. Returns the closed and active loans.
-pub(super) async fn seed_history(pool: &PgPool, user: Uuid) -> (Uuid, Uuid) {
+pub(crate) async fn seed_history(pool: &PgPool, user: Uuid) -> (Uuid, Uuid) {
     let now = Utc::now().timestamp();
     let day = 86400;
     let rules: i64 = sqlx::query_scalar("SELECT id FROM policy_versions WHERE active")
@@ -869,7 +869,7 @@ pub(super) async fn seed_history(pool: &PgPool, user: Uuid) -> (Uuid, Uuid) {
 }
 
 // Exact copy of every loan, schedule, payment and score row for this member.
-pub(super) async fn history(pool: &PgPool, user: Uuid) -> serde_json::Value {
+pub(crate) async fn history(pool: &PgPool, user: Uuid) -> serde_json::Value {
     let text: String = sqlx::query_scalar(
         "SELECT json_build_object(
             'loans',(SELECT coalesce(json_agg(l ORDER BY l.created_at,l.id),'[]') FROM loans l

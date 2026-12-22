@@ -26,6 +26,8 @@ unset CREDIT_IDENTITY_CONTRACT_ID CREDIT_IDENTITY_SIGNER_SECRET KYC_TESTNET_ENRO
 unset CREDIT_IDENTITY_JOB K_SERVICE CLOUD_RUN_JOB
 export DATABASE_URL="postgresql://$PGUSER@localhost:$PGPORT/$PGDATABASE?host=$PGHOST"
 export PLR_TEST_DATABASE_URL="$DATABASE_URL"
+# The lending regression writes the synthetic member the browser checks replay.
+export PLR_TEST_SNAPSHOT="${PLR_TEST_SNAPSHOT:-$scratch/member.json}"
 # Disposable keys keep the regression suite independent of application secrets.
 export KYC_HASH_SECRET=plr-integration-tests-only-disposable-secret
 export KYC_ENC_KEY=0101010101010101010101010101010101010101010101010101010101010101
@@ -131,3 +133,13 @@ cd ../lr_frontend
 npm run lint
 npm run test:liveness
 npm run build -- --outDir "$scratch/ui"
+# Browser checks run against a separate test build that intercepts the API.
+if node -e "require.resolve('playwright')" 2>/dev/null; then
+  VITE_STELLAR_NETWORK=testnet VITE_API_URL=/__audit VITE_PAYLOAD_PUBLIC_KEY='' VITE_PAYLOAD_TUNNEL=false \
+    npm run build -- --outDir "$scratch/audit-ui"
+  node tests/lendingFlows.cjs "$scratch/audit-ui" "$PLR_TEST_SNAPSHOT"
+  node tests/creditIdentity.cjs "$scratch/audit-ui"
+  node tests/walletLinks.cjs "$scratch/audit-ui"
+else
+  echo "Skipping browser checks. Make Playwright and Chromium available to Node."
+fi
