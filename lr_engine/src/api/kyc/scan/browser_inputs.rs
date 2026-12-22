@@ -6,7 +6,7 @@ use crate::{
         kyc::regression::{account, session},
         users::shared::csrf_cookie_name,
     },
-    infra::{csrf::enforce_csrf, storage::SupabaseStorage},
+    infra::csrf::enforce_csrf,
 };
 use axum::{
     Router,
@@ -227,11 +227,6 @@ pub(crate) async fn check_browser_inputs(api: Router) {
     );
     let app = api
         .layer(Extension(pool.clone()))
-        .layer(Extension(SupabaseStorage::new(
-            String::new(),
-            String::new(),
-            String::new(),
-        )))
         .layer(middleware::from_fn(enforce_csrf));
     let doc = blank_jpeg(255);
     let image = STANDARD.encode(&doc);
@@ -422,12 +417,13 @@ pub(crate) async fn check_browser_inputs(api: Router) {
         println!("submit: added {field} -> 422");
     }
     request(&app, &h, "/kyc/submit", Some(valid.clone()), 409).await;
+    // No manual approval route exists to approve oneself through.
     request(
         &app,
         &oh,
         "/kyc/admin/review",
         Some(json!({"submission_id":id,"decision":"approve"})),
-        403,
+        404,
     )
     .await;
     unchanged(&app, &pool, owner, &oh).await;

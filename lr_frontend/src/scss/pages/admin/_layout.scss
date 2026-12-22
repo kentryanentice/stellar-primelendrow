@@ -7,25 +7,7 @@
     display: flex;
     flex-direction: column;
     gap: 20px;
-    /* fills the viewport so .admin-stage below has real leftover space to
-       center browse mode's carousel into, instead of it sitting wherever its
-       own content height happens to end (i.e. pinned to the top) */
     min-height: 100vh;
-}
-
-/* the area below the header: browse mode centers its carousel in the
-   remaining space; review mode's rail+panel already stretch to fill it
-   themselves, so no centering is applied there */
-.admin-stage {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-
-    &.is-browse {
-        align-items: center;
-        justify-content: center;
-    }
 }
 
 .admin-head {
@@ -91,65 +73,4 @@
 
 @keyframes admin-spin {
     to { transform: rotate(360deg); }
-}
-
-.admin-muted {
-    margin: 0;
-    font-size: 13px;
-    line-height: 1.5;
-    color: var(--plr-muted);
-}
-
-/* the big centered "loading…" / "couldn't load" states — a modifier on
-   .admin-muted rather than baked into it, since .admin-muted is also used
-   inline (reject-form helper text, etc.) where centering would look wrong */
-.admin-status-block {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 14px;
-    padding: 60px 0;
-    text-align: center;
-}
-
-/* same ring-spinner treatment as the sitewide .loader, sized to sit inline
-   inside a card/panel instead of taking over the full viewport */
-.admin-spinner {
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    border: 3px solid rgba(var(--plr-accent-rgb), .22);
-    border-top-color: var(--plr-accent);
-    animation: loader-spin .8s linear infinite;
-}
-
-.admin-empty {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 14px;
-    padding: 70px 20px;
-    text-align: center;
-
-    .admin-muted { max-width: 320px; }
-}
-
-.admin-empty-icon {
-    width: 64px;
-    height: 64px;
-    border-radius: 18px;
-    display: grid;
-    place-items: center;
-    background: ok(.12);
-    color: var(--plr-ok);
-
-    svg { width: 28px; height: 28px; }
-}
-
-.admin-empty-title {
-    margin: 0;
-    font-family: var(--auth-font-display);
-    font-size: 17px;
-    font-weight: 600;
-    color: var(--plr-text);
 }

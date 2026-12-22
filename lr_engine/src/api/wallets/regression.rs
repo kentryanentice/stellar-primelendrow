@@ -4,7 +4,7 @@
 use super::{
     challenge, connect, disconnect,
     identity::confirmed_member,
-    obligations::{Refusal, claim, link_reviewed_wallet, reserve_for_collateral},
+    obligations::{Refusal, claim, reserve_for_collateral},
     public::{PublicWallets, published},
     shared::{challenge_message, redeem_challenge_at},
 };
@@ -502,22 +502,17 @@ async fn reassignment_waits_for_every_obligation_on_the_address() {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-            let legacy = link_reviewed_wallet(&pool, claimant, &address(seed), Utc::now().timestamp())
-                .await
-                .unwrap();
             let replacement = link(&pool, &ch, seed).await;
             println!(
-                "wallet-check | W10-01 | other entry points | enrollment {} (attempt still {state}, totals unchanged {}) | legacy approval {} | replacement {} | position unchanged {}",
+                "wallet-check | W10-01 | other entry points | enrollment {} (attempt still {state}, totals unchanged {}) | replacement {} | position unchanged {}",
                 enrollment.as_u16(),
                 after == before,
-                legacy.map_or("linked", Refusal::as_str),
                 replacement.map_or_else(|c| c.as_u16(), |_| 200),
                 snapshot(&pool, loan).await == original
             );
             assert_eq!(enrollment, StatusCode::CONFLICT);
             assert_eq!(after, before);
             assert_eq!(state, "verified");
-            assert_eq!(legacy, Some(Refusal::Obligation));
             assert_eq!(replacement, Err(StatusCode::CONFLICT));
 
             // W9-03: the original member re-proves A while the loan is open.

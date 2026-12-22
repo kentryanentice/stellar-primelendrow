@@ -3,7 +3,7 @@
 //! GET /pool sums these by badge for the running totals; this is the "Your
 //! deposits" list itself. Split out from that response so a member who has
 //! accumulated many lots doesn't pull them all on every pool load. Same
-//! page-in-body shape as kyc::admin::pending (POST so the page never rides a
+//! page-in-body shape as the other paged lists (POST so the page never rides a
 //! client-controlled query string), fixed page size.
 
 use axum::{Extension, Json, http::HeaderMap};

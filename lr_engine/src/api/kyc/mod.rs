@@ -1,4 +1,3 @@
-mod admin;
 mod evidence;
 pub(crate) mod registry;
 #[cfg(test)]
@@ -9,7 +8,6 @@ mod status;
 mod submit;
 pub(crate) mod testnet;
 
-pub use admin::{detail as admin_detail, pending as admin_pending, review as admin_review};
 #[cfg(test)]
 pub(crate) use scan::browser_inputs::check_browser_inputs;
 pub use scan::capture::capture;
