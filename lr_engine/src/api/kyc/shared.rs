@@ -1,10 +1,8 @@
 use axum::http::{HeaderMap, StatusCode};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
-use sqlx::PgExecutor;
-use uuid::Uuid;
 
 use crate::api::users::shared::{E, extract_session_id};
-use crate::infra::storage::decode_b64;
 
 pub const UNAVAILABLE: E = (
     StatusCode::SERVICE_UNAVAILABLE,
@@ -46,8 +44,6 @@ pub fn db(error: sqlx::Error) -> E {
 /// of them stay under the route body limit.
 pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 
-pub const MAX_REASON_LEN: usize = 500;
-
 /// Decode a client-supplied image (raw base64 or full `data:` URL) and sniff
 /// its real type from magic bytes — the client-declared MIME type is never
 /// trusted. Returns (bytes, extension, content type).
@@ -56,7 +52,9 @@ pub fn decode_image(input: &str) -> Result<(Vec<u8>, &'static str, &'static str)
         .rsplit_once("base64,")
         .map(|(_, rest)| rest)
         .unwrap_or(input);
-    let bytes = decode_b64(b64.trim()).map_err(|_| "Invalid image encoding")?;
+    let bytes = STANDARD
+        .decode(b64.trim())
+        .map_err(|_| "Invalid image encoding")?;
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err("Image too large (max 8MB)");
     }
@@ -68,32 +66,5 @@ pub fn decode_image(input: &str) -> Result<(Vec<u8>, &'static str, &'static str)
         Ok((bytes, "webp", "image/webp"))
     } else {
         Err("Unsupported image format — use JPEG, PNG, or WebP")
-    }
-}
-
-/// Append a row to the audit trail. Failures are logged, never propagated —
-/// an audit hiccup must not roll back or mask the action it describes (the
-/// action itself already happened or is inside its own transaction).
-pub async fn audit<'e, E: PgExecutor<'e>>(
-    executor: E,
-    submission_id: Uuid,
-    user_id: Uuid,
-    actor_id: Option<Uuid>,
-    action: &str,
-    detail: Option<&str>,
-) {
-    if let Err(e) = sqlx::query(
-        "INSERT INTO public.kyc_audit_log (submission_id, user_id, actor_id, action, detail)
-         VALUES ($1, $2, $3, $4, $5)",
-    )
-    .bind(submission_id)
-    .bind(user_id)
-    .bind(actor_id)
-    .bind(action)
-    .bind(detail)
-    .execute(executor)
-    .await
-    {
-        tracing::error!(%submission_id, action, "kyc audit insert failed: {e}");
     }
 }

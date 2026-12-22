@@ -283,15 +283,6 @@ pub fn routes(mail_limiter: RateLimiter, kyc_limiter: RateLimiter) -> Router {
             "/wallets/disconnect",
             post(wallets::disconnect).layer(DefaultBodyLimit::max(AUTH_BODY_LIMIT)),
         )
-        .route(
-            "/kyc/admin/pending",
-            post(kyc::admin_pending).layer(DefaultBodyLimit::max(AUTH_BODY_LIMIT)),
-        )
-        .route("/kyc/admin/submissions/{id}", get(kyc::admin_detail))
-        .route(
-            "/kyc/admin/review",
-            post(kyc::admin_review).layer(DefaultBodyLimit::max(AUTH_BODY_LIMIT)),
-        )
         // A real path called with the wrong method answers exactly like a path
         // that doesn't exist — an empty 404 — where axum's default 405, and
         // its `Allow` header, would confirm the route is there and list the

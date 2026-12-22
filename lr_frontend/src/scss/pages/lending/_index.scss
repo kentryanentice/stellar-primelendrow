@@ -1830,7 +1830,7 @@ select.lending-input option {
 }
 
 /* Pay page / Borrow page: "You're all paid up" / eventual empty states,
-   same shape as admin's .admin-empty but on lending's own tokens */
+   a centered empty state on lending's own tokens */
 .lending-empty {
     display: flex;
     flex-direction: column;

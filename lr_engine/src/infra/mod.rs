@@ -11,5 +11,4 @@ pub mod paypal;
 pub mod rails;
 pub mod rate;
 pub mod stellar;
-pub mod storage;
 pub mod stripe;

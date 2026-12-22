@@ -99,26 +99,16 @@ async fn main() {
         tracing::warn!("WORKER_SECRET is not set; the mailer worker will reject all email sends");
     }
 
-    // New scans require encryption and independent verification. Storage is
-    // used only to access previously submitted documents.
+    // New scans require encryption and independent verification. No document
+    // image is stored: automated enrollment keeps only keyed digests.
     if !infra::crypto::is_configured() {
         tracing::warn!(
             "KYC_ENC_KEY is not set or invalid (expects 64 hex chars); KYC submissions will be refused"
         );
     }
-    let kyc_storage = infra::storage::SupabaseStorage::new(
-        env::var("SUPABASE_URL").unwrap_or_default(),
-        env::var("SUPABASE_SECRET_KEY").unwrap_or_default(),
-        env::var("KYC_BUCKET").unwrap_or_else(|_| "kyc".to_string()),
-    );
-    if !kyc_storage.is_configured() {
-        tracing::warn!(
-            "Legacy KYC document storage is unavailable"
-        );
-    }
 
-    // Lending rails fail closed the same way KYC storage does: unconfigured
-    // means refused, not degraded — these warnings are the operator's heads-up.
+    // Lending rails fail closed: unconfigured means refused, not degraded —
+    // these warnings are the operator's heads-up.
     if !infra::paypal::is_configured() && !infra::stripe::is_configured() {
         tracing::warn!(
             "No payment rail configured (PAYPAL_CLIENT_ID / PAYPAL_SECRET, or STRIPE_SECRET_KEY); pool deposits, loan repayments and payouts will all be refused"
@@ -247,7 +237,6 @@ async fn main() {
             enforce_payload(payload_cipher.clone(), req, next)
         }))
         .layer(Extension(db_pool))
-        .layer(Extension(kyc_storage))
         // CSRF sits inside the tunnel: it decides on the real method and path
         // ("GET is safe", the signed auth endpoints), which only exist once a
         // `POST /x` has been unwrapped.
