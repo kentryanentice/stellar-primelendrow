@@ -442,10 +442,12 @@ pub async fn review(
     // just means the account has no anchor wallet yet; it can still connect
     // one from Settings once the underlying issue (e.g. a pending
     // migration) is fixed. kyc_submissions.wallet_address itself is never
-    // touched here or anywhere else — this only ever copies it. ON CONFLICT
-    // DO NOTHING (no target) absorbs a conflict against either of that
-    // table's unique indexes: a resubmission reusing the same (user,
-    // address), or the address already being someone else's active wallet.
+    // touched here or anywhere else — this only ever copies it. The link
+    // follows the same address rule as every other claim
+    // (`wallets::link_reviewed_wallet`): another member's live link or
+    // unresolved loan on the address leaves this member unlinked, and the
+    // reason is logged. A legacy member without a confirmed credit identity
+    // never appears in the public wallet lookup.
     //
     // Only a wallet whose ownership was proven at submission (052) is seeded.
     // An unproven address — anything submitted before that proof existed —
@@ -458,19 +460,14 @@ pub async fn review(
     if approve
         && wallet_proven_at.is_some()
         && let Some(wallet_address) = &wallet_address
-        && let Err(e) = sqlx::query(
-            "INSERT INTO public.wallets
-                (user_id, address, source, status, connected_at, created_at, updated_at)
-             VALUES ($1, $2, 'kyc_verified', 'active', $3, $3, $3)
-             ON CONFLICT DO NOTHING",
-        )
-        .bind(user_id)
-        .bind(wallet_address)
-        .bind(now)
-        .execute(&pool)
-        .await
     {
-        tracing::error!(%user_id, "kyc wallet seed failed: {e}");
+        match crate::api::wallets::link_reviewed_wallet(&pool, user_id, wallet_address, now).await {
+            Ok(None) => {}
+            Ok(Some(refusal)) => {
+                tracing::info!(%user_id, reason = refusal.as_str(), "kyc wallet not seeded");
+            }
+            Err(e) => tracing::error!(%user_id, "kyc wallet seed failed: {e}"),
+        }
     }
 
     if !approve {

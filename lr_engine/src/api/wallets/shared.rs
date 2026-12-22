@@ -86,7 +86,19 @@ pub async fn redeem_challenge(
     pubkey_bytes: &[u8; 32],
     signature_b64: &str,
 ) -> Result<(), E> {
-    let now = Utc::now().timestamp();
+    redeem_challenge_at(pool, user_id, nonce, pubkey_bytes, signature_b64, Utc::now().timestamp()).await
+}
+
+/// `redeem_challenge` with an explicit clock, so tests can check the exact
+/// expiry second. A challenge is valid while `now < expires_at`.
+pub(super) async fn redeem_challenge_at(
+    pool: &PgPool,
+    user_id: Uuid,
+    nonce: &str,
+    pubkey_bytes: &[u8; 32],
+    signature_b64: &str,
+    now: i64,
+) -> Result<(), E> {
     let expires_at: Option<i64> = sqlx::query_scalar(
         "DELETE FROM public.wallet_challenges
           WHERE nonce = $1 AND user_id = $2
@@ -108,7 +120,7 @@ pub async fn redeem_challenge(
         StatusCode::BAD_REQUEST,
         "Verification challenge expired or invalid — try connecting again",
     ))?;
-    if expires_at < now {
+    if expires_at <= now {
         return Err((
             StatusCode::BAD_REQUEST,
             "Verification challenge expired or invalid — try connecting again",
@@ -120,17 +132,18 @@ pub async fn redeem_challenge(
         .map_err(|m| (StatusCode::UNAUTHORIZED, m))
 }
 
-/// Append a row to the audit trail. Failures are logged, never propagated —
-/// same rationale as kyc::shared::audit: an audit hiccup must not roll back
-/// or mask the action it describes.
-pub async fn audit<'e, E: PgExecutor<'e>>(
-    executor: E,
+/// Append a row to the audit trail. Run it in the same transaction as the
+/// link change it describes and propagate the error: a failed insert aborts
+/// the transaction, and PostgreSQL then turns COMMIT into a silent rollback,
+/// so swallowing the error here would report a change that never happened.
+pub async fn audit<'e, X: PgExecutor<'e>>(
+    executor: X,
     wallet_id: Uuid,
     user_id: Uuid,
     address: &str,
     action: &str,
-) {
-    if let Err(e) = sqlx::query(
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
         "INSERT INTO public.wallet_audit_log (wallet_id, user_id, address, action)
          VALUES ($1, $2, $3, $4)",
     )
@@ -140,9 +153,7 @@ pub async fn audit<'e, E: PgExecutor<'e>>(
     .bind(action)
     .execute(executor)
     .await
-    {
-        tracing::error!(%wallet_id, action, "wallet audit insert failed: {e}");
-    }
+    .map(|_| ())
 }
 
 #[cfg(test)]

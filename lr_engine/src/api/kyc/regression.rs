@@ -51,7 +51,7 @@ fn browser_cannot_supply_decisions_at_any_step() {
     assert!(super::shared::decode_image("data:image/jpeg;base64,").is_err());
 }
 
-pub(super) async fn account(pool: &PgPool) -> (Uuid, HeaderMap) {
+pub(crate) async fn account(pool: &PgPool) -> (Uuid, HeaderMap) {
     let user = Uuid::new_v4();
     let name = format!("test{}", user.simple());
     sqlx::query(
@@ -84,7 +84,7 @@ pub(super) async fn session(pool: &PgPool, user: Uuid) -> HeaderMap {
     headers
 }
 
-async fn attempt(pool: &PgPool, user: Uuid, h: &HeaderMap) -> Uuid {
+pub(crate) async fn attempt(pool: &PgPool, user: Uuid, h: &HeaderMap) -> Uuid {
     begin(
         pool,
         user,
@@ -94,6 +94,11 @@ async fn attempt(pool: &PgPool, user: Uuid, h: &HeaderMap) -> Uuid {
     )
     .await
     .unwrap()
+}
+
+/// The registry the simulated confirmations in this suite are pinned to.
+pub(crate) fn test_registry() -> String {
+    policy().contract
 }
 
 fn policy() -> Policy {
@@ -118,7 +123,7 @@ async fn prepared(pool: &PgPool, id: Uuid, hash: &str) -> registry::Job {
 }
 
 // Simulate the output of the evidence checks strictly inside this test DB.
-async fn verified(pool: &PgPool, id: Uuid, doc: &str, person: &str, seed: u8) -> serde_json::Value {
+pub(crate) async fn verified(pool: &PgPool, id: Uuid, doc: &str, person: &str, seed: u8) -> serde_json::Value {
     let nonce = Uuid::new_v4();
     let expires = Utc::now().timestamp() + 300;
     sqlx::query(
@@ -143,7 +148,7 @@ async fn verified(pool: &PgPool, id: Uuid, doc: &str, person: &str, seed: u8) ->
     serde_json::json!({"attempt":id,"wallet_address":address.as_str(),"wallet_signature":signature})
 }
 
-async fn finish(pool: &PgPool, h: &HeaderMap, v: &serde_json::Value) -> StatusCode {
+pub(crate) async fn finish(pool: &PgPool, h: &HeaderMap, v: &serde_json::Value) -> StatusCode {
     match complete(
         pool,
         h,
@@ -742,7 +747,7 @@ async fn refused(
     assert!(unchanged, "{case}");
 }
 
-async fn confirmed(pool: &PgPool, id: Uuid, ledger: u32) {
+pub(crate) async fn confirmed(pool: &PgPool, id: Uuid, ledger: u32) {
     let hash = format!("{:064x}", 9000 + ledger);
     let job = prepared(pool, id, &hash).await;
     registry::confirm(pool, &job, &policy().contract, &hash, ledger)
@@ -750,7 +755,7 @@ async fn confirmed(pool: &PgPool, id: Uuid, ledger: u32) {
         .unwrap();
 }
 
-async fn enroll(
+pub(crate) async fn enroll(
     pool: &PgPool,
     doc: &str,
     person: &str,

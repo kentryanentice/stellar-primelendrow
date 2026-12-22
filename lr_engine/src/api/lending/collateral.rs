@@ -132,6 +132,12 @@ pub async fn confirm(
     {
         return Err((StatusCode::CONFLICT, "This loan is not awaiting collateral"));
     }
+    // Record the lock under the same address lock every wallet claim takes,
+    // so a claim by another member sees this position or finishes first.
+    // The position keeps its original address either way.
+    crate::api::wallets::lock_address(&mut tx, &wallet_address)
+        .await
+        .map_err(|e| db_err(e, "lock collateral address"))?;
 
     // One tx hash credits one position, ever (unique index) — a replayed
     // confirm, or the same lock pointed at two loans, stops here.
