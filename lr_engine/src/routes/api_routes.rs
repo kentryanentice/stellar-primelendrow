@@ -103,6 +103,17 @@ pub fn routes(mail_limiter: RateLimiter, kyc_limiter: RateLimiter) -> Router {
         // what stands in front of it.
         .route("/public/loans", get(lending::public_loans))
         .route("/public/loans/{loan_id}", get(lending::public_loan))
+        // Consented wallet links of a confirmed member (see `wallets::public`).
+        // Never cached, so an unlinked address disappears at once.
+        .route(
+            "/public/credit-identities/{member_hash}/wallets",
+            get(wallets::public_wallets).layer(
+                tower_http::set_header::SetResponseHeaderLayer::overriding(
+                    header::CACHE_CONTROL,
+                    header::HeaderValue::from_static("no-store"),
+                ),
+            ),
+        )
         .route(
             "/pool/deposit",
             post(lending::deposit).layer(DefaultBodyLimit::max(LENDING_BODY_LIMIT)),

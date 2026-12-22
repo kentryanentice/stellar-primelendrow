@@ -2,7 +2,7 @@ mod admin;
 mod evidence;
 pub(crate) mod registry;
 #[cfg(test)]
-mod regression;
+pub(crate) mod regression;
 mod scan;
 mod shared;
 mod status;

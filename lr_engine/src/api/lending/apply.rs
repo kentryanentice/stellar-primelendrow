@@ -154,16 +154,12 @@ async fn open_xlm_position(
         StatusCode::UNPROCESSABLE_ENTITY,
         "Choose which connected wallet will lock the collateral",
     ))?;
-    // Only a KYC-anchored, ownership-proven wallet may collateralize.
-    let address: Option<String> = sqlx::query_scalar(
-        "SELECT address FROM public.wallets
-          WHERE id = $1 AND user_id = $2 AND status = 'active'",
-    )
-    .bind(wallet_id)
-    .bind(user_id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(|e| db_err(e, "wallet lookup"))?;
+    // Only a KYC-anchored, ownership-proven wallet may collateralize. The
+    // wallet row and its address stay locked until this position commits, so
+    // an unlink waits for it and another member's claim then sees it.
+    let address = crate::api::wallets::reserve_for_collateral(tx, user_id, wallet_id)
+        .await
+        .map_err(|e| db_err(e, "wallet lookup"))?;
     let address = address.ok_or((
         StatusCode::UNPROCESSABLE_ENTITY,
         "That wallet isn't connected to your account",

@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 test -f src/migrations/055_row_level_security.sql
 test -f src/migrations/058_credit_identity.sql
+test -f src/migrations/059_wallet_identity_links.sql
 test -f ../lr_frontend/src/functions/KYC/KYCFunctions.tsx
 for executable in initdb pg_ctl createdb psql; do
   command -v "$executable" >/dev/null || { echo "Missing PostgreSQL tool $executable" >&2; exit 1; }
@@ -35,6 +36,49 @@ for migration in src/migrations/[0-9][0-9][0-9]_*.sql; do
   psql -X -v ON_ERROR_STOP=1 -q -f "$migration"
 done
 psql -X -v ON_ERROR_STOP=1 -q -c 'CREATE EXTENSION pg_stat_statements'
+# W5-04: apply 059 twice to a copy holding legacy, active, disconnected and
+# registering links and an unresolved XLM position. No existing row may
+# change, and nothing may be published or linked to an unconfirmed member.
+createdb plr_migration
+for migration in src/migrations/[0-9][0-9][0-9]_*.sql; do
+  [[ "$(basename "$migration")" < 059 ]] || continue
+  PGDATABASE=plr_migration psql -X -v ON_ERROR_STOP=1 -q -f "$migration"
+done
+PGDATABASE=plr_migration psql -X -v ON_ERROR_STOP=1 -q <<'SQL'
+INSERT INTO public.users(id,username,email,role,password_hash) VALUES
+  ('5a9e0000-0000-4000-8000-000000000001','w504legacy','w504legacy@example.invalid','User','fake'),
+  ('5a9e0000-0000-4000-8000-000000000002','w504borrower','w504borrower@example.invalid','User','fake'),
+  ('5a9e0000-0000-4000-8000-000000000003','w504pending','w504pending@example.invalid','Pending','fake');
+INSERT INTO public.wallets(user_id,address,source,status,disconnected_at) VALUES
+  ('5a9e0000-0000-4000-8000-000000000001','G'||repeat('B',55),'kyc_verified','active',NULL),
+  ('5a9e0000-0000-4000-8000-000000000001','G'||repeat('C',55),'user_added','active',NULL),
+  ('5a9e0000-0000-4000-8000-000000000002','G'||repeat('D',55),'kyc_verified','disconnected',1700000000),
+  ('5a9e0000-0000-4000-8000-000000000003','G'||repeat('E',55),'kyc_verified','registering',NULL);
+WITH loan AS (
+  INSERT INTO public.loans(borrower_id,product,principal,rate_bps,term_months,policy_version,
+      status,principal_outstanding)
+  SELECT '5a9e0000-0000-4000-8000-000000000002','xlm_collateral',60000,200,3,id,'active',60000
+    FROM public.policy_versions WHERE active RETURNING id
+)
+INSERT INTO public.xlm_collateral(loan_id,user_id,wallet_address,required_stroops,locked_stroops,
+    status,principal_centavos)
+SELECT id,'5a9e0000-0000-4000-8000-000000000002','G'||repeat('D',55),1000000000,1000000000,'locked',60000
+  FROM loan;
+SQL
+w504_snapshot="SELECT count(*)||' rows '||md5(string_agg(x,'|' ORDER BY x)) FROM (
+  SELECT 'w:'||concat_ws(',',id,user_id,address,label,source,status,connected_at,disconnected_at,created_at,updated_at) x FROM public.wallets
+  UNION ALL SELECT 'l:'||l::text FROM public.loans l
+  UNION ALL SELECT 'c:'||c::text FROM public.xlm_collateral c
+  UNION ALL SELECT 'u:'||u.id||','||u.role FROM public.users u) t"
+w504_before=$(PGDATABASE=plr_migration psql -XAt -c "$w504_snapshot")
+PGDATABASE=plr_migration psql -X -v ON_ERROR_STOP=1 -q -f src/migrations/059_wallet_identity_links.sql
+PGDATABASE=plr_migration psql -X -v ON_ERROR_STOP=1 -q -f src/migrations/059_wallet_identity_links.sql
+w504_after=$(PGDATABASE=plr_migration psql -XAt -c "$w504_snapshot")
+w504_exposed=$(PGDATABASE=plr_migration psql -XAt -c "SELECT (SELECT count(*) FROM public.wallets
+  WHERE public_since IS NOT NULL)||'/'||(SELECT count(*) FROM public.wallet_identity_links)")
+test "$w504_before" = "$w504_after"
+test "$w504_exposed" = 0/0
+echo "wallet-check | W5-04 | 059 applied twice to legacy, active, disconnected and registering links with an unresolved position | ${w504_after%% *} rows unchanged | public/linked $w504_exposed"
 if [[ -n "${KYC_MODEL_DIR:-}" || -d target/kyc-models ]]; then
   createdb -T "$PGDATABASE" plr_testnet
 fi

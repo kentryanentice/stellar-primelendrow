@@ -12,7 +12,10 @@ use super::{
     evidence::Mode,
     shared::{EXPIRED, INVALID, UNAVAILABLE, db},
 };
-use crate::{api::users::shared::E, infra::crypto};
+use crate::{
+    api::{users::shared::E, wallets},
+    infra::crypto,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction};
@@ -26,7 +29,7 @@ pub(super) struct Policy {
     pub ttl: i64,
 }
 
-pub(super) fn contract() -> Result<String, &'static str> {
+pub(crate) fn contract() -> Result<String, &'static str> {
     if !matches!(
         env::var("STELLAR_NETWORK").as_deref(),
         Ok("testnet") | Err(env::VarError::NotPresent)
@@ -233,6 +236,13 @@ pub(super) async fn enqueue(
         }
         (m.submission_id, m.member_hash, m.revision)
     } else {
+        // The first link follows the same address rule as every other claim.
+        // A refusal rolls back the whole submit, so the verified attempt is
+        // not spent and can still be completed with another wallet.
+        if let Some(refusal) = wallets::claim(tx, user, wallet).await.map_err(db)? {
+            tracing::info!(%user, reason = refusal.as_str(), "enrollment wallet claim refused");
+            return Err(wallets::UNAVAILABLE_ADDRESS);
+        }
         let reference: [u8; 32] = rand::random();
         let hash: Vec<u8> = sqlx::query_scalar(
             "INSERT INTO public.kyc_submissions
