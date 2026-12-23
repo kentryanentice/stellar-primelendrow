@@ -1,4 +1,4 @@
-use super::{Engine, Error, Result, decode, tensor};
+use super::{Engine, Error, Result, decode, tensor, turned};
 use image::{
     RgbImage,
     imageops::{FilterType::Triangle, replace, resize},
@@ -165,9 +165,11 @@ impl Engine {
 
     /// Local motion, similarity and presentation checks. Still images alone
     /// cannot prove capture provenance or the authenticity of an issuer.
+    /// `turns` is what the scan of the same document returned.
     pub fn compare(
         &mut self,
         document: &[u8],
+        turns: u8,
         frames: &[Vec<u8>; 3],
         challenge: Challenge,
         threshold: f32,
@@ -175,7 +177,10 @@ impl Engine {
         if !(0.363..1.).contains(&threshold) {
             return Err(Error::Configuration);
         }
-        let photo = decode(document, true)?;
+        let mut photo = decode(document, true)?;
+        if turns > 0 {
+            photo = turned(&photo, turns);
+        }
         let portrait = self.face(&photo)?.align(&photo)?;
         let id = self.encode(&portrait)?;
         let mut poses = [0.; 3];

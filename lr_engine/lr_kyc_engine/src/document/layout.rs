@@ -2,8 +2,8 @@
 //! never supplies the meaning of an unlabelled name or date.
 use super::{
     CONFIRM_MIN, FIELD_MIN, Field, Fields, Identity, LICENSE, Line, PASSPORT, PCN, Reason,
-    ScanIssue, below, compact, consistent, date, label, license_name, mrz_row, number, paper,
-    paper_layout, passport, pcn_label, printed_pcn, specimen,
+    ScanIssue, below, compact, consistent, date, label, license_name, mrz_row, no_middle_name,
+    number, paper, paper_layout, passport, pcn_label, printed_pcn, specimen,
 };
 use crate::{Engine, Error, Result, ephil};
 use chrono::NaiveDate;
@@ -313,8 +313,15 @@ impl View<'_> {
         let last = read(Field::Last)?.ok_or_else(|| missing(Reason::Name))?;
         let name = if layout.national() {
             let given = read(Field::Given)?.ok_or_else(|| missing(Reason::Name))?;
-            let middle = read(Field::Middle)?.unwrap_or_default();
-            Some((last, given, middle))
+            let middle = read(Field::Middle)?;
+            // The QR check below covers a paper ePhilID.
+            if middle.is_none()
+                && layout != Layout::Paper
+                && !no_middle_name(self.first, self.second)
+            {
+                return Err(missing(Reason::Name));
+            }
+            Some((last, given, middle.unwrap_or_default()))
         } else {
             license_name(&last)
         };

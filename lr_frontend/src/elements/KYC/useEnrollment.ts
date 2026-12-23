@@ -4,7 +4,7 @@ import { useToast } from '../../providers/useToast'
 import { apiFetch } from '../../functions/apiFetch'
 import { clearKycDraft } from '../../functions/draftCleanup'
 import type { RegistryStatus } from '../../functions/creditIdentity'
-import { fileToDataUrl } from '../../functions/KYC/image'
+import { fileToDataUrl, idPhoto } from '../../functions/KYC/image'
 import { CONNECT_CANCELLED, SIGN_CANCELLED, connectVarial, disconnectVarial, signChallenge } from '../../functions/Wallet/wallet'
 import { followPoses } from './faceCamera'
 import { watchDocument, type DocumentGuide } from './documentCamera'
@@ -22,6 +22,7 @@ type Scan = {
     turn?: 'left' | 'right'
     prompt: 'front' | null
     expires_at: number
+    expires_in?: number
     identity: {
         id_type: 'philsys' | 'passport' | 'drivers-license'
         first_name: string
@@ -32,7 +33,7 @@ type Scan = {
         expiry?: string
     }
 }
-type Proof = { message: string, expires_at: number, activation_eligible: boolean }
+type Proof = { message: string, expires_at: number, expires_in?: number, activation_eligible: boolean }
 type ScanIssue = {
     id_type: Scan['identity']['id_type'] | null
     message: string
@@ -48,6 +49,15 @@ function scanIssueFrom(text: string): ScanIssue | null {
             || !issue.fields_read.every((label: string) => ['Name', 'ID number', 'Date of birth', 'Expiry date'].includes(label))) return null
         return issue
     } catch { return null }
+}
+
+/**
+ * When this step ends, on this phone's own clock. That clock can be minutes
+ * off, so count from the seconds the engine says are left. An engine from
+ * before `expires_in` sends only its own time.
+ */
+function endsAt({ expires_at, expires_in }: { expires_at: number, expires_in?: number }) {
+    return expires_in === undefined ? expires_at : Math.floor(Date.now() / 1000) + expires_in
 }
 
 const API = import.meta.env.VITE_API_URL ?? ''
@@ -314,14 +324,16 @@ export default function useEnrollment() {
 
     async function handleIdFile(file?: File) {
         if (!file || busy) return
-        if (file.size > 8 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-            toast.error('Choose a JPEG, PNG or WebP up to 8 MB.')
+        // The signed capture app hashes this same file, so that mode never sends a reduced copy.
+        const limit = mode === 'signed' ? 8 : 40
+        if (file.size > limit * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+            toast.error(`Choose a JPEG, PNG or WebP up to ${limit} MB.`)
             return
         }
         setBusy('upload')
         closeCamera()
         try {
-            setImage(await fileToDataUrl(file))
+            setImage(await (mode === 'signed' ? fileToDataUrl(file) : idPhoto(file)))
             setFile(file.name)
         } catch {
             toast.error('Unable to read this image.')
@@ -373,7 +385,7 @@ export default function useEnrollment() {
                 (mode === 'signed' ? !['left', 'right'].includes(result.turn ?? '') : result.prompt !== 'front')) {
                 throw new Error('Verification settings changed. Reload this page.')
             }
-            setScan(result)
+            setScan({ ...result, expires_at: endsAt(result) })
         } catch (e) {
             if (!(e instanceof Error && e.cause === 422)) toast.error(e instanceof Error ? e.message : 'Could not scan your ID.')
         } finally { setBusy(null) }
@@ -391,7 +403,7 @@ export default function useEnrollment() {
             })
             if (request !== generation.current) return
             if (result.activation_eligible !== (mode !== 'local')) throw new Error('Verification settings changed. Reload this page.')
-            setProof(result)
+            setProof({ ...result, expires_at: endsAt(result) })
             setScan({ ...scan, receipt: '' })
             setImage(null)
             setFile('')

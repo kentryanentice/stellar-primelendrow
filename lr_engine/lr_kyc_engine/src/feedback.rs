@@ -4,6 +4,7 @@ use serde::Serialize;
 #[serde(rename_all = "snake_case")]
 pub enum Reason {
     Resolution,
+    TooLarge,
     Unrecognized,
     Multiple,
     Specimen,
@@ -27,6 +28,9 @@ impl Reason {
             Self::Resolution => {
                 "Use the original photo at least 600 pixels wide and 300 pixels high. Fill the frame with one ID or just the passport photo page."
             }
+            Self::TooLarge => {
+                "This photo is too large. Use one up to 8 MB and 16 megapixels, or take it with the guided camera."
+            }
             Self::Unrecognized => {
                 "We couldn’t identify the document. Capture the whole front of a Philippine National ID, driver’s license or passport photo page."
             }
@@ -36,7 +40,7 @@ impl Reason {
             }
             Self::Expired => "This document has expired. Use a current, unexpired ID.",
             Self::PaperQr => {
-                "We couldn’t read the ePhilID QR code. Move closer, keep the camera parallel to the card and show the entire code."
+                "We couldn’t read the ePhilID QR code. Fill the frame with only the half that has the photo, names and QR code. Hold the camera straight above it."
             }
             Self::PaperSignature => {
                 "We couldn’t verify the signature on this printed ePhilID. Please use another ID."

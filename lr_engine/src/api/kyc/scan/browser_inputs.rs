@@ -80,6 +80,7 @@ async fn scanned(pool: &PgPool, user: Uuid, h: &HeaderMap, doc: &[u8]) -> (Uuid,
         attempt: id,
         image_hash: Sha256::digest(doc).into(),
         progress: capture::Progress::start(mode().unwrap(), now.timestamp_millis() - 1000),
+        turns: 0,
         identity: Identity {
             first_name: "TEST".into(),
             last_name: "EXAMPLE".into(),

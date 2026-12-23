@@ -60,7 +60,7 @@ export default function IdUploadStep({
                         <span className='kyc-upload-icon'><CloudUpload size={23} /></span>
                         <span className='kyc-desktop-prompt'>Drop a photo or browse</span>
                         <span className='kyc-mobile-prompt'>Take or choose a photo</span>
-                        <span className='kyc-dropzone-sub'>Front only · JPG, PNG or WebP · Up to 8 MB</span>
+                        <span className='kyc-dropzone-sub'>Front only · JPG, PNG or WebP</span>
                     </button>
                     <button type='button' className='kyc-text-btn' disabled={!!busy} onClick={() => openCamera('id')}>
                         <Camera size={16} /><span className='kyc-desktop-prompt'>Take a photo</span>
@@ -76,6 +76,7 @@ export default function IdUploadStep({
                 <strong>Accepted</strong>
                 <div><span>PhilID or ePhilID</span><span>Passport</span><span>Driver’s license</span></div>
             </div>
+            {!idImageUrl && <p className='kyc-upload-note'>For a printed ePhilID, fill the photo with only the half that has the photo, names and QR code.</p>}
         </>
     )
 }

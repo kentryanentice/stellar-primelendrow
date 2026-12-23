@@ -315,6 +315,7 @@ mod tests {
             attempt: id,
             image_hash: [42; 32],
             progress: Progress::start(Mode::Local, 0),
+            turns: 0,
             identity: Identity {
                 first_name: "EXAMPLE".into(),
                 last_name: "TEST".into(),

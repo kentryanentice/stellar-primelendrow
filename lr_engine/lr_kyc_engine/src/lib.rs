@@ -10,7 +10,10 @@ mod presentation;
 pub use document::Identity;
 pub use face::{Challenge, Motion, Pose};
 pub use feedback::{Reason, ScanIssue};
-use image::{DynamicImage, ImageDecoder, ImageReader, Limits, RgbImage};
+use image::{
+    DynamicImage, ImageDecoder, ImageError, ImageReader, Limits, RgbImage,
+    imageops::{rotate90, rotate180, rotate270},
+};
 use ort::{environment::Environment, session::Session, value::Tensor};
 use sha2::{Digest, Sha256};
 use std::{io::Cursor, path::Path};
@@ -120,17 +123,26 @@ impl Engine {
     }
 
     pub fn scan(&mut self, bytes: &[u8], today: chrono::NaiveDate) -> Result<Identity> {
-        self.scan_with_source(bytes, today).map(|(id, _)| id)
+        self.scan_with_source(bytes, today).map(|(id, ..)| id)
     }
 
+    /// Also returns whether this is a paper ePhilID, and how many quarter
+    /// turns clockwise make the photo upright. `compare` needs the same turns.
     pub fn scan_with_source(
         &mut self,
         bytes: &[u8],
         today: chrono::NaiveDate,
-    ) -> Result<(Identity, bool)> {
-        let photo = decode(bytes, true)?;
-        let first = self.read(&photo)?;
-        let enhanced = self.read_pass(&photo, true)?;
+    ) -> Result<(Identity, bool, u8)> {
+        let mut photo = decode(bytes, true)?;
+        let mut first = self.read(&photo)?;
+        let mut enhanced = self.read_pass(&photo, true)?;
+        let mut turns = 0;
+        if document::unrecognized(&first, &enhanced)
+            && let Some((quarters, upright, lines)) = self.find_upright(&photo)?
+        {
+            enhanced = self.read_pass(&upright, true)?;
+            (turns, photo, first) = (quarters, upright, lines);
+        }
         let paper = document::paper_layout(&first, &enhanced);
         let small = photo.width() < 600;
         let original = self
@@ -238,7 +250,23 @@ impl Engine {
                     err
                 }
             })?;
-        Ok((identity, paper))
+        Ok((identity, paper, turns))
+    }
+
+    // Look for a known ID in the other three directions. This only chooses
+    // which way is up. Every check then runs on the turned photo as usual.
+    fn find_upright(&mut self, photo: &RgbImage) -> Result<Option<(u8, RgbImage, Vec<ocr::Line>)>> {
+        for quarters in [1, 3, 2] {
+            let upright = turned(photo, quarters);
+            match self.read(&upright) {
+                Ok(lines) if !document::unrecognized(&lines, &[]) => {
+                    return Ok(Some((quarters, upright, lines)));
+                }
+                Ok(_) | Err(Error::Document) => (),
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(None)
     }
 
     fn read_identity(
@@ -275,17 +303,39 @@ fn can_rectify(reason: Reason, paper: bool) -> bool {
 }
 
 fn session(env: &Environment, data: &[u8]) -> Result<Session> {
-    Session::builder(env)
-        .map_err(|_| Error::Configuration)?
+    let builder = Session::builder(env).map_err(|_| Error::Configuration)?;
+    // ort hands models to CoreML by default on macOS, which misreads text with
+    // our two OCR models. Use the CPU there, as the Linux server does.
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .with_auto_device(ort::session::builder::AutoDevicePolicy::PreferCPU)
+        .map_err(|_| Error::Configuration)?;
+    builder
         .with_intra_threads(2)
         .map_err(|_| Error::Configuration)?
         .commit_from_memory(data)
         .map_err(|_| Error::Configuration)
 }
 
+fn turned(photo: &RgbImage, quarters: u8) -> RgbImage {
+    match quarters % 4 {
+        1 => rotate90(photo),
+        2 => rotate180(photo),
+        3 => rotate270(photo),
+        _ => photo.clone(),
+    }
+}
+
 fn decode(bytes: &[u8], document: bool) -> Result<RgbImage> {
+    let too_large = || {
+        if document {
+            Error::Rejected(ScanIssue::new(Reason::TooLarge, None))
+        } else {
+            Error::Image
+        }
+    };
     if bytes.len() > if document { 8 << 20 } else { 2 << 20 } {
-        return Err(Error::Image);
+        return Err(too_large());
     }
     let mut input = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -295,13 +345,19 @@ fn decode(bytes: &[u8], document: bool) -> Result<RgbImage> {
     limits.max_image_height = Some(6000);
     limits.max_alloc = Some(96 << 20);
     input.limits(limits);
-    let mut decoder = input.into_decoder().map_err(|_| Error::Image)?;
+    let mut decoder = input.into_decoder().map_err(|err| match err {
+        ImageError::Limits(_) => too_large(),
+        _ => Error::Image,
+    })?;
     let (w, h) = decoder.dimensions();
     if document && (w.min(h) < 300 || w.max(h) < 480) {
         return Err(Error::Rejected(ScanIssue::new(Reason::Resolution, None)));
     }
-    if w.min(h) < 300 || w as u64 * h as u64 > if document { 16_000_000 } else { 2_100_000 } {
+    if w.min(h) < 300 {
         return Err(Error::Image);
+    }
+    if w as u64 * h as u64 > if document { 16_000_000 } else { 2_100_000 } {
+        return Err(too_large());
     }
     let orientation = decoder.orientation().map_err(|_| Error::Image)?;
     let mut img = DynamicImage::from_decoder(decoder).map_err(|_| Error::Image)?;
@@ -353,6 +409,55 @@ mod tests {
             Err(Error::Configuration)
         ));
     }
+
+    #[test]
+    fn says_when_an_id_photo_is_too_large() {
+        let png = |w, h| {
+            let mut bytes = Cursor::new(Vec::new());
+            image::GrayImage::new(w, h)
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .unwrap();
+            bytes.into_inner()
+        };
+        let refused = |bytes: &[u8]| match decode(bytes, true) {
+            Err(Error::Rejected(issue)) => issue.code,
+            other => panic!("{:?}", other.map(|photo| photo.dimensions())),
+        };
+        // A 16-megapixel phone photo, one very long side, and 8 MiB of data.
+        assert_eq!(refused(&png(4624, 3468)), Reason::TooLarge);
+        assert_eq!(refused(&png(6001, 400)), Reason::TooLarge);
+        assert_eq!(refused(&vec![0; (8 << 20) + 1]), Reason::TooLarge);
+        assert!(decode(&png(4000, 3000), true).is_ok());
+        // Selfie frames keep their own answer.
+        assert!(matches!(decode(&png(1600, 1400), false), Err(Error::Image)));
+    }
+
+    // Turn the fictional sheet each way. The scan must find the way up, read
+    // every field and stop only at the missing portrait.
+    fn check_sideways_photo(engine: &mut Engine, sheet: &RgbImage) {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
+        for quarters in 1..=3 {
+            let photo = turned(sheet, 4 - quarters);
+            let (found, upright, _) = engine.find_upright(&photo).unwrap().unwrap();
+            assert_eq!(found, quarters);
+            assert_eq!(upright.dimensions(), sheet.dimensions());
+            assert!(upright == *sheet);
+            let mut bytes = Cursor::new(Vec::new());
+            photo.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+            let Err(Error::Rejected(issue)) = engine.scan(bytes.get_ref(), today) else {
+                panic!("a sheet without a portrait was accepted")
+            };
+            assert_eq!(issue.code, Reason::Portrait);
+            assert_eq!(issue.fields_read, ["Name", "ID number", "Date of birth"]);
+        }
+        assert!(
+            engine
+                .find_upright(&RgbImage::new(640, 480))
+                .unwrap()
+                .is_none()
+        );
+    }
+
     fn check_corrected_camera_photo(engine: &mut Engine) {
         let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
         let labels = decode(include_bytes!("document/synthetic-labels.png"), true).unwrap();
@@ -434,6 +539,7 @@ mod tests {
                 ..
             }))
         ));
+        check_sideways_photo(&mut engine, &decode(sample, true).unwrap());
         let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
         for (fixture, kind, number, dob) in [
             (
@@ -449,7 +555,18 @@ mod tests {
                 "1980-11-10",
             ),
         ] {
-            let image = decode(fixture, true).unwrap();
+            let mut image = decode(fixture, true).unwrap();
+            if kind == "philsys" {
+                // Every card prints the middle name label. This older sheet has
+                // none, so its other fields alone must not be accepted.
+                let rows = engine.read(&image).unwrap();
+                let issue = document::evaluate(&rows, &rows, today, None).err().unwrap();
+                assert_eq!(issue.code, Reason::Name);
+                assert_eq!(issue.fields_read, ["ID number", "Date of birth"]);
+                let labels = decode(sample, true).unwrap();
+                let middle = image::imageops::crop_imm(&labels, 196, 458, 332, 130);
+                image::imageops::replace(&mut image, &*middle, 610, 680);
+            }
             let normal = engine.read(&image).unwrap();
             let enhanced = engine.read_pass(&image, true).unwrap();
             let id = document::evaluate(&normal, &enhanced, today, None).unwrap();

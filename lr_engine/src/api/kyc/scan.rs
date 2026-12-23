@@ -37,6 +37,9 @@ struct Receipt {
     mode: Mode,
     attempt: Uuid,
     image_hash: [u8; 32],
+    /// Quarter turns that make the ID photo upright.
+    #[serde(default)]
+    turns: u8,
     progress: capture::Progress,
     identity: Identity,
 }
@@ -52,6 +55,9 @@ pub struct Scanned {
     receipt: String,
     identity: Identity,
     expires_at: i64,
+    /// Seconds left. The browser counts down from this, since a phone clock
+    /// can be minutes off.
+    expires_in: i64,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +75,7 @@ pub struct Verified {
     activation_eligible: bool,
     message: String,
     expires_at: i64,
+    expires_in: i64,
 }
 
 // Inference is CPU intensive. Never run it on an async executor or queue
@@ -204,6 +211,18 @@ async fn run<T: Send + 'static>(
     }
 }
 
+/// Why an ID scan was refused, for the server log. Shows which IDs fail and
+/// at which check. Never add a name, number, date, account or attempt here.
+fn refusal(err: &Error) -> (String, &'static str) {
+    match err {
+        Error::Rejected(issue) => (
+            format!("{:?}", issue.code),
+            issue.id_type.unwrap_or("unknown"),
+        ),
+        other => (format!("{other:?}"), "unknown"),
+    }
+}
+
 fn failure(err: Error) -> E {
     match err {
         Error::Configuration => UNAVAILABLE,
@@ -308,16 +327,23 @@ pub async fn scan(
     let attempt = begin(&pool, user, &session, left, now).await?;
     let result = run(&pool, attempt, "scan", worker, move |engine| {
         let (image, _, _) = decode_image(&input.id_image).map_err(|_| INVALID)?;
-        let (identity, paper_ephilid) =
+        let (identity, paper_ephilid, turns) =
             match engine.scan_with_source(&image, Utc::now().date_naive()) {
-                Ok(identity) => identity,
-                Err(Error::Rejected(issue)) => return Ok(Err(issue)),
-                Err(err) => return Err(err.into()),
+                Ok(found) => found,
+                Err(err) => {
+                    let (reason, id_type) = refusal(&err);
+                    tracing::info!(reason, id_type, "ID scan refused");
+                    return match err {
+                        Error::Rejected(issue) => Ok(Err(issue)),
+                        err => Err(err.into()),
+                    };
+                }
             };
         let payload = Receipt {
             mode: runtime.verifier.mode(),
             attempt,
             image_hash: Sha256::digest(&image).into(),
+            turns,
             progress: capture::Progress::start(
                 runtime.verifier.mode(),
                 Utc::now().timestamp_millis(),
@@ -334,6 +360,7 @@ pub async fn scan(
             receipt,
             identity: payload.identity,
             expires_at: now + 300,
+            expires_in: now + 300 - Utc::now().timestamp(),
         }))
     })
     .await;
@@ -405,6 +432,7 @@ pub async fn verify(
         receipt.progress.authorize(mode, &frames)?;
         engine.compare(
             &document,
+            receipt.turns,
             &frames,
             runtime.verifier.mode().challenge(left),
             threshold,
@@ -534,5 +562,25 @@ pub(super) async fn issue_wallet_challenge(
         activation_eligible,
         message,
         expires_at,
+        expires_in: expires_at - now,
     }))
+}
+
+#[test]
+fn refusal_log_has_only_the_reason_and_id_type() {
+    use lr_kyc_engine::{Reason, ScanIssue};
+    let issue = |id_type| {
+        Error::Rejected(ScanIssue {
+            code: Reason::PassportChecks,
+            id_type,
+            message: Reason::PassportChecks.message(),
+            fields_read: vec!["ID number"],
+        })
+    };
+    assert_eq!(
+        refusal(&issue(Some("passport"))),
+        ("PassportChecks".into(), "passport")
+    );
+    assert_eq!(refusal(&issue(None)), ("PassportChecks".into(), "unknown"));
+    assert_eq!(refusal(&Error::Image), ("Image".into(), "unknown"));
 }

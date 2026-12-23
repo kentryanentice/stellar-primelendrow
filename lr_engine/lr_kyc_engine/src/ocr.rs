@@ -148,6 +148,7 @@ fn rectify(photo: &RgbImage, r: &Region, w: usize, h: usize, enhanced: bool) -> 
 // An MRZ row can break into fragments at repeated filler characters.
 // Reconstruct its baseline from the detector, then read the original pixels.
 // Never insert fillers, guess digits, or search for a checksum that passes.
+// The one correction is in document::digit_cells, for cells that hold only digits.
 fn passport_strips(
     regions: &[Region],
     w: usize,
@@ -454,6 +455,9 @@ impl Engine {
                     lines.push(line);
                 }
             }
+        }
+        for line in &mut lines {
+            crate::document::digit_cells(&mut line.text);
         }
         Ok(lines)
     }

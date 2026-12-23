@@ -123,6 +123,9 @@ export function createMovement(pose: Pose, anchor?: Sample) {
         }
         const end = { image: capture(), offset }
         stable.push(end)
+        // The engine refuses a hold where the head is still moving. Stay well
+        // inside its limit (0.16) and wait for a steady one instead.
+        if (anchor) stable = stable.filter(sample => Math.abs(sample.offset - offset) <= 0.12)
         const count = anchor ? 3 : 5
         if (stable.length > count) stable.splice(1, 1)
         if (held && stable.length === count) {

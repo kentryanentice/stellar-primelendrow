@@ -6,8 +6,11 @@ use super::{
 use crate::{Error, Result, ephil::Claims};
 use chrono::NaiveDate;
 
+// The text reader has no Ñ and always sees N, while the QR keeps the Ñ. Treat
+// only these two as the same letter. Everything else must match exactly.
 pub(super) fn same_name(a: &str, b: &str) -> bool {
-    a.split_whitespace().eq(b.split_whitespace())
+    let plain = |s: &str| s.replace("N\u{303}", "N").replace('Ñ', "N");
+    plain(a).split_whitespace().eq(plain(b).split_whitespace())
 }
 
 fn identifiers_match(lines: &[Line], qr: &Claims) -> bool {

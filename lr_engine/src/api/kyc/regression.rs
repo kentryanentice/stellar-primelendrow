@@ -124,8 +124,20 @@ async fn prepared(pool: &PgPool, id: Uuid, hash: &str) -> registry::Job {
 
 // Simulate the output of the evidence checks strictly inside this test DB.
 pub(crate) async fn verified(pool: &PgPool, id: Uuid, doc: &str, person: &str, seed: u8) -> serde_json::Value {
+    verified_with(pool, id, doc, person, seed, 300).await
+}
+
+// The same, with this many seconds left to sign the wallet challenge.
+async fn verified_with(
+    pool: &PgPool,
+    id: Uuid,
+    doc: &str,
+    person: &str,
+    seed: u8,
+    left: i64,
+) -> serde_json::Value {
     let nonce = Uuid::new_v4();
-    let expires = Utc::now().timestamp() + 300;
+    let expires = Utc::now().timestamp() + left;
     sqlx::query(
         "UPDATE kyc_attempts SET state='verified',doc_type='passport',doc_hash=$2,subject_hash=$3,
         wallet_nonce=$4,expires_at=$5,registry_contract=$6,document_index=$7,verifier='signed',face_threshold=0.5,policy_until=$5+86400 WHERE id=$1",
@@ -687,6 +699,213 @@ async fn registry_worker_uses_authenticated_job_and_real_testnet_xdr() {
             .unwrap()
     );
     assert_eq!(require_verified_user(&pool, &h).await.unwrap(), user);
+}
+
+// A new member's registration as /submit stores it, decided at `at`. Each test
+// uses its own registry, so other tests' jobs stay out of its queue.
+async fn queued(pool: &PgPool, registry: &str, name: &str, at: i64) -> (Uuid, HeaderMap, Uuid) {
+    let (user, h) = account(pool).await;
+    let id = Uuid::new_v4();
+    let key = SigningKey::from_bytes(&rand::random());
+    let wallet = stellar_strkey::ed25519::PublicKey(key.verifying_key().to_bytes());
+    let proof = registry::Proof {
+        doc_type: "passport".into(),
+        doc_hash: name.into(),
+        document_index: registry::document_index("passport", name).unwrap(),
+        subject_hash: name.into(),
+        wallet_nonce: Uuid::new_v4(),
+        expires_at: at + 300,
+        policy_until: at + 86400,
+        registry_contract: registry.into(),
+        verifier: "signed".into(),
+        face_threshold: 0.5,
+    };
+    let mut tx = pool.begin().await.unwrap();
+    registry::enqueue(&mut tx, user, id, &format!("{wallet}"), proof, at)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    (user, h, id)
+}
+
+async fn job_state(pool: &PgPool, id: Uuid) -> String {
+    sqlx::query_scalar("SELECT state FROM identity_registry_jobs WHERE attempt_id=$1")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires a fresh, disposable PLR_TEST_DATABASE_URL with all migrations"]
+async fn a_late_signature_still_gives_the_signer_its_full_time() {
+    let pool = PgPool::connect(&std::env::var("PLR_TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    // The end of the verification still limits it.
+    for (seed, name, valid_for, window) in [(61, "late-a", 86400, 300), (62, "late-b", 120, 120)] {
+        let (user, h) = account(&pool).await;
+        let id = attempt(&pool, user, &h).await;
+        let proof = verified_with(&pool, id, name, name, seed, 10).await;
+        let end = Utc::now().timestamp() + valid_for;
+        sqlx::query("UPDATE kyc_attempts SET policy_until=$2 WHERE id=$1")
+            .bind(id)
+            .bind(end)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(finish(&pool, &h, &proof).await, StatusCode::ACCEPTED);
+        let (from, until, expires): (i64, i64, i64) = sqlx::query_as(
+            "SELECT verified_at,valid_until,expires_at FROM identity_registry_jobs WHERE attempt_id=$1",
+        )
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(expires, end);
+        assert_eq!(until, (from + 300).min(end));
+        // Submitting took a moment, so allow for it.
+        assert!((window - 5..=window).contains(&(until - from)), "{until} {from}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs isolated PostgreSQL, Node and the locked Stellar SDK"]
+async fn an_unresolved_registration_does_not_hold_up_other_members() {
+    use registry::{Work, simulated_step, unresolved_step};
+    let pool = PgPool::connect(&std::env::var("PLR_TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let pinned = format!("{}", stellar_strkey::Contract([26; 32]));
+    let now = Utc::now().timestamp();
+    // Signed 20 minutes ago, and no node can tell what became of it.
+    let (stuck, _, old) = queued(&pool, &pinned, "queue-old", now - 1200).await;
+    prepared(&pool, old, &"e1".repeat(32)).await;
+    let register = async |name: &str| {
+        let (user, _, id) = queued(&pool, &pinned, name, Utc::now().timestamp()).await;
+        for state in ["prepared", "confirmed"] {
+            simulated_step(&pool, &pinned).await.unwrap();
+            assert_eq!(job_state(&pool, id).await, state);
+        }
+        assert_eq!(identity(&pool, user).await.1, 1);
+    };
+    register("queue-next").await;
+
+    // It is looked up once, after the others. Then the run ends.
+    assert_eq!(unresolved_step(&pool, &pinned).await.unwrap(), Work::Advanced);
+    assert_eq!(unresolved_step(&pool, &pinned).await.unwrap(), Work::Idle);
+    register("queue-later").await;
+
+    // It is never cleared, and the member can't register twice.
+    let kept: bool = sqlx::query_scalar(
+        "SELECT state='prepared' AND envelope='simulation' FROM identity_registry_jobs WHERE attempt_id=$1",
+    )
+    .bind(old)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(kept);
+    assert!(identity(&pool, stuck).await.3);
+
+    // A transaction that can still land keeps the queue to itself. All of them
+    // share one signing account, so the next one must wait for the outcome.
+    let now = Utc::now().timestamp();
+    let (_, _, live) = queued(&pool, &pinned, "queue-live", now).await;
+    prepared(&pool, live, &"e2".repeat(32)).await;
+    let (_, _, waiting) = queued(&pool, &pinned, "queue-waiting", now).await;
+    assert_eq!(unresolved_step(&pool, &pinned).await.unwrap(), Work::Advanced);
+    assert_eq!(unresolved_step(&pool, &pinned).await.unwrap(), Work::Leased);
+    assert_eq!(job_state(&pool, live).await, "prepared");
+    assert_eq!(job_state(&pool, waiting).await, "queued");
+}
+
+#[tokio::test]
+#[ignore = "needs isolated PostgreSQL, Node and the locked Stellar SDK"]
+async fn registrations_left_behind_are_restarted_or_closed() {
+    let pool = PgPool::connect(&std::env::var("PLR_TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let pinned = format!("{}", stellar_strkey::Contract([27; 32]));
+    let mut listener = sqlx::postgres::PgListener::connect_with(&pool)
+        .await
+        .unwrap();
+    listener.listen("plr_identity_ready").await.unwrap();
+    let launches = std::cell::Cell::new(0);
+    let check = async || {
+        registry::resume(&pool, &pinned, async {
+            launches.set(launches.get() + 1);
+            Ok(())
+        })
+        .await
+        .unwrap();
+        launches.get()
+    };
+    let idle_since = async |id: Uuid, at: i64| {
+        sqlx::query("UPDATE identity_registry_jobs SET retry_at=$2 WHERE attempt_id=$1")
+            .bind(id)
+            .bind(at)
+            .execute(&pool)
+            .await
+            .unwrap();
+    };
+    let now = Utc::now().timestamp();
+
+    // The signer /submit just started, or one still at work, is left alone.
+    let (_, _, fresh) = queued(&pool, &pinned, "left-fresh", now).await;
+    let (_, _, leased) = queued(&pool, &pinned, "left-leased", now - 100).await;
+    idle_since(leased, now + 30).await;
+    assert_eq!(check().await, 0);
+
+    // Its launch never arrived. Start the signer once, while it can still sign.
+    let (_, _, missed) = queued(&pool, &pinned, "left-missed", now - 60).await;
+    assert_eq!(check().await, 1);
+    tokio::time::timeout(std::time::Duration::from_secs(2), listener.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(check().await, 1);
+    idle_since(leased, 0).await;
+    sqlx::query("UPDATE identity_registry_jobs SET state='failed' WHERE attempt_id=$1")
+        .bind(leased)
+        .execute(&pool)
+        .await
+        .unwrap();
+    registry::simulated_step(&pool, &pinned).await.unwrap();
+    assert_eq!(job_state(&pool, missed).await, "prepared");
+    registry::simulated_step(&pool, &pinned).await.unwrap();
+    assert_eq!(job_state(&pool, missed).await, "confirmed");
+
+    // Nobody signed this one in time. The member can verify again right away.
+    let (user, h, unsigned) = queued(&pool, &pinned, "left-unsigned", now - 301).await;
+    let scan = async || {
+        let left = true;
+        begin(&pool, user, &binding(&h).unwrap(), left, Utc::now().timestamp()).await
+    };
+    let shown = async || {
+        let status = super::status::status(axum::Extension(pool.clone()), h.clone()).await;
+        let json = serde_json::to_value(status.unwrap().0).unwrap();
+        (json["registry"]["pending"] == true, json["registry"]["last_failed"] == true)
+    };
+    assert_eq!(shown().await, (true, false));
+    assert_eq!(scan().await.unwrap_err().0, StatusCode::CONFLICT);
+    assert_eq!(check().await, 1);
+    assert_eq!(job_state(&pool, unsigned).await, "failed");
+    assert_eq!(shown().await, (false, true));
+    assert!(scan().await.is_ok());
+
+    // A signed one is never closed here. It is looked up again, less often the
+    // older it gets: two hours after its window, once an hour.
+    let (_, _, signed) = queued(&pool, &pinned, "left-signed", now - 7500).await;
+    prepared(&pool, signed, &"e3".repeat(32)).await;
+    idle_since(signed, now - 1800).await;
+    assert_eq!(check().await, 1);
+    idle_since(signed, now - 3700).await;
+    let refused = registry::resume(&pool, &pinned, async { Err(super::shared::UNAVAILABLE) });
+    assert!(refused.await.is_err());
+    idle_since(signed, now - 3700).await;
+    assert_eq!(check().await, 2);
+    assert_eq!(job_state(&pool, signed).await, "prepared");
+    assert_eq!(job_state(&pool, fresh).await, "queued");
 }
 
 // Totals across every account, so a refusal that wrote anything anywhere shows

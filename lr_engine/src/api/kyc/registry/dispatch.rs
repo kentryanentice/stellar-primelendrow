@@ -2,6 +2,7 @@
 //! overrides are sent to Google. PostgreSQL holds the authenticated work.
 use super::*;
 use reqwest::Client;
+use sqlx::PgPool;
 use std::time::Duration;
 
 const TOKEN: &str =
@@ -123,10 +124,73 @@ pub(crate) async fn launch() -> Result<(), E> {
         tokio::time::timeout(Duration::from_secs(7), start(TOKEN, RUN, &job)).await,
         Ok(Ok(()))
     ) {
-        tracing::warn!("Registry job launch unavailable. Rolling back enrollment.");
+        tracing::warn!("Registry job launch unavailable");
         return Err(UNAVAILABLE);
     }
     Ok(())
+}
+
+/// An accepted launch can still fail, and a signer can stop halfway. Without
+/// this check their work waits until another member submits.
+pub(crate) fn spawn_recovery(pool: PgPool) {
+    let Some(policy) = crate::api::kyc::scan::enrollment_policy() else {
+        return;
+    };
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_secs(60));
+        // An idle Cloud Run instance gets no CPU. Don't make up for lost checks.
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticker.tick().await;
+            // Already logged. The work stays in the queue for the next check.
+            let _ = resume(&pool, &policy.contract, launch()).await;
+        }
+    });
+}
+
+/// Close what can no longer be signed, then start the signer for work nobody
+/// has touched for a minute. Never signs, sends or confirms anything itself.
+pub(crate) async fn resume(
+    pool: &PgPool,
+    pinned: &str,
+    launch: impl Future<Output = Result<(), E>>,
+) -> Result<(), E> {
+    let now = chrono::Utc::now().timestamp();
+    // Nothing is sent before a signed envelope is stored, and only a queued
+    // job can store one. The member can verify again right away.
+    let closed = sqlx::query(
+        "UPDATE public.identity_registry_jobs SET state='failed'
+         WHERE state='queued' AND valid_until<=$1",
+    )
+    .bind(now)
+    .execute(pool)
+    .await
+    .map_err(db)?
+    .rows_affected();
+    if closed > 0 {
+        tracing::warn!(closed, "Registrations were never signed. Check the registry signer.");
+    }
+    // Marking the work in the same statement keeps other API instances from
+    // starting the signer too. The older a transaction, the longer the wait
+    // between lookups, up to an hour.
+    let due = sqlx::query(
+        "UPDATE public.identity_registry_jobs SET retry_at=$2
+         WHERE state IN ('queued','prepared') AND contract_id=$1
+           AND greatest(verified_at,retry_at)<=$2-greatest(50,least(($2-valid_until)/2,3600))",
+    )
+    .bind(pinned)
+    .bind(now)
+    .execute(pool)
+    .await
+    .map_err(db)?
+    .rows_affected();
+    if due == 0 {
+        return Ok(());
+    }
+    tracing::info!(due, "Starting the registry signer for waiting registrations");
+    let mut tx = pool.begin().await.map_err(db)?;
+    handoff(&mut tx, pinned, launch).await?;
+    tx.commit().await.map_err(db)
 }
 
 #[cfg(test)]

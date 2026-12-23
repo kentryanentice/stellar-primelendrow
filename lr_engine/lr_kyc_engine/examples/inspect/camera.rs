@@ -39,7 +39,7 @@ fn upright(bytes: &[u8]) -> image::ImageResult<RgbImage> {
 pub(super) fn check(
     engine: &mut Engine,
     bytes: &[u8],
-    reference: (Identity, bool),
+    reference: (Identity, bool, u8),
     today: NaiveDate,
 ) -> bool {
     let Ok(photo) = upright(bytes) else {

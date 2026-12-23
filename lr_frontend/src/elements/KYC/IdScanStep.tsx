@@ -21,7 +21,10 @@ export default function IdScanStep({ scan, scanIssue, idImageUrl, busy, resetId 
                     <p className='kyc-detected-type'><IdCard />{scan.paper_ephilid ? 'Printed ePhilID' : ID_TYPE_LABELS[id.id_type]}</p>
                     <dl className='kyc-fields'>
                         {[
-                            ['Given names', id.first_name], ['Middle name', id.middle_name], ['Last name', id.last_name],
+                            ['Given names', id.first_name],
+                            // Only the National ID prints a middle name. Show a blank one, so the holder can check it.
+                            ['Middle name', id.middle_name || (id.id_type === 'philsys' ? 'None on this ID' : '')],
+                            ['Last name', id.last_name],
                             ['ID number', id.id_number], [scan.paper_ephilid ? 'Birth date (QR)' : 'Date of birth', id.dob],
                             ['Expiry date', id.expiry],
                         ].map(([label, value]) => value && (

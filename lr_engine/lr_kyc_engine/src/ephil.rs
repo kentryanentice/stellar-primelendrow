@@ -3,7 +3,7 @@
 use crate::Reason;
 use ed25519_dalek::{Signature, VerifyingKey};
 use image::{
-    RgbImage,
+    GrayImage, RgbImage,
     imageops::{FilterType, grayscale, resize},
 };
 use minicbor::Decoder;
@@ -44,29 +44,77 @@ fn payload(photo: &RgbImage) -> Result<Option<Vec<u8>>, Reason> {
     } else {
         grayscale(photo)
     };
-    let mut decoder = quircs::Quirc::default();
-    let mut candidate = None;
+    let mut codes = Codes::default();
+    codes.look(&gray)?;
     // A pale print under laminate can hide the finder patterns.
-    for threshold in [None, Some(180)] {
-        if let Some(level) = threshold {
-            for p in gray.pixels_mut() {
-                p[0] = if p[0] < level { 0 } else { 255 };
-            }
-        }
+    for p in gray.pixels_mut() {
+        p[0] = if p[0] < 180 { 0 } else { 255 };
+    }
+    codes.look(&gray)?;
+    if codes.payload.is_none() {
+        // This code is about 97 squares wide, so at 1800 pixels a square can
+        // be too small to tell apart. Look twice more at larger sizes.
+        let gray = grayscale(photo);
+        let at = |side: u32| {
+            let (w, h) = (photo.width() * side / long, photo.height() * side / long);
+            resize(&gray, w.max(1), h.max(1), FilterType::CatmullRom)
+        };
+        codes.look(&at(4000))?;
+        codes.look(&even_light(at(3000)))?;
+    }
+    Ok(codes.payload)
+}
+
+#[derive(Default)]
+struct Codes {
+    decoder: quircs::Quirc,
+    payload: Option<Vec<u8>>,
+}
+
+impl Codes {
+    // Every look must agree on one code. Two different codes stop the scan.
+    fn look(&mut self, gray: &GrayImage) -> Result<(), Reason> {
         let mut detected = false;
-        for grid in decoder
-            .identify(gray.width() as usize, gray.height() as usize, &gray)
+        for grid in self
+            .decoder
+            .identify(gray.width() as usize, gray.height() as usize, gray)
             .flatten()
         {
             let Ok(data) = grid.decode() else { continue };
-            if detected || candidate.as_ref().is_some_and(|prev| prev != &data.payload) {
+            if detected
+                || self
+                    .payload
+                    .as_ref()
+                    .is_some_and(|prev| prev != &data.payload)
+            {
                 return Err(Reason::Multiple);
             }
             detected = true;
-            candidate = Some(data.payload);
+            self.payload = Some(data.payload);
         }
+        Ok(())
     }
-    Ok(candidate)
+}
+
+// Black or white against the average brightness around each pixel, so that a
+// shadow across the code does not turn half of it black.
+fn even_light(mut gray: GrayImage) -> GrayImage {
+    let (w, h) = gray.dimensions();
+    let coarse = resize(
+        &gray,
+        (w / 60).max(1),
+        (h / 60).max(1),
+        FilterType::Triangle,
+    );
+    let around = resize(&coarse, w, h, FilterType::Triangle);
+    for (p, light) in gray.pixels_mut().zip(around.pixels()) {
+        p[0] = if p[0].saturating_add(4) < light[0] {
+            0
+        } else {
+            255
+        };
+    }
+    gray
 }
 
 // Parse only the observed, length-delimited PH1 COSE_Sign1 profile. Bound

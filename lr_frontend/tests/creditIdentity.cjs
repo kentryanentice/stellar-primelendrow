@@ -64,10 +64,12 @@ async function checkStorage(page) {
 // Enrollment from the scan to the signature. 'signed' mode takes a capture
 // file, so no camera is needed. The simulated engine spends an attempt in the
 // same cases as the real one (see lr_engine/src/api/kyc/submit.rs).
-async function checkEnrollment(browser) {
+// `minutes` is how far off the phone's clock is. The engine then also says how
+// many seconds are left. With the right clock it doesn't, like an older engine.
+async function checkEnrollment(browser, minutes = 0) {
     const errors = []
     const engine = {}
-    const soon = () => Math.floor(Date.now() / 1000) + 600
+    const soon = () => ({ expires_at: Math.floor(Date.now() / 1000) + 600, ...(minutes ? { expires_in: 600 } : {}) })
     const page = await openPage(browser, errors, (key, { route, request, ok }) => {
         const refuse = (status, body) => route.fulfill({ status, body, contentType: 'text/plain' })
         const body = request.method() === 'POST' ? request.postDataJSON() : null
@@ -84,13 +86,13 @@ async function checkEnrollment(browser) {
         }
         if (key === '/kyc/scan') {
             return ok({ paper_ephilid: false, verification_mode: 'signed', attempt: crypto.randomUUID(), receipt: 'scan',
-                turn: 'left', prompt: null, expires_at: soon(), identity: { id_type: 'passport', first_name: 'Test',
+                turn: 'left', prompt: null, ...soon(), identity: { id_type: 'passport', first_name: 'Test',
                     middle_name: '', last_name: 'Member', id_number: marker, dob: '1990-01-01' } })
         }
         if (key === '/kyc/verify') {
             const message = 'PrimeLendRow identity verification\nAttempt: ' + body.attempt
             engine.verified.set(body.attempt, message)
-            return ok({ message, expires_at: soon(), activation_eligible: true })
+            return ok({ message, ...soon(), activation_eligible: true })
         }
         if (key === '/kyc/submit') {
             const { fault } = engine
@@ -113,6 +115,10 @@ async function checkEnrollment(browser) {
         }
         return ok({})
     })
+    await page.addInitScript(offset => {
+        const now = Date.now
+        Date.now = () => now() + offset
+    }, minutes * 60_000)
     const wallet = await simulateWallet(page)
     const button = name => page.getByRole('button', { name, exact: true })
     const heading = name => page.getByRole('heading', { name, exact: true })
@@ -126,6 +132,11 @@ async function checkEnrollment(browser) {
         engine.registry = { ...engine.registry, pending: false, current: true, revision: 1, member_hash: publicHash,
             contract_id: registryContract, tx_hash: 'c'.repeat(64), expires_at: 1900000000 }
     }
+    // Ten minutes from the last reply, whatever the phone's clock says.
+    const fullTime = async () => {
+        const [left, seconds] = (await page.getByRole('timer').textContent()).split(/\D/).map(Number)
+        assert.ok(left * 60 + seconds > 570 && left * 60 + seconds <= 600, `${left}:${seconds} left`)
+    }
     // A new member, up to the wallet step. One scan and one check get there.
     const verified = async () => {
         Object.assign(engine, { calls: [], verified: new Map(), registry: null, jobs: 0, taken: null, fault: null, offline: false })
@@ -134,6 +145,8 @@ async function checkEnrollment(browser) {
         await page.goto(origin + '/verification', { waitUntil: 'domcontentloaded' })
         await page.locator('input[type=file]').setInputFiles({ name: 'id.png', mimeType: 'image/png', buffer: image })
         await button('Continue').click()
+        await button('Looks right').waitFor()
+        await fullTime()
         await button('Looks right').click()
         const capture = { attempt: await page.locator('.kyc-camera code').textContent(),
             captures: ['front', 'turn', 'return'], attestation: { payload: 'capture', signature: 'capture' } }
@@ -142,6 +155,7 @@ async function checkEnrollment(browser) {
         await button('Verify').click()
         await button('Continue').click()
         await connect.waitFor()
+        await fullTime()
     }
 
     // W7-01: closing the chooser or the signing prompt submits nothing. The
@@ -185,6 +199,12 @@ async function checkEnrollment(browser) {
     await sign.click()
     await pending.waitFor()
     assert.deepEqual([count('/kyc/submit'), engine.jobs], [1, 1])
+
+    // Nobody signed that registration in time, so the engine closed it. The
+    // member is told and can start over on the same page.
+    engine.registry = { ...engine.registry, pending: false, last_failed: true }
+    await toast('Registration was not confirmed. Please verify again.')
+    await heading('Upload your ID').waitFor()
 
     // W7-04: the connection drops, so the status can't be read either. Signing
     // again finds the registration, pending or already confirmed, instead of
@@ -246,7 +266,97 @@ async function checkEnrollment(browser) {
     assert.deepEqual([count('/kyc/submit'), engine.jobs], [0, 0])
 
     assert.deepEqual(errors, [])
-    console.log('Passed enrollment signature cancellation, refused address, lost reply and expiry checks')
+    console.log('Passed enrollment signature cancellation, refused address, lost reply and expiry checks'
+        + (minutes ? ` with the phone clock ${Math.abs(minutes)} minutes ${minutes > 0 ? 'fast' : 'slow'}` : ''))
+    await page.close()
+}
+
+// A photo over the server's limits is sent as an upright JPEG that fits. One
+// within them is sent as it is, and so is every photo in signed mode, where
+// the capture app hashes the same file.
+async function checkPhotoSizes(browser) {
+    const errors = []
+    let mode = 'service', sent = null
+    const page = await openPage(browser, errors, (key, { request, ok }) => {
+        if (key === '/auth/session') {
+            return ok({ id: 'test', username: 'fixture', email: 'test@example.invalid', role: 'Pending', created_at: 1800000000 })
+        }
+        if (key === '/kyc/status') return ok({ verification_mode: mode, enrollment_available: true, status: 'none', registry: null })
+        if (key === '/kyc/scan') {
+            sent = request.postDataJSON().id_image
+            return ok({ paper_ephilid: false, verification_mode: mode, attempt: crypto.randomUUID(), receipt: 'scan',
+                ...(mode === 'signed' ? { turn: 'left', prompt: null } : { prompt: 'front' }),
+                expires_at: Math.floor(Date.now() / 1000) + 300, expires_in: 300, identity: { id_type: 'philsys',
+                    first_name: 'Test', middle_name: '', last_name: 'Member', id_number: '0000', dob: '1990-01-01' } })
+        }
+        return ok({})
+    })
+    const open = async () => {
+        await page.goto(origin + '/verification', { waitUntil: 'domcontentloaded' })
+        await page.locator('.kyc-browse').waitFor()
+        sent = null
+    }
+    const choose = (buffer, mimeType = 'image/jpeg') =>
+        page.locator('input[type=file]').setInputFiles({ name: 'id', mimeType, buffer })
+    const scan = async buffer => {
+        await open()
+        await page.getByText('fill the photo with only the half').waitFor()
+        await choose(buffer)
+        await page.getByText('Ready to scan').waitFor()
+        await page.getByRole('button', { name: 'Continue', exact: true }).click()
+        // A National ID without a middle name says so.
+        await page.getByText('None on this ID', { exact: true }).waitFor()
+        return Buffer.from(sent.split('base64,')[1], 'base64')
+    }
+    // Red, with blue in the top left quarter.
+    const photo = async (width, height) => Buffer.from(await page.evaluate(([w, h]) => {
+        const canvas = Object.assign(document.createElement('canvas'), { width: w, height: h })
+        const ctx = canvas.getContext('2d')
+        ctx.fillStyle = '#f00'
+        ctx.fillRect(0, 0, w, h)
+        ctx.fillStyle = '#00f'
+        ctx.fillRect(0, 0, w / 2, h / 2)
+        return canvas.toDataURL('image/jpeg').split(',')[1]
+    }, [width, height]), 'base64')
+    // Width, height, and which top corner is blue.
+    const look = () => page.evaluate(async src => {
+        const img = Object.assign(new Image(), { src })
+        await img.decode()
+        const { naturalWidth: w, naturalHeight: h } = img
+        const canvas = Object.assign(document.createElement('canvas'), { width: w, height: h })
+        const ctx = canvas.getContext('2d')
+        ctx.drawImage(img, 0, 0)
+        const blue = x => ctx.getImageData(x, h / 4, 1, 1).data[2] > 200
+        return [w, h, blue(w / 4) ? 'left' : blue(w * 3 / 4) ? 'right' : 'none']
+    }, sent)
+
+    await open()
+    const small = await photo(1200, 900)
+    const large = await photo(5000, 4000)
+    // The same large photo from a phone held sideways (EXIF orientation 6).
+    const turned = Buffer.concat([large.subarray(0, 2),
+        Buffer.from('ffe1002245786966000049492a000800000001001201030001000000060000000000' + '0000', 'hex'), large.subarray(2)])
+    const heavy = Buffer.concat([small, Buffer.alloc(9 << 20)])
+
+    assert.ok((await scan(small)).equals(small))
+    for (const [file, expected] of [[large, [4000, 3200, 'left']], [turned, [3200, 4000, 'right']], [heavy, [1200, 900, 'left']]]) {
+        const copy = await scan(file)
+        assert.ok(sent.startsWith('data:image/jpeg;') && copy.length <= 8 << 20 && !copy.equals(file))
+        assert.deepEqual(await look(), expected)
+    }
+    await open()
+    await choose(Buffer.alloc(9 << 20, 1), 'image/png')
+    await page.getByText('Unable to read this image.').first().waitFor()
+    assert.equal(await page.getByText('Ready to scan').count(), 0)
+
+    mode = 'signed'
+    assert.ok((await scan(turned)).equals(turned))
+    await open()
+    await choose(heavy)
+    await page.getByText('Choose a JPEG, PNG or WebP up to 8 MB.').first().waitFor()
+    assert.equal(sent, null)
+    assert.deepEqual(errors, [])
+    console.log('Passed large, turned, damaged and unchanged ID photo checks')
     await page.close()
 }
 
@@ -329,7 +439,8 @@ async function run() {
         await page.getByText(/Testnet only.*without contacting the issuer/).waitFor({ state: 'visible' })
         assert.deepEqual(errors, [])
         console.log('Passed abandonment, rejection, simulated confirmation, session refresh, renewal, and browser storage checks')
-        await checkEnrollment(browser)
+        await checkPhotoSizes(browser)
+        await Promise.all([0, 6, -6].map(minutes => checkEnrollment(browser, minutes)))
     } finally {
         await browser.close()
     }
