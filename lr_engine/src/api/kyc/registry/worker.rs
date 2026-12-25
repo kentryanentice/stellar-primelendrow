@@ -96,7 +96,8 @@ async fn invoke(job: &Job, decision: &Decision, mut process: Command) -> Result<
     serde_json::from_slice(&output.stdout).map_err(|_| UNAVAILABLE)
 }
 
-enum Work {
+#[derive(Debug, PartialEq)]
+pub(crate) enum Work {
     Idle,
     Leased,
     Advanced,
@@ -116,14 +117,21 @@ async fn step(pool: &PgPool, pinned: &str, process: Command) -> Result<Work, E> 
         .await
         .map_err(db)?;
     let now = Utc::now().timestamp();
+    // A signed transaction can't reach the ledger after its window. Allow a
+    // slow RPC node one more minute. From then on it is only looked up, after
+    // all other work, and never holds the queue while it waits.
+    let closed = now - 60;
     let job: Option<Job> = sqlx::query_as(
         "SELECT * FROM public.identity_registry_jobs
          WHERE state IN ('queued','prepared') AND contract_id=$1
-         ORDER BY (state='prepared') DESC,(retry_at>$2) DESC,verified_at,attempt_id
+           AND NOT (state='prepared' AND valid_until<$3 AND retry_at>$2)
+         ORDER BY (state='prepared' AND valid_until<$3),
+           (state='prepared') DESC,(retry_at>$2) DESC,verified_at,attempt_id
          LIMIT 1 FOR UPDATE",
     )
     .bind(pinned)
     .bind(now)
+    .bind(closed)
     .fetch_optional(&mut *tx)
     .await
     .map_err(db)?;
@@ -183,7 +191,8 @@ async fn step(pool: &PgPool, pinned: &str, process: Command) -> Result<Work, E> 
                  AND tx_hash IS NOT DISTINCT FROM $4 AND receipt_mac=$5",
             )
             .bind(job.attempt_id)
-            .bind(now + 3)
+            // Longer than one step can take, so a run looks it up only once.
+            .bind(now + if job.valid_until < closed { 60 } else { 3 })
             .bind(failed)
             .bind(job.tx_hash)
             .bind(job.receipt_mac)
@@ -340,4 +349,14 @@ pub(crate) async fn simulated_step(pool: &PgPool, pinned: &str) -> Result<(), E>
         .env_clear()
         .env("PATH", env::var_os("PATH").unwrap_or_default());
     step(pool, pinned, process).await.map(|_| ())
+}
+
+// One step against a node that can't tell what became of the transaction.
+#[cfg(test)]
+pub(crate) async fn unresolved_step(pool: &PgPool, pinned: &str) -> Result<Work, E> {
+    let mut process = Command::new("sh");
+    process
+        .arg("-c")
+        .arg(r#"cat >/dev/null; printf '{"state":"pending"}'"#);
+    step(pool, pinned, process).await
 }

@@ -74,6 +74,23 @@ test('each prompt needs fresh motion, a stable hold and the last server-accepted
     }
 })
 
+test('a head that is still turning is not sent until it holds steady', () => {
+    for (const [pose, side] of [['left', 1], ['right', -1]]) {
+        const step = createMovement(pose, { image: 'anchor', offset: 0 })
+        let time = 0
+        const feed = offset => {
+            time += 0.2
+            return step(time, [{ ...portrait, noseX: 320 + 100 * offset * side }], () => `${offset} at ${time}`)
+        }
+        assert.ok(feed(0.16).guidance)
+        // Far enough and held long enough, but the last three are 0.18 apart.
+        // The engine allows 0.16.
+        for (const offset of [0.28, 0.37, 0.46]) assert.equal(feed(offset).guidance?.holding, true)
+        const { frames } = feed(0.47)
+        assert.deepEqual(frames.slice(1).map(Number.parseFloat), [0.16, 0.37, 0.46, 0.47])
+    }
+})
+
 test('a snap between stills, repeated frames and lost tracking cannot finish', () => {
     const step = createMovement('left', { image: 'anchor', offset: 0 })
     for (let i = 0; i < 5; i++) assert.ok(step(i/10, [poses.left], () => 'no motion').guidance)

@@ -3,10 +3,13 @@
 //! digests, revision and timestamps go into the Soroban invocation.
 mod dispatch;
 mod worker;
+#[cfg(test)]
+pub(super) use dispatch::resume;
+pub(crate) use dispatch::spawn_recovery;
 pub(super) use dispatch::{handoff, launch};
 pub(crate) use worker::run;
 #[cfg(test)]
-pub(super) use worker::{Job, confirm, simulated_step};
+pub(super) use worker::{Job, Work, confirm, simulated_step, unresolved_step};
 
 use super::{
     evidence::Mode,
@@ -277,6 +280,9 @@ pub(super) async fn enqueue(
     if inserted.rows_affected() != 1 {
         return Err(EXPIRED);
     }
+    // Five minutes from the wallet signature, the most the registry accepts.
+    // Signing late in the challenge must not leave the signer only seconds.
+    let valid_until = (now + 300).min(proof.policy_until);
     let decision = Decision {
         policy: 1,
         verifier: proof.verifier,
@@ -296,7 +302,7 @@ pub(super) async fn enqueue(
             session_hash: session_hash(attempt),
             expected_revision: revision,
             verified_at: now,
-            valid_until: proof.expires_at,
+            valid_until,
             expires_at: proof.policy_until,
         },
     };
@@ -306,7 +312,7 @@ pub(super) async fn enqueue(
         (attempt_id,member_hash,contract_id,expected_revision,verified_at,valid_until,expires_at,receipt,receipt_mac)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
         .bind(attempt).bind(hash).bind(&decision.invocation.contract).bind(revision).bind(now)
-        .bind(proof.expires_at).bind(proof.policy_until).bind(receipt).bind(tag)
+        .bind(valid_until).bind(proof.policy_until).bind(receipt).bind(tag)
         .execute(&mut **tx).await.map_err(db)?;
     sqlx::query("INSERT INTO public.kyc_audit_log(submission_id,user_id,action) VALUES($1,$2,'registry_queued')")
         .bind(submission).bind(user).execute(&mut **tx).await.map_err(db)?;

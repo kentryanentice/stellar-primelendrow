@@ -8,7 +8,7 @@ interface Props {
 
 const PUBLIC_ROUTES = ['/', '/auth']
 /** Open to everyone, signed in or not, with no redirect either way. */
-const OPEN_ROUTES = ['/records']
+const OPEN_ROUTES = ['/records', '/identity']
 const ADMIN_ROUTES = ['/dashboard', '/admin', '/settings', '/lending', '/borrow', '/pay']
 const USER_ROUTES = ['/dashboard', '/settings', '/verification', '/lending', '/borrow', '/pay']
 

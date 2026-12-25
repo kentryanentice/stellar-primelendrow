@@ -100,6 +100,13 @@ fn kind(lines: &[Line]) -> Result<&'static str, Reason> {
     }
 }
 
+/// Neither pass shows which ID this is. The photo may be sideways.
+pub(super) fn unrecognized(first: &[Line], second: &[Line]) -> bool {
+    [first, second]
+        .iter()
+        .all(|lines| kind(lines) == Err(Reason::Unrecognized) && !lines.iter().any(specimen))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Field {
     Last,
@@ -123,7 +130,26 @@ fn field_label(s: &str, field: Field) -> bool {
     }
 }
 
+fn any_label(line: &Line) -> bool {
+    let text = compact(&line.text);
+    [
+        Field::Last,
+        Field::Given,
+        Field::Middle,
+        Field::Birth,
+        Field::Number,
+        Field::Expiry,
+    ]
+    .into_iter()
+    .any(|f| field_label(&text, f))
+}
+
 fn below(lines: &[Line], field: Field) -> Result<Option<&Line>, Reason> {
+    Ok(nearest(lines, field)?.filter(|l| l.confidence >= FIELD_MIN && !any_label(l)))
+}
+
+// The closest line under a label, whatever it says and however faint it is.
+fn nearest(lines: &[Line], field: Field) -> Result<Option<&Line>, Reason> {
     let mut anchors = lines
         .iter()
         .filter(|l| field_label(&compact(&l.text), field));
@@ -148,24 +174,27 @@ fn below(lines: &[Line], field: Field) -> Result<Option<&Line>, Reason> {
     {
         return Err(Reason::Conflict);
     }
-    if best.confidence < FIELD_MIN {
-        return Ok(None);
-    }
-    let text = compact(&best.text);
-    if [
-        Field::Last,
-        Field::Given,
-        Field::Middle,
-        Field::Birth,
-        Field::Number,
-        Field::Expiry,
-    ]
-    .into_iter()
-    .any(|f| field_label(&text, f))
-    {
-        return Ok(None);
-    }
     Ok(Some(best))
+}
+
+// National IDs print this label even for a holder without a middle name. The
+// name is blank only if a pass shows the label with nothing under it, and no
+// pass shows faint text there. Otherwise the reader may have missed the name.
+fn no_middle_name(first: &[Line], second: &[Line]) -> bool {
+    let mut blank = false;
+    for lines in [first, second] {
+        if !lines
+            .iter()
+            .any(|l| field_label(&compact(&l.text), Field::Middle))
+        {
+            continue;
+        }
+        match nearest(lines, Field::Middle) {
+            Ok(under) if under.is_none_or(any_label) => blank = true,
+            _ => return false,
+        }
+    }
+    blank
 }
 
 fn date(s: &str) -> Option<String> {
@@ -173,6 +202,10 @@ fn date(s: &str) -> Option<String> {
         .chars()
         .filter(|c| !c.is_whitespace() && *c != ',')
         .collect();
+    // Cards print a two-digit month and day. A shorter one lost a digit.
+    if s.contains(['/', '-']) && s.len() != 10 {
+        return None;
+    }
     [
         "%Y/%m/%d", "%Y-%m-%d", "%B%d%Y", "%b%d%Y", "%d%B%Y", "%d%b%Y",
     ]
@@ -484,6 +517,11 @@ pub(super) fn evaluate(
                 return Err(Reason::Conflict);
             }
             fields.check_paper(qr?)?;
+        } else if id_type == PCN
+            && fields.name.as_ref().is_some_and(|name| name.2.is_empty())
+            && !no_middle_name(first, second)
+        {
+            fields.name = None;
         }
         if id_type == PASSPORT && fields.number.is_none() {
             return Err(Reason::PassportLines);
@@ -547,6 +585,31 @@ fn mrz_row(l: &Line) -> bool {
         && l.text
             .bytes()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'<')
+}
+
+/// The reader often takes a zero beside a letter for the letter O. In the lower
+/// row, ICAO Doc 9303 part 4 allows only digits in the dates and check digits,
+/// and a Philippine series such as `P1234567A` has seven digits in the middle.
+/// Read an O there as zero. Every check digit must still match afterwards.
+pub(super) fn digit_cells(row: &mut String) {
+    let b = row.as_bytes();
+    if b.len() != 44
+        || !row.is_ascii()
+        || row.starts_with("P<PHL")
+        || row.starts_with("PPPHL")
+        || &b[10..13] != b"PHL"
+    {
+        return;
+    }
+    let series = b[0] == b'P' && b[8].is_ascii_uppercase();
+    *row = row
+        .char_indices()
+        .map(|(i, c)| match i {
+            9 | 13..=19 | 21..=27 | 42 | 43 if c == 'O' => '0',
+            1..=7 if c == 'O' && series => '0',
+            _ => c,
+        })
+        .collect();
 }
 
 fn passport(lines: &[Line], today: NaiveDate) -> Result<Fields, Reason> {

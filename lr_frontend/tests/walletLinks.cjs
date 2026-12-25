@@ -34,6 +34,10 @@ async function openSettings(browser, width, linked) {
         challenges: new Map(),
         requests: [],
         dropNextConnect: false,
+        // The public page: who is looking, what was asked, and a lookup that fails.
+        signedOut: false,
+        lookups: [],
+        lookupDown: false,
     }
     const sent = key => engine.requests.filter(r => r.key === key)
     const onlyLink = row => !engine.wallets.some(w => w !== row && w.status === 'active')
@@ -51,6 +55,14 @@ async function openSettings(browser, width, linked) {
         const refuse = (status, body) => route.fulfill({ status, body, contentType: 'text/plain' })
         const body = req.method() === 'POST' ? req.postDataJSON() : null
         if (key.startsWith('/wallets/')) engine.requests.push({ key, body })
+        const lookup = key.match(/^\/public\/credit-identities\/([^/]+)\/wallets$/)
+        if (lookup) {
+            engine.lookups.push(lookup[1])
+            if (engine.lookupDown) return refuse(500, 'Unable to load public wallets')
+            return ok({ member_hash: lookup[1], registry: registryContract, addresses: lookup[1] === memberHash
+                ? engine.wallets.filter(w => w.status === 'active' && w.public).map(w => w.address) : [] })
+        }
+        if (engine.signedOut) return refuse(401, 'Not authenticated')
         if (key === '/auth/session') {
             return ok({ id: 'test', username: 'fixture', email: 'test@example.invalid', role: 'User', created_at: 1800000000 })
         }
@@ -362,14 +374,88 @@ async function manyWallets(browser, width) {
     await finish()
 }
 
+// Task 5: the public page of a credit identity. It opens signed out, lists only
+// the wallets the member made public, and follows a change of mind.
+async function publicIdentity(browser, width) {
+    const { page, engine, activeRow, toast, idle, finish } = await openSettings(browser, width, 'ABC')
+    // C was public once, and has since been removed.
+    Object.assign(engine.wallets[2], { status: 'disconnected', public: true })
+
+    // Settings links to the page, inside its card.
+    const card = page.locator('.settings-card-identity')
+    const link = card.getByRole('link', { name: 'View the public page for this credit identity' })
+    const target = await link.getAttribute('href')
+    assert.equal(target, '/identity/' + memberHash)
+    await page.evaluate(() => document.fonts.ready)
+    assert.deepEqual(await card.evaluate(el => {
+        const edge = el.getBoundingClientRect()
+        return [...el.querySelectorAll('.settings-identity-links a')].filter(a => {
+            const box = a.getBoundingClientRect()
+            return box.right > edge.right || box.bottom > edge.bottom || a.scrollWidth > a.clientWidth
+        }).map(a => a.textContent)
+    }), [])
+    await activeRow('A').getByRole('button', { name: 'Make public' }).click()
+    await toast('Listed publicly')
+    await idle()
+
+    const open = async reference => {
+        await page.goto(origin + '/identity/' + reference, { waitUntil: 'domcontentloaded' })
+        await page.getByRole('heading', { name: 'Credit identity', exact: true }).waitFor()
+    }
+    const rows = page.locator('a.records-wallet')
+    const fits = async () => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0)
+
+    // A visitor with no account sees A in full, linked to Testnet, and neither
+    // the private B nor the removed C.
+    engine.signedOut = true
+    await open(memberHash)
+    await rows.first().waitFor()
+    assert.equal(new URL(page.url()).pathname, target)
+    assert.deepEqual(await rows.evaluateAll(all => all.map(a => [a.innerText.trim(), a.href])),
+        [[address('A'), 'https://stellar.expert/explorer/testnet/account/' + address('A')]])
+    await page.getByText(memberHash, { exact: true }).waitFor()
+    assert.equal(await page.getByRole('link', { name: 'Identity contract on Stellar Testnet' }).getAttribute('href'),
+        'https://stellar.expert/explorer/testnet/contract/' + registryContract)
+    const text = await page.locator('main').innerText()
+    for (const hidden of [address('B'), address('C'), 'fixture', 'test@example.invalid']) assert.ok(!text.includes(hidden))
+    assert.equal(await page.locator('meta[name=robots]').getAttribute('content'), 'noindex, nofollow')
+    await fits()
+
+    // Made private again, the address is gone the next time the page is opened.
+    // An identity nobody has heard of reads exactly the same.
+    engine.wallets[0].public = false
+    const empty = 'No public wallets are listed for this reference. Members can keep their wallets private.'
+    for (const reference of [memberHash, 'd'.repeat(64)]) {
+        await open(reference)
+        await page.getByText(empty, { exact: true }).waitFor()
+        assert.equal(await rows.count(), 0)
+    }
+    await fits()
+
+    // A broken link is explained without asking the engine about it.
+    const asked = engine.lookups.length
+    for (const reference of [memberHash.slice(1), memberHash.toUpperCase(), 'z'.repeat(64)]) {
+        await open(reference)
+        await page.getByText('That isn’t a valid member reference. Check that you have the whole link.', { exact: true }).waitFor()
+    }
+    assert.equal(engine.lookups.length, asked)
+
+    // A failed lookup says so, rather than "no public wallets".
+    engine.lookupDown = true
+    await open(memberHash)
+    await page.getByText('Couldn’t load the public wallets. Please try again later.', { exact: true }).waitFor()
+    assert.equal(await page.getByText(empty, { exact: true }).count(), 0)
+    await finish()
+}
+
 ;(async () => {
     const browser = await chromium.launch({ headless: true, args: ['--disable-background-networking'] })
     try {
         // Phone, tablet and desktop: the card has a different width in each.
         for (const width of [390, 820, 1440]) {
             // Each has its own page, wallet and engine, so they can run together.
-            await Promise.all([signedChanges, replaceOnlyWallet, manyWallets].map(check => check(browser, width)))
-            console.log('Passed signed, replaced and many Settings wallets at', width, 'px')
+            await Promise.all([signedChanges, replaceOnlyWallet, manyWallets, publicIdentity].map(check => check(browser, width)))
+            console.log('Passed signed, replaced and many Settings wallets, and the public page, at', width, 'px')
         }
     } finally {
         await browser.close()

@@ -227,6 +227,9 @@ async fn main() {
     // Credits proceeds that loans disbursed before 050 never paid out to the
     // borrowers' pool balances. First pass now; hourly after as a backstop.
     api::lending::spawn_legacy_proceeds(db_pool.clone());
+    // Starts the signer again for registrations it left behind, and closes the
+    // ones it never signed, so no member waits for the next submission.
+    api::kyc::registry::spawn_recovery(db_pool.clone());
 
     let tunnel_cipher = payload_cipher.clone();
     let api = api_routes::routes(mail_rate_limiter, kyc_rate_limiter)

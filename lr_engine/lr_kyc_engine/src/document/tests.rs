@@ -72,6 +72,8 @@ fn correction_requires_agreement_with_readable_original_fields() {
         "EXAMPLE",
         "GIVEN NAMES",
         "TEST",
+        "MIDDLE NAME",
+        "SAMPLE",
         "DATE OF BIRTH",
         "MARCH 10, 1990",
     ]);
@@ -159,6 +161,49 @@ fn license_requires_valid_number_and_unexpired_date() {
 }
 
 #[test]
+fn a_date_that_lost_a_digit_is_refused() {
+    let read = |birth: &str, expiry: &str| {
+        let rows = lines(&[
+            "DRIVER'S LICENSE",
+            "LAST NAME, FIRST NAME, MIDDLE NAME",
+            "EXAMPLE, TEST A",
+            "DATE OF BIRTH",
+            birth,
+            "LICENSE NO.",
+            "N01-23-456789",
+            "EXPIRATION DATE",
+            expiry,
+        ]);
+        evaluate(&rows, &[], today(), None)
+    };
+    for (birth, expiry) in [
+        ("1990/12/31", "2030/05/14"),
+        ("1990-12-31", "2030-05-14"),
+        ("1990 / 12 / 31", "2030/ 05/14"),
+    ] {
+        let id = read(birth, expiry).unwrap();
+        assert_eq!(id.dob, "1990-12-31");
+        assert_eq!(id.expiry.as_deref(), Some("2030-05-14"));
+    }
+    // May 14 read as May 4 or May 1, and December as January.
+    for expiry in [
+        "2030/05/4",
+        "2030/05/1",
+        "2030-05-4",
+        "2030/1/14",
+        "203/05/14",
+    ] {
+        assert_eq!(reason(read("1990/12/31", expiry)), Reason::ExpiryDate);
+    }
+    for birth in ["1990/12/3", "1990/1/31", "1990-12-1"] {
+        assert_eq!(reason(read(birth, "2030/05/14")), Reason::BirthDate);
+    }
+    // Dates with the month spelled out are read as before.
+    assert_eq!(date("MARCH 10, 1990").as_deref(), Some("1990-03-10"));
+    assert_eq!(date("10 MAR 1990").as_deref(), Some("1990-03-10"));
+}
+
+#[test]
 fn passport_checks_every_digit_and_rejects_expiry() {
     let mut rows = lines(&[
         "P<PHLEXAMPLE<<TEST<<<<<<<<<<<<<<<<<<<<<<<<<<",
@@ -177,6 +222,111 @@ fn passport_checks_every_digit_and_rejects_expiry() {
     }
     rows[1].text = "SHORT".into();
     assert!(parse(&rows, today()).is_none());
+}
+
+#[test]
+fn passport_zeros_read_as_letters_are_corrected_only_in_digit_cells() {
+    // Fictional holder born in 2000, with zeros beside most of the letters.
+    let right = "P0000000A5PHL0001018F3001019<<<<<<<<<<<<<<00";
+    let fixed = |row: &str| {
+        let mut row = row.to_owned();
+        digit_cells(&mut row);
+        row
+    };
+    let accepted = |row: String| {
+        let mut rows = lines(&["P<PHLOROZCO<<LEO<<<<<<<<<<<<<<<<<<<<<<<<<<<<", ""]);
+        rows[1].text = row;
+        parse(&rows, today())
+    };
+    let id = accepted(right.into()).unwrap();
+    assert_eq!((&*id.id_number, &*id.dob), ("P0000000A", "2000-01-01"));
+    assert_eq!((&*id.last_name, &*id.first_name), ("OROZCO", "LEO"));
+
+    let misread = right.replace('0', "O");
+    assert!(accepted(misread.clone()).is_none());
+    assert_eq!(fixed(&misread), right);
+    assert!(accepted(fixed(&misread)).unwrap() == id);
+    assert_eq!(fixed(right), right);
+
+    // A wrong digit is still refused, with or without a zero read as O.
+    for cell in [1, 9, 13, 19, 21, 27, 42, 43] {
+        let mut row = misread.clone();
+        row.replace_range(cell..cell + 1, "7");
+        assert!(accepted(fixed(&row)).is_none(), "cell {cell}");
+    }
+    // Letters stay letters in the name row, in other numbers and in the
+    // cells that may hold them.
+    for row in [
+        "P<PHLOROZCO<<LEO<<<<<<<<<<<<<<<<<<<<<<<<<<<<",
+        "P<PHLRAOOLPHLO<<LEO<<<<<<<<<<<<<<<<<<<<<<<<<",
+        "PPPHLOROZCO<<LEO<<<<<<<<<<<<<<<<<<<<<<<<<<<<",
+        "EO1234567OXXX0001010F3001016<<<<<<<<<<<<<<04",
+        "OO123456O6PHL1111111O1111111OOOOOOOOOOOOOO11",
+    ] {
+        assert_eq!(row.len(), 44);
+        assert_eq!(fixed(row), row);
+    }
+}
+
+#[test]
+fn a_missed_middle_name_is_never_left_blank() {
+    let page = |middle: &[&str]| {
+        let mut text = vec![
+            "PHILIPPINE IDENTIFICATION CARD",
+            "1234-5678-1234-5678",
+            "APELYIDO/LAST NAME",
+            "EXAMPLE",
+            "GIVEN NAMES",
+            "TEST",
+        ];
+        text.extend(middle);
+        text.extend(["DATE OF BIRTH", "MARCH 10, 1990"]);
+        lines(&text)
+    };
+    let read = |a: &[Line], b: &[Line]| evaluate(a, b, today(), None);
+    let named = page(&["MIDDLE NAME", "SAMPLE"]);
+    let blank = page(&["MIDDLE NAME"]);
+    assert_eq!(read(&named, &named).unwrap().middle_name, "SAMPLE");
+    // The holder has none: the label is there with nothing under it.
+    assert_eq!(read(&blank, &blank).unwrap().middle_name, "");
+    // One clear reading is still enough, as for the other names.
+    assert_eq!(read(&named, &blank).unwrap().middle_name, "SAMPLE");
+
+    // The label was not read, with or without the name.
+    let garbled = page(&["MXDXLE NXME", "SAMPLE"]);
+    let missing = page(&[]);
+    // The name was read, but too faintly to accept.
+    let mut faint = page(&["MIDDLE NAME", "SAMPLE"]);
+    faint[7].confidence = FIELD_MIN - 0.01;
+    for (a, b) in [
+        (&garbled, &garbled),
+        (&missing, &missing),
+        (&faint, &faint),
+        (&faint, &blank),
+        (&blank, &faint),
+        (&faint, &garbled),
+    ] {
+        let issue = read(a, b).err().expect("a blank name was accepted");
+        assert_eq!(issue.code, Reason::Name);
+        assert_eq!(issue.fields_read, ["ID number", "Date of birth"]);
+    }
+}
+
+#[test]
+fn only_a_photo_without_any_known_id_is_turned() {
+    let none = lines(&["OCR TEST", "NOTHING KNOWN"]);
+    assert!(unrecognized(&none, &none));
+    assert!(unrecognized(&[], &[]));
+    for text in [
+        &["DRIVER'S LICENSE"][..],
+        &["PHILIPPINE NATIONAL ID"],
+        &["PASSPORT"],
+        &["PASSPORT", "DRIVER'S LICENSE"],
+        &["SPECIMEN"],
+    ] {
+        assert!(!unrecognized(&lines(text), &none));
+        assert!(!unrecognized(&none, &lines(text)));
+    }
 }
 
 fn reason(result: Result<Identity, ScanIssue>) -> Reason {
@@ -234,6 +384,54 @@ fn paper_id_requires_matching_print_and_qr() {
             }),
     );
     assert_eq!(reason(read(&page, Ok(&claims))), Reason::PaperMismatch);
+}
+
+#[test]
+fn paper_id_accepts_the_printed_n_for_an_enye_in_the_qr() {
+    // The QR can hold Ñ as one character or as N with a combining tilde.
+    for (last, middle) in [("DELA PEÑA", "MUÑOZ"), ("DELA PEN\u{303}A", "MUN\u{303}OZ")] {
+        let claims = || crate::ephil::Claims {
+            last: last.into(),
+            middle: middle.into(),
+            ..qr()
+        };
+        let printed = || {
+            let mut page = paper_page();
+            page[3].text = "DELA PENA".into();
+            page[7].text = "MUNOZ".into();
+            page
+        };
+        let id = evaluate(&printed(), &printed(), today(), Some(Ok(&claims()))).unwrap();
+        // Keep the printed spelling. Every reading of this card must agree on it.
+        assert_eq!((&*id.last_name, &*id.middle_name), ("DELA PENA", "MUNOZ"));
+        assert!(consistent(&printed(), &id, true, today()));
+
+        // One faint name is still confirmed by two complete readings.
+        let mut faint = printed();
+        faint[3].confidence = 0.71;
+        let again = scan(&faint, &faint, today(), Some(Ok(claims())), false, || {
+            Ok((printed(), printed()))
+        })
+        .unwrap();
+        assert!(again == id);
+
+        // No other letter is forgiven, and the number must still match.
+        for (index, text) in [
+            (3, "DELA PERA"),
+            (3, "DELAPENA"),
+            (7, "MUROZ"),
+            (7, "MUOZ"),
+            (5, "TESTN"),
+            (1, "PCN: 1234-5678-1234-5679"),
+        ] {
+            let mut other = printed();
+            other[index].text = text.into();
+            assert_eq!(
+                reason(evaluate(&other, &[], today(), Some(Ok(&claims())))),
+                Reason::PaperMismatch
+            );
+        }
+    }
 }
 
 fn no_retry() -> crate::Result<(Vec<Line>, Vec<Line>)> {
@@ -360,6 +558,8 @@ fn rejects_conflicting_or_low_confidence_fields_and_samples() {
             "EXAMPLE",
             "GIVEN NAMES",
             "TEST",
+            "MIDDLE NAME",
+            "SAMPLE",
             "DATE OF BIRTH",
             "MARCH 10, 1990",
         ])

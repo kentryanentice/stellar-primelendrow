@@ -2,10 +2,11 @@
 //! confirmed member chose to publish. No session; GET only; the route sets
 //! `Cache-Control: no-store` so a removed link disappears at once.
 //!
-//! Returns only the public hash and active, consented addresses of a
-//! confirmed identity in the configured registry. No labels, account
-//! details, signatures, KYC data or financial history. An unknown member and
-//! a member with no public links get the same empty response.
+//! Returns only the public hash, the configured registry contract and the
+//! active, consented addresses of an identity confirmed in it. No labels,
+//! account details, signatures, KYC data or financial history. An unknown
+//! member and a member with no public links get the same empty response. The
+//! website shows it at /identity/{member_hash}.
 
 use axum::{
     Extension, Json,
@@ -21,6 +22,9 @@ use crate::api::users::shared::E;
 #[derive(Serialize)]
 pub struct PublicWallets {
     pub member_hash: String,
+    /// The deployment's registry contract, whoever the hash belongs to, so it
+    /// says nothing about whether the member exists.
+    pub registry: Option<String>,
     pub addresses: Vec<String>,
 }
 
@@ -32,8 +36,9 @@ pub async fn public_wallets(
         StatusCode::BAD_REQUEST,
         "Use the 64-character lowercase hexadecimal member reference",
     ))?;
-    let addresses = match identity::registry() {
-        Some(registry) => published(&pool, &hash, &registry).await.map_err(|e| {
+    let registry = identity::registry();
+    let addresses = match &registry {
+        Some(registry) => published(&pool, &hash, registry).await.map_err(|e| {
             tracing::error!("DB public wallets: {e}");
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -44,6 +49,7 @@ pub async fn public_wallets(
     };
     Ok(Json(PublicWallets {
         member_hash,
+        registry,
         addresses,
     }))
 }

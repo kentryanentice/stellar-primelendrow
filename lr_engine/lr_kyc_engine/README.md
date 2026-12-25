@@ -8,6 +8,8 @@ export KYC_MODEL_DIR="$PWD/target/kyc-models"
 cargo test --locked -p lr_kyc_engine -- --include-ignored
 ```
 
+On macOS the engine runs these models on the CPU, as production does. ONNX Runtime would otherwise pick CoreML, which misreads the text of photos that production reads correctly.
+
 ## Checking photos offline
 
 With the model directory exported, run the following from `lr_engine`. The inspector calls exactly the same Rust scan as the API. It runs without the database, a wallet, or a network verifier. It prints input position, document type and outcome, with field labels on rejection. Use paths outside the working tree for private photos.
@@ -30,14 +32,16 @@ Repeated readings can agree on the same error.
 
 ### Supported layouts and limits
 
-- Philippine National ID and digital National ID use the printed PCN, labeled names and date of birth. The short digital ID code does not replace the PCN.
-- Printed ePhilID uses the observed `PH1:` QR format. The server reads the birth date from the QR and checks the printed names and PCN. Missing or unreadable codes, conflicting fields and unsupported encodings stop the scan. Keep the QR fully visible. No QR link is opened.
+- Philippine National ID and digital National ID use the printed PCN, labeled names and date of birth. The short digital ID code does not replace the PCN. The middle name may be blank only when its label was read with nothing printed below it. Otherwise the scan asks for a new photo.
+- Printed ePhilID uses the observed `PH1:` QR format. The server reads the birth date from the QR and checks the printed names and PCN. The text reader has no Ñ and reads N, so only for this check the two count as the same letter. Missing or unreadable codes, conflicting fields and unsupported encodings stop the scan. Fill the frame with only the half that has the photo, names and QR code, and keep the QR fully visible. If the code can't be read at the usual sizes, two more passes use enlarged copies. No QR link is opened.
 - For offline PH1 signature checks, pin the issuer’s Ed25519 public key on the server with `KYC_EPHILID_PUBLIC_KEY`. Use an authenticated issuer channel and confirm the key covers the supported PH1 profile. Never use a key from a QR code or substitute an application signing key. The scanner verifies the original COSE payload using [RFC 9052 §4.4](https://www.rfc-editor.org/rfc/rfc9052.html#section-4.4) and rejects invalid signatures. An absent key allows provisional extraction only. A signature alone cannot bind the printed photograph to the holder. The offline inspector reads the same optional variable from its process environment.
-- Passport scans support the `P<PHL` and `PPPHL` prefixes. Both complete TD3 rows must be read with valid checks. A cover or a reduced image of the whole booklet often lacks enough detail. Use the photo page.
-- Driver’s licenses use the name, license number, birth and expiry labels. A placeholder date is a rejection.
-- Use a single upright ID in JPEG, PNG or WebP, at least 600 pixels wide and 300 high after orientation, up to 8 MiB and 16 megapixels. A smaller image can yield diagnostic labels without being eligible to advance.
+- Passport scans support the `P<PHL` and `PPPHL` prefixes. Both complete TD3 rows must be read with valid checks. In the lower row, a letter O counts as zero only in positions that must hold a digit, and every check digit must still match. A cover or a reduced image of the whole booklet often lacks enough detail. Use the photo page.
+- Driver’s licenses use the name, license number, birth and expiry labels. A placeholder date is a rejection. So is a numeric date with a missing digit, such as `2030/05/4`.
+- Use a single ID in JPEG, PNG or WebP, at least 600 pixels wide and 300 high after orientation, up to 8 MiB, 16 megapixels and 6000 pixels a side. A photo with more pixels is refused as `too_large`. The API refuses a larger file before the scan. If no known ID is found, the server also tries the photo on its sides and upside down. The encrypted receipt keeps the turn for the face comparison. A smaller image can yield diagnostic labels without being eligible to advance.
 
 `POST /kyc/scan` returns HTTP 422 for an unsuccessful document check. The structured response contains `code`, `id_type`, `message` and `fields_read`. Field labels indicate what was read, without returning partial identity values. Failed attempts count against the rate limit. A successful scan includes `paper_ephilid` for display, and a server receipt bound to the original image.
+
+Each refused scan also writes an `ID scan refused` line to the server log with `reason` and `id_type`. Never add a name, number, date, account or attempt to that line.
 
 ### Camera and upload handling
 
@@ -48,12 +52,16 @@ detects a dense upper QR code. Both areas must be in focus. After two
 steady frames it keeps the sharpest of the next four.
 **Capture now** takes the current frame when the outline is hard to detect.
 The preview is local. **Continue** sends the selected full photo for scanning.
+The browser reduces an uploaded photo of up to 40 MB that is over the server's
+limits to an upright JPEG with a long side of at most 4000 pixels. A photo
+within the limits is sent unchanged. `signed` mode always sends the original
+file, up to 8 MB, because the trusted app hashes it.
 Run `npm run test:document` and `npm run test:liveness` from `lr_frontend`.
 
 The server treats uploaded and camera photos identically.
 For missing fields or an unreadable paper QR,
 the server may detect four edges and try one perspective-corrected view.
-This needs an upright, roughly centered ID with visible boundaries, at
+This needs a roughly centered ID with visible boundaries, at
 least 600 × 300 pixels on average across opposite edges. The corrected
 image stays in memory. A readable conflicting field, extra QR, expired
 document, invalid signature or failed passport checksum stops the retry.
@@ -134,8 +142,8 @@ Run `bash scripts/kyc_models.sh` before building the full frontend. In a combine
 
 The browser samples the unmirrored camera while each prompt is active. It sends short sequences of JPEG frames to the Rust backend. The camera stops automatically. No video file or face template is stored.
 
-1. `POST /kyc/scan` returns a one-time encrypted receipt and the initial `front` prompt. Each scan expires after five minutes.
-2. `POST /kyc/capture` takes `attempt`, `receipt` and exactly five 640 × 480 JPEG frames. Send five centered samples for alignment. Each movement then includes the previous accepted frame, one intermediate sample and three fresh samples holding the requested pose.
+1. `POST /kyc/scan` returns a one-time encrypted receipt and the initial `front` prompt. Each scan expires after five minutes. This reply and the one from `/kyc/verify` give the deadline as `expires_at` and the seconds left as `expires_in`. Count down from the seconds, because a phone clock can be minutes off.
+2. `POST /kyc/capture` takes `attempt`, `receipt` and exactly five 640 × 480 JPEG frames. Send five centered samples for alignment. Each movement then includes the previous accepted frame, one intermediate sample and three fresh samples holding the requested pose. The head must be steady across those three.
 3. The server checks one face, both presentation models, face continuity, pose progression and repeated frames. It consumes each receipt atomically and returns a fresh receipt and the next prompt. After alignment the server requests both turns in random order, optionally asks for an extra center view, and finishes facing forward. Each movement has a 20-second deadline. A null prompt ends capture.
 4. `POST /kyc/verify` requires the final receipt, attempt, original ID and three accepted endpoints in turn order followed by the final front view. The server checks their digests, matches all three against the ID portrait and each other, and applies the configured evidence policy. Client scores or decisions cannot advance the flow. A failed check requires a fresh scan.
 5. For authenticated evidence the server checks the document and trusted subject against existing enrollments before requesting a wallet signature. Database uniqueness checks still apply at submission. Cross-document matching depends on the same trusted subject across documents.

@@ -50,7 +50,7 @@ fn main() -> ExitCode {
             continue;
         };
         match engine.scan_with_source(&bytes, today) {
-            Ok((id, paper)) => {
+            Ok((id, paper, turns)) => {
                 println!(
                     "extracted  {}",
                     if paper { "paper ePhilID" } else { &id.id_type }
@@ -59,7 +59,7 @@ fn main() -> ExitCode {
                     success = false;
                 }
                 if camera {
-                    success &= camera::check(&mut engine, &bytes, (id, paper), today);
+                    success &= camera::check(&mut engine, &bytes, (id, paper, turns), today);
                 } else if related {
                     if let Some(prev) = &first {
                         let common = prev.last_name == id.last_name

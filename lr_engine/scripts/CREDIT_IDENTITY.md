@@ -89,7 +89,7 @@ The Dockerfile, Docker ignore rules, CA certificate, YAML files and migrations a
 
 ### Deploy the on-demand signer
 
-The API image includes KYC. Model loading happens at API startup. Scanning and biometric inference run during verification requests. Only a successful signed submission or renewal requests a [Cloud Run Job execution](https://docs.cloud.google.com/run/docs/execute/jobs). The request contains an empty JSON object. The job reads authenticated work from PostgreSQL. It exits when the queue is empty.
+The API image includes KYC. Model loading happens at API startup. Scanning and biometric inference run during verification requests. Only a successful signed submission or renewal, or registry work left waiting for a minute, requests a [Cloud Run Job execution](https://docs.cloud.google.com/run/docs/execute/jobs). The request contains an empty JSON object. The job reads authenticated work from PostgreSQL. It exits when the queue is empty.
 
 Set this in the private API `env.yaml` only. A Cloud Run API instance without a valid job name disables automated enrollment.
 
@@ -129,7 +129,7 @@ gcloud run deploy plrengine --project "$project" --region "$region" --platform m
 
 The API uses its [service identity](https://docs.cloud.google.com/run/docs/securing/service-identity) to call [jobs.run](https://docs.cloud.google.com/run/docs/reference/rest/v2/projects.locations.jobs/run) without overrides. The invocation permission belongs on this job only. The browser has no job credentials or signing endpoint.
 
-If the launch fails synchronously, the transaction rolls back and the user can retry an unexpired challenge. An early worker waits for the database commit. If an accepted execution later fails, PostgreSQL keeps the work pending and Cloud Run can retry. Monitor failed executions and old pending rows. After correcting a failure, run `gcloud run jobs execute plr-identity --project primelendrow --region asia-southeast1 --wait` to process outstanding work. This can sign real Testnet transactions. A prepared transaction always reuses the stored envelope. No new SQL migration is needed beyond 058 for job dispatch.
+If the launch fails synchronously, the transaction rolls back and the user can retry an unexpired challenge. An early worker waits for the database commit. If an accepted execution later fails, PostgreSQL keeps the work pending and Cloud Run can retry. While the API is serving requests, it also checks the queue every minute. It starts the job again for work left waiting. It closes a registration that nobody signed before its window ended, so that member can verify again. Monitor failed executions and old pending rows. After correcting a failure, wait for that check or run `gcloud run jobs execute plr-identity --project primelendrow --region asia-southeast1 --wait` to process outstanding work. This can sign real Testnet transactions. A prepared transaction always reuses the stored envelope. No new SQL migration is needed beyond 058 for job dispatch.
 
 ### Capture Deliverable 1 evidence
 
@@ -159,6 +159,7 @@ psql -X -qAt -v member="${member_hash:?set the member hash}" -f scripts/wallet_l
 - The first export counts the linked, public and removed wallets of every confirmed member. The second covers one member and adds their loans, payments and a checksum of their credit history. Copy the member hash from **Settings → Identity verification** or from the first export.
 - Export the member before and after switching, removing or linking a wallet, then compare the two files with `diff`. Only `exported_at`, the wallet counts and `linked` under a loan's collateral may differ.
 - While a loan backed by XLM is open, Borrow and Pay show the connected wallet beside the wallet that locked the XLM. The card is headed with the first eight characters of the loan ID. Save both pages with each wallet connected. Take payment IDs from the export because the pages do not show them.
+- Reviewers can check the wallets a member made public without an account, at `/identity/<member hash>` on the website (**Public page** in **Settings → Identity verification**) or with `GET /public/credit-identities/<member hash>/wallets` on the API. An empty list does not say whether the member exists. The links are engine records proven by wallet signatures. The registry contract does not store them.
 - The exports shorten wallet addresses and leave out names, emails, account IDs, scores and payment references. They still list loans and payments. Keep them in the same restricted storage as the Deliverable 1 snapshots.
 
 ## Configuration and rollout
@@ -193,9 +194,9 @@ cargo run --locked --bin lr_engine -- kyc-check
 cargo run --locked --bin lr_engine -- identity-worker
 ```
 
-Start the API with `cargo run --locked --bin lr_engine`. The startup check validates local settings. Confirmation still depends on successful job execution, matching registry admin, available RPC and funded account. Use a dedicated signing account per registry. Overlapping executions serialize claims for that registry. The submission window is at most five minutes and ends no later than the wallet challenge deadline. Monitor pending jobs, retries, fee balance and storage TTL. The worker refuses fees above one Testnet XLM per transaction.
+Start the API with `cargo run --locked --bin lr_engine`. The startup check validates local settings. Confirmation still depends on successful job execution, matching registry admin, available RPC and funded account. Use a dedicated signing account per registry. Overlapping executions serialize claims for that registry. The submission window is five minutes from the accepted wallet signature and ends no later than the verification. Monitor pending jobs, retries, fee balance and storage TTL. The worker refuses fees above one Testnet XLM per transaction.
 
-A prepared job with uncertain history remains pending. Check its exact hash against a trusted node with history covering the submission window. Recover service access or history before retrying. Never clear a prepared job or issue a new reference to resolve a timeout.
+A prepared job with uncertain history remains pending. From one minute after its window it no longer holds up other registrations. The API has it looked up again less and less often, down to once an hour. Check its exact hash against a trusted node with history covering the submission window. Recover service access or history before retrying. Never clear a prepared job or issue a new reference to resolve a timeout.
 
 ## Data and eligibility
 

@@ -31,12 +31,14 @@
 //!   limits), which carry a status and a fixed message and nothing else;
 //! - `EXEMPT_PATHS`: Stripe's webhook and the PayPal/Stripe redirect landings,
 //!   reached by a provider or a top-level browser navigation that could never
-//!   send a payload key.
+//!   send a payload key;
+//! - the public wallet lookup (`is_public_lookup`), which anyone may open and
+//!   which returns only addresses members chose to publish.
 //!
 //! Rollout: with `PAYLOAD_PRIVATE_KEY` set, encrypted and plaintext requests
 //! are both accepted, so the engine can ship before the frontend does. Once
 //! every client encrypts, `PAYLOAD_ENCRYPTION_REQUIRED=true` refuses plaintext
-//! everywhere except the exempt paths.
+//! everywhere except the exempt paths and the public wallet lookup.
 //!
 //! The tunnel (`enforce_tunnel`) goes one step further and hides *which*
 //! endpoint was called: every browser call is a `POST /x` whose sealed body
@@ -93,6 +95,19 @@ const EXEMPT_PATHS: &[&str] = &[
     "/auth/google/start",
     "/auth/google/callback",
 ];
+
+/// `GET /public/credit-identities/{member_hash}/wallets`, the lookup members
+/// agree to when they list an address ("Anyone can look up this address under
+/// my public member hash"). It must open in a plain browser, so it needs no
+/// key. Only this read: no session, and nothing in the answer is private.
+/// A caller that does send a key still gets a sealed response.
+fn is_public_lookup(method: &Method, path: &str) -> bool {
+    method == Method::GET
+        && path
+            .strip_prefix("/public/credit-identities/")
+            .and_then(|rest| rest.strip_suffix("/wallets"))
+            .is_some_and(|member| !member.is_empty() && !member.contains('/'))
+}
 
 /// The one path a tunnelled call shows. Deliberately meaningless.
 pub const TUNNEL_PATH: &str = "/x";
@@ -194,7 +209,10 @@ pub async fn enforce_payload(cipher: PayloadCipher, req: Request, next: Next) ->
     let path = req.uri().path().to_owned();
 
     let Some(key_header) = req.headers().get(KEY_HEADER) else {
-        if cipher.inner.required && !EXEMPT_PATHS.contains(&path.as_str()) {
+        if cipher.inner.required
+            && !EXEMPT_PATHS.contains(&path.as_str())
+            && !is_public_lookup(req.method(), &path)
+        {
             return reject(StatusCode::BAD_REQUEST, "Encrypted payload required");
         }
         return next.run(req).await;
@@ -500,6 +518,11 @@ mod tests {
                 }),
             )
             .route("/stripe/webhook", post(|| async { "ok" }))
+            .route(
+                "/public/credit-identities/{member_hash}/wallets",
+                get(|| async { Json(json!({ "addresses": [] })) }).post(|| async { "changed" }),
+            )
+            .route("/public/loans", get(|| async { "loans" }))
             .route("/logout", post(|| async { StatusCode::NO_CONTENT }))
             .layer(middleware::from_fn(move |req, next| {
                 enforce_payload(cipher.clone(), req, next)
@@ -587,6 +610,61 @@ mod tests {
             .unwrap();
         assert_eq!(webhook.status(), StatusCode::OK);
         assert_eq!(body_bytes(webhook).await, b"ok");
+    }
+
+    #[tokio::test]
+    async fn the_public_wallet_lookup_opens_without_a_key_and_nothing_else_does() {
+        let lookup = format!("/public/credit-identities/{}/wallets", "f8".repeat(32));
+        let opened = app(server(true))
+            .oneshot(Request::get(&lookup).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(opened.status(), StatusCode::OK);
+        assert!(opened.headers().get(ENCRYPTED_HEADER).is_none());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body_bytes(opened).await).unwrap(),
+            json!({ "addresses": [] })
+        );
+
+        // Another method on the same path, and its neighbours, stay closed.
+        for (method, path) in [
+            (Method::POST, lookup.as_str()),
+            (Method::GET, "/public/loans"),
+            (Method::GET, "/public/credit-identities/wallets"),
+            (Method::GET, "/public/credit-identities//wallets"),
+            (Method::GET, "/public/credit-identities/a/b/wallets"),
+            (Method::GET, "/public/credit-identities/a/wallets/"),
+            (Method::GET, "/wallets"),
+        ] {
+            let request = Request::builder()
+                .method(&method)
+                .uri(path)
+                .body(Body::empty())
+                .unwrap();
+            let response = app(server(true)).oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{method} {path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_public_wallet_lookup_is_still_sealed_for_a_caller_with_a_key() {
+        let path = format!("/public/credit-identities/{}/wallets", "f8".repeat(32));
+        let cipher = server(true);
+        let (epk, _, response_key) = client(&cipher, 31);
+        let request = Request::get(&path).header(KEY_HEADER, &epk).body(Body::empty()).unwrap();
+        let direct = app(cipher).oneshot(request).await.unwrap();
+        assert_eq!(direct.headers()[ENCRYPTED_HEADER], "1");
+        let aad = format!("GET {path} 200");
+        assert!(open(&response_key, aad.as_bytes(), &body_bytes(direct).await).is_some());
+
+        let cipher = server(true);
+        let (epk, request_key, response_key) = client(&cipher, 32);
+        let plain = frame(json!({ "m": "GET", "p": path }), b"");
+        let tunnelled = tunnelled_app(cipher)
+            .oneshot(tunnel_request(&epk, &request_key, "POST /x", &plain))
+            .await
+            .unwrap();
+        assert!(open(&response_key, b"POST /x 200", &body_bytes(tunnelled).await).is_some());
     }
 
     #[tokio::test]

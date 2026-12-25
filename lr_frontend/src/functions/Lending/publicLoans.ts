@@ -191,7 +191,7 @@ type Loaded<T> = { key: string; data: T | null; failed: 'error' | 'not_found' | 
  * loads — a page turn in the list, where blanking the rows would read as the
  * book emptying. A different loan's record never shows the previous one.
  */
-function usePublicRead<T>(path: string | null, keepPrevious = false) {
+export function usePublicRead<T>(path: string | null, keepPrevious = false) {
     const [result, setResult] = useState<Loaded<T> | null>(null)
 
     useEffect(() => {
