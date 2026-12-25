@@ -56,12 +56,14 @@ const KYC_STATUS_META: Record<string, { label: string; icon: LucideIcon; cls: st
     registering: { label: 'Confirming', icon: Clock, cls: 'is-verifying' },
     expired: { label: 'Renew verification', icon: Hourglass, cls: 'is-verifying' },
     verifying: { label: 'Under review', icon: ShieldQuestion, cls: 'is-verifying' },
-    approved: { label: 'Approved', icon: BadgeCheck, cls: 'is-approved' },
     rejected: { label: 'Rejected', icon: CircleAlert, cls: 'is-rejected' },
 }
+/** Null when there's nothing to add: the role chip already says "Verified". */
 const kycStatusMeta = ({ status, registry }: KycStatus) => {
+    if (status === 'none') return null
     if (registry?.pending) return KYC_STATUS_META.registering
     if (registry && !registry.current) return KYC_STATUS_META.expired
+    if (status === 'approved') return null
     return KYC_STATUS_META[status] ?? KYC_STATUS_META.verifying
 }
 
@@ -170,6 +172,7 @@ function Settings() {
         ? { icon: Hourglass, cls: 'is-verifying', label: 'Verification required' }
         : user ? AVATAR_BADGE[user.role] : undefined
     const scoreEligible = user?.role !== 'Pending' && user?.role !== 'Verifying'
+    const kycBadge = kyc && kycStatusMeta(kyc)
 
     return (
         <main className='settings-page'>
@@ -192,15 +195,11 @@ function Settings() {
                     <div className='settings-hero-name-row'>
                         <h2>{user?.username}</h2>
                         <span className={`settings-role-chip is-${(user?.role ?? '').toLowerCase()}`}>{roleLabel}</span>
-                        {kyc && kyc.status !== 'none' && (() => {
-                            const meta = kycStatusMeta(kyc)
-                            const Icon = meta.icon
-                            return (
-                                <span className={`settings-kyc-badge ${meta.cls}`}>
-                                    <Icon /> {meta.label}
-                                </span>
-                            )
-                        })()}
+                        {kycBadge && (
+                            <span className={`settings-kyc-badge ${kycBadge.cls}`}>
+                                <kycBadge.icon /> {kycBadge.label}
+                            </span>
+                        )}
                     </div>
                     <p className='settings-hero-email'>{user?.email}</p>
                     <div className='settings-hero-stats'>

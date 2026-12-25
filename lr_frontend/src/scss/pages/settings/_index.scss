@@ -265,7 +265,6 @@
     svg { width: 14px; height: 14px; }
 
     &.is-verifying { color: var(--plr-text); border-color: acc(.3); background: acc(.08); svg { color: var(--plr-accent); } }
-    &.is-approved { color: var(--plr-ok-ink); border-color: ok(.3); background: ok(.08); svg { color: var(--plr-ok); } }
     &.is-rejected { color: var(--plr-bad-ink); border-color: bad(.34); background: bad(.08); svg { color: var(--plr-bad); } }
 }
 
