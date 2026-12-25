@@ -237,15 +237,17 @@
 }
 
 .records-wallet {
+    padding: 0 12px 12px;
+    border-radius: 10px;
+    background: stroke(.05);
+}
+
+.records-wallet-link {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    box-sizing: border-box;
     min-height: 44px;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: stroke(.05);
     font-size: 13px;
     color: var(--lending-link);
     text-decoration: none;
@@ -260,9 +262,40 @@
     > svg { flex: none; width: 14px; height: 14px; }
 }
 
-a.records-wallet {
-    &:hover { background: stroke(.1); }
+a.records-wallet-link {
+    &:hover { color: var(--plr-text); }
     &:focus-visible { outline: 2px solid var(--auth-primary); outline-offset: 2px; }
+}
+
+.records-wallet-loans {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+
+    .lending-muted { font-size: 12px; }
+}
+
+// one line per loan: what it is, then a link for each time its XLM moved
+.records-wallet-xlm {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12.5px;
+
+    li {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 2px 16px;
+    }
+
+    // the same width on every line, so the links line up
+    .lending-muted:first-child { min-width: 76px; font-size: 12px; }
+
+    .lending-inline-link { min-height: 28px; }
 }
 
 /* ---- loading (RecordsSkeleton.tsx) ---- */

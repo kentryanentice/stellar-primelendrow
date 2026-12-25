@@ -4,6 +4,7 @@ import { Check, Clock, Copy, ExternalLink, ShieldCheck, X } from 'lucide-react'
 
 import { useToast } from '../../providers/useToast'
 import type { KycStatus } from '../../functions/creditIdentity'
+import { formatDateTime } from '../../functions/Lending/money'
 import { publicIdentityPath } from '../../functions/publicIdentity'
 import { IdentityTimelineSkeleton } from './Skeleton'
 
@@ -30,14 +31,8 @@ const expiringFrom = (expiresAt: number, checkedAt: number | null) => {
     return expiresAt - Math.min(EXPIRING_WINDOW_SECS, lifetime / 5)
 }
 
-// submitted_at/reviewed_at/expires_at are unix seconds. "Dec 18, 2026 · 5:34 PM"
-const formatDate = (secs: number | null) => {
-    if (secs == null) return ''
-    const d = new Date(secs * 1000)
-    const day = d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
-    const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-    return `${day} · ${time}`
-}
+// submitted_at/reviewed_at/expires_at are unix seconds
+const formatDate = (secs: number | null) => (secs == null ? '' : formatDateTime(secs))
 
 /** "f84d1015…beba4136f4"-style: the full hash stays in the title and on copy. */
 const shortHash = (hash: string) => (hash.length > 20 ? `${hash.slice(0, 8)}…${hash.slice(-8)}` : hash)

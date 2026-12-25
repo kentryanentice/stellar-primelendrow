@@ -47,3 +47,7 @@ export function parsePesoInput(input: string): number | null {
 
 export const formatDate = (secs: number) =>
     new Date(secs * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+
+/** "Dec 18, 2026 · 5:34 PM" */
+export const formatDateTime = (secs: number) =>
+    `${formatDate(secs)} · ${new Date(secs * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`
