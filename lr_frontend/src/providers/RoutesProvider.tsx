@@ -26,6 +26,8 @@ const Pay = lazy(() => import('../pages/Pay'))
 // The public loan book — mostly visited signed out, so none of the app's
 // weight should ride along with it
 const Records = lazy(() => import('../pages/Records'))
+// One credit identity's public wallets, opened from a shared link
+const Identity = lazy(() => import('../pages/Identity'))
 
 // shared across every page behind the sidebar so the Sidebar (and its
 // collapsed/active state) survives client-side navigation instead of
@@ -51,6 +53,7 @@ function RoutesProvider() {
                                 <Route path='/auth' element={<> <SEOProvider {...seoConfigTypes} /> <Auth /> </>} />
                                 <Route path='/records' element={<> <SEOProvider {...seoConfigTypes} /> <Suspense fallback={<div className='loader' />}><Records /></Suspense> </>} />
                                 <Route path='/records/:loanId' element={<> <SEOProvider {...seoConfigTypes} /> <Suspense fallback={<div className='loader' />}><Records /></Suspense> </>} />
+                                <Route path='/identity/:memberHash' element={<> <SEOProvider {...seoConfigTypes} title='Credit identity - PrimeLendRow' noindex /> <Suspense fallback={<div className='loader' />}><Identity /></Suspense> </>} />
                                 <Route path='/verification' element={<> <SEOProvider {...seoConfigTypes} /> <Suspense fallback={<div className='loader' />}><KYC /></Suspense> </>} />
                                 <Route element={<AppShellLayout />}>
                                     <Route path='/dashboard' element={<> <SEOProvider {...seoConfigTypes} /> <Dashboard /> </>} />

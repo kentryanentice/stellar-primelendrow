@@ -460,6 +460,7 @@ async fn identity_links_resolve_one_member_and_publish_only_consented_addresses(
     let other_registry = published(&pool, &hash, &elsewhere).await.unwrap();
     let body = serde_json::to_value(PublicWallets {
         member_hash: hex::encode(&hash),
+        registry: Some(registry.clone()),
         addresses: shown.clone(),
     })
     .unwrap();
@@ -473,7 +474,15 @@ async fn identity_links_resolve_one_member_and_publish_only_consented_addresses(
     assert_eq!(shown, [address(161)]);
     assert!(c_cleared);
     assert!(pending.is_empty() && unknown.is_empty() && other_registry.is_empty());
-    assert_eq!(body.as_object().unwrap().len(), 2);
+    // The hash, the registry contract and the addresses, and nothing else.
+    assert_eq!(
+        body,
+        json!({
+            "member_hash": hex::encode(&hash),
+            "registry": registry,
+            "addresses": [address(161)],
+        })
+    );
 
     // A choice recorded at reservation shows only once the identity is confirmed.
     kyc::confirmed(&pool, p_attempt, 411).await;

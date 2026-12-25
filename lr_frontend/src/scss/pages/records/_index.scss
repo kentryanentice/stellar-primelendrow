@@ -217,6 +217,54 @@
     b { font-size: 14px; color: var(--plr-text); font-variant-numeric: tabular-nums; }
 }
 
+/* ---- one credit identity (pages/Identity.tsx) ---- */
+
+.records-identity-ref {
+    margin: 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 14px;
+    color: var(--plr-text);
+    overflow-wrap: anywhere;
+}
+
+.records-wallets {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.records-wallet {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    box-sizing: border-box;
+    min-height: 44px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: stroke(.05);
+    font-size: 13px;
+    color: var(--lending-link);
+    text-decoration: none;
+
+    // the whole address stays readable on a phone, over two lines; the font is
+    // set here because the page's own applies to every element, not by inheritance
+    > span {
+        min-width: 0;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        overflow-wrap: anywhere;
+    }
+    > svg { flex: none; width: 14px; height: 14px; }
+}
+
+a.records-wallet {
+    &:hover { background: stroke(.1); }
+    &:focus-visible { outline: 2px solid var(--auth-primary); outline-offset: 2px; }
+}
+
 /* ---- loading (RecordsSkeleton.tsx) ---- */
 
 // the detail skeleton's cards stack with the page's own gap

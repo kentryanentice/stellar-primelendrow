@@ -159,6 +159,7 @@ psql -X -qAt -v member="${member_hash:?set the member hash}" -f scripts/wallet_l
 - The first export counts the linked, public and removed wallets of every confirmed member. The second covers one member and adds their loans, payments and a checksum of their credit history. Copy the member hash from **Settings → Identity verification** or from the first export.
 - Export the member before and after switching, removing or linking a wallet, then compare the two files with `diff`. Only `exported_at`, the wallet counts and `linked` under a loan's collateral may differ.
 - While a loan backed by XLM is open, Borrow and Pay show the connected wallet beside the wallet that locked the XLM. The card is headed with the first eight characters of the loan ID. Save both pages with each wallet connected. Take payment IDs from the export because the pages do not show them.
+- Reviewers can check the wallets a member made public without an account, at `/identity/<member hash>` on the website (**Public page** in **Settings → Identity verification**) or with `GET /public/credit-identities/<member hash>/wallets` on the API. An empty list does not say whether the member exists. The links are engine records proven by wallet signatures. The registry contract does not store them.
 - The exports shorten wallet addresses and leave out names, emails, account IDs, scores and payment references. They still list loans and payments. Keep them in the same restricted storage as the Deliverable 1 snapshots.
 
 ## Configuration and rollout

@@ -4,6 +4,7 @@ import { Check, Clock, Copy, ExternalLink, ShieldCheck, X } from 'lucide-react'
 
 import { useToast } from '../../providers/useToast'
 import type { KycStatus } from '../../functions/creditIdentity'
+import { publicIdentityPath } from '../../functions/publicIdentity'
 import { IdentityTimelineSkeleton } from './Skeleton'
 
 type Tone = 'accent' | 'ok' | 'warn' | 'bad'
@@ -229,24 +230,27 @@ export default function IdentityCard({ kyc, loading, error, checkedAt }: Props) 
                                     {copied ? <Check aria-hidden='true' /> : <Copy aria-hidden='true' />}
                                 </button>
                             </div>
-                            {/* Pinned to testnet rather than explorer.ts's VITE_STELLAR_NETWORK:
-                                the registry lives on testnet whatever network the app's other links use. */}
-                            {(r.tx_hash || r.contract_id) && (
-                                <div className='settings-identity-links'>
-                                    {r.tx_hash && (
-                                        <a href={`https://stellar.expert/explorer/testnet/tx/${r.tx_hash}`} target='_blank' rel='noreferrer'
-                                            aria-label='View confirmation on Stellar Testnet'>
-                                            <span>Confirmation</span><ExternalLink aria-hidden='true' />
-                                        </a>
-                                    )}
-                                    {r.contract_id && (
-                                        <a href={`https://stellar.expert/explorer/testnet/contract/${r.contract_id}`} target='_blank' rel='noreferrer'
-                                            aria-label='View registry contract on Stellar Testnet'>
-                                            <span>Registry contract</span><ExternalLink aria-hidden='true' />
-                                        </a>
-                                    )}
-                                </div>
-                            )}
+                            {/* The explorer links are pinned to testnet rather than explorer.ts's
+                                VITE_STELLAR_NETWORK: the registry lives on testnet whatever network
+                                the app's other links use. */}
+                            <div className='settings-identity-links'>
+                                <a href={publicIdentityPath(hash)} target='_blank' rel='noreferrer'
+                                    aria-label='View the public page for this credit identity'>
+                                    <span>Public page</span><ExternalLink aria-hidden='true' />
+                                </a>
+                                {r.tx_hash && (
+                                    <a href={`https://stellar.expert/explorer/testnet/tx/${r.tx_hash}`} target='_blank' rel='noreferrer'
+                                        aria-label='View confirmation on Stellar Testnet'>
+                                        <span>Confirmation</span><ExternalLink aria-hidden='true' />
+                                    </a>
+                                )}
+                                {r.contract_id && (
+                                    <a href={`https://stellar.expert/explorer/testnet/contract/${r.contract_id}`} target='_blank' rel='noreferrer'
+                                        aria-label='View registry contract on Stellar Testnet'>
+                                        <span>Registry contract</span><ExternalLink aria-hidden='true' />
+                                    </a>
+                                )}
+                            </div>
                         </div>
                     )}
 
