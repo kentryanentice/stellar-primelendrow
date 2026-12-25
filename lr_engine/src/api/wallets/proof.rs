@@ -16,8 +16,12 @@ use super::shared::{CHALLENGE_TTL_SECS, parse_address, verify_stellar_signature}
 use crate::api::users::shared::{E, extract_session_id};
 
 /// Bump when the public-listing wording in `Context::message` changes. Each
-/// public link records the version its member signed.
-pub(super) const DISCLOSURE_VERSION: i16 = 1;
+/// public link records the version its member signed. Version 1 covered the
+/// address only, and version 2 the loan counts but not the transactions.
+pub(super) const DISCLOSURE_VERSION: i16 = 3;
+/// The first version that covers everything the lookup says about the loans an
+/// address backed. A link signed before it shows its address alone.
+pub(super) const LOANS_DISCLOSED_FROM: i16 = 3;
 
 pub(super) const EXPIRED: E = (
     StatusCode::BAD_REQUEST,
@@ -103,7 +107,7 @@ impl Context {
     pub(super) fn message(&self, nonce: &str, expires_at: i64) -> String {
         let listing = match self.publish {
             Some(true) => {
-                "Public listing: Yes. Anyone can look up this address under my public member hash.\n"
+                "Public listing: Yes. Anyone can look up this address under my public member hash, with how many paid and unpaid loans it backed and the Stellar transactions that locked, returned or seized its XLM. The public loan records show the same transactions with each loan's amount and payments.\n"
             }
             Some(false) => "Public listing: No. This address stays private.\n",
             None => "",

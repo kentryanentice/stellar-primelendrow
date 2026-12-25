@@ -7,7 +7,7 @@ use super::{
     list,
     obligations::{Refusal, claim, reserve_for_collateral},
     proof::{Action, Context, issue, redeem_at, session_binding},
-    public::{PublicWallets, published},
+    public::{self, PublicWallets, lookup},
 };
 use crate::api::{kyc::regression as kyc, lending, users::shared::E};
 use axum::{
@@ -189,16 +189,40 @@ async fn member_hash(pool: &PgPool, user: Uuid) -> Vec<u8> {
         .unwrap()
 }
 
-async fn publish(pool: &PgPool, user: Uuid, address: &str) {
+/// The addresses the public lookup lists for `hash`.
+async fn published(pool: &PgPool, hash: &[u8], registry: &str) -> Result<Vec<String>, sqlx::Error> {
+    let wallets = public::published(pool, hash, registry).await?;
+    Ok(wallets.into_iter().map(|w| w.address).collect())
+}
+
+/// A public choice signed under an earlier listing wording.
+async fn publish(pool: &PgPool, user: Uuid, address: &str, version: i16) {
     sqlx::query(
-        "UPDATE wallets SET public_since=$3, disclosure_version=1 WHERE user_id=$1 AND address=$2",
+        "UPDATE wallets SET public_since=$3, disclosure_version=$4 WHERE user_id=$1 AND address=$2",
     )
     .bind(user)
     .bind(address)
     .bind(Utc::now().timestamp())
+    .bind(version)
     .execute(pool)
     .await
     .unwrap();
+}
+
+/// Gives a loan from `position` its Stellar transactions: `lock`, then the next
+/// number for each vault action. A queued action gets one too, so a test can
+/// tell that the lookup goes by what is confirmed. `lock` also orders the loans.
+async fn on_stellar(pool: &PgPool, loan: Uuid, lock: i32) {
+    for sql in [
+        "UPDATE loans SET created_at=$2::int WHERE id=$1",
+        "UPDATE xlm_collateral SET lock_tx_hash=lpad(to_hex($2::int),64,'0') WHERE loan_id=$1",
+        "UPDATE collateral_actions a SET tx_hash=lpad(to_hex($2::int+n.i),64,'0')
+           FROM (SELECT b.id, row_number() OVER (ORDER BY b.id)::int AS i FROM collateral_actions b
+                   JOIN xlm_collateral c ON c.id=b.collateral_id WHERE c.loan_id=$1) n
+          WHERE a.id=n.id",
+    ] {
+        sqlx::query(sql).bind(loan).bind(lock).execute(pool).await.unwrap();
+    }
 }
 
 struct Case {
@@ -450,7 +474,7 @@ async fn identity_links_resolve_one_member_and_publish_only_consented_addresses(
     let p_attempt = kyc::attempt(&pool, p, &ph).await;
     let p_proof = kyc::verified(&pool, p_attempt, "wallet-doc-163", "wallet-person-163", 163).await;
     assert_eq!(kyc::finish(&pool, &ph, &p_proof).await, StatusCode::ACCEPTED);
-    publish(&pool, p, &address(163)).await;
+    publish(&pool, p, &address(163), 1).await;
     let p_hash = member_hash(&pool, p).await;
 
     let shown = published(&pool, &hash, &registry).await.unwrap();
@@ -458,12 +482,11 @@ async fn identity_links_resolve_one_member_and_publish_only_consented_addresses(
     let unknown = published(&pool, &[7u8; 32], &registry).await.unwrap();
     let elsewhere = format!("{}", stellar_strkey::Contract([24; 32]));
     let other_registry = published(&pool, &hash, &elsewhere).await.unwrap();
-    let body = serde_json::to_value(PublicWallets {
-        member_hash: hex::encode(&hash),
-        registry: Some(registry.clone()),
-        addresses: shown.clone(),
-    })
-    .unwrap();
+    let answer = async |hash: &[u8], registry: &str| {
+        let found = lookup(&pool, hash, Some(registry.to_string()), Utc::now().timestamp()).await;
+        serde_json::to_value(found.unwrap()).unwrap()
+    };
+    let body = answer(&hash, &registry).await;
     println!(
         "wallet-check | W5-03 | public lookup | shown {} of 3 own links | disconnected link cleared {c_cleared} | pending member {} | unknown member {} | other registry {} | response {body}",
         shown.len(),
@@ -474,15 +497,47 @@ async fn identity_links_resolve_one_member_and_publish_only_consented_addresses(
     assert_eq!(shown, [address(161)]);
     assert!(c_cleared);
     assert!(pending.is_empty() && unknown.is_empty() && other_registry.is_empty());
-    // The hash, the registry contract and the addresses, and nothing else.
+    // The hash, the registry contract, its confirmation of the member, and the
+    // listed address with its loans, and nothing else.
+    let (verified_at, expires_at): (i64, i64) =
+        sqlx::query_as("SELECT verified_at,expires_at FROM credit_identities WHERE user_id=$1")
+            .bind(m)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(
         body,
         json!({
             "member_hash": hex::encode(&hash),
             "registry": registry,
+            "verification": {
+                "status": "verified",
+                "expires_at": expires_at,
+                "renewals": 0,
+                "history": [{
+                    "revision": 1,
+                    "verified_at": verified_at,
+                    "expires_at": expires_at,
+                    "tx_hash": format!("{:064x}", 9410),
+                }],
+            },
             "addresses": [address(161)],
+            "wallets": [{ "address": address(161), "loans": { "unpaid": 0, "paid": 0, "xlm": [] } }],
         })
     );
+    // A pending member, an unknown one and another registry all say nothing.
+    for (hash, registry) in [(&p_hash[..], &registry), (&[7; 32], &registry), (&hash, &elsewhere)] {
+        assert_eq!(
+            answer(hash, registry).await,
+            json!({
+                "member_hash": hex::encode(hash),
+                "registry": registry,
+                "verification": null,
+                "addresses": [],
+                "wallets": [],
+            })
+        );
+    }
 
     // A choice recorded at reservation shows only once the identity is confirmed.
     kyc::confirmed(&pool, p_attempt, 411).await;
@@ -492,6 +547,160 @@ async fn identity_links_resolve_one_member_and_publish_only_consented_addresses(
         confirmed.len()
     );
     assert_eq!(confirmed, [address(163)]);
+}
+
+#[tokio::test]
+#[ignore = "requires a fresh, disposable PLR_TEST_DATABASE_URL with all migrations"]
+async fn the_public_lookup_counts_each_wallets_own_loans_and_lists_every_renewal() {
+    let pool = pool().await;
+    let registry = kyc::test_registry();
+    let (user, h, _) = kyc::enroll(&pool, "wallet-doc-110", "wallet-person-110", 110, 480).await;
+    let hash = member_hash(&pool, user).await;
+    let look = async |at: i64| lookup(&pool, &hash, Some(registry.clone()), at).await.unwrap();
+    let now = Utc::now().timestamp();
+    // (unpaid, paid) for a listed address; Some(None) is an address alone.
+    let loans = |shown: &PublicWallets, seed: u8| {
+        let listed = shown.wallets.iter().find(|w| w.address == address(seed));
+        listed.map(|w| w.loans.as_ref().map(|l| (l.unpaid, l.paid)))
+    };
+    let case = |name: &str| CASES.iter().find(|c| c.name == name).unwrap();
+
+    // Each wallet shows the loans backed from it, and only those.
+    for seed in [111, 112, 113] {
+        link_as(&pool, &h, seed, Some(true)).await.unwrap();
+    }
+    let open = position(&pool, user, &address(111), case("partially repaid")).await;
+    on_stellar(&pool, open, 0x11_0000).await;
+    for (seed, name, lock) in [
+        (111, "settled, release queued", 0x11_0010),
+        (111, "reconciled, seizure queued", 0x11_0020),
+        (111, "cancelled, late lock not yet returned", 0x11_0030),
+        (111, "settled and released", 0x11_0040),
+        (112, "defaulted after seizure", 0x11_0050),
+        (112, "reconciling", 0x11_0060),
+    ] {
+        let loan = position(&pool, user, &address(seed), case(name)).await;
+        // The vault can also record an outcome, which moves no XLM.
+        if name == "settled and released" {
+            sqlx::query(
+                "INSERT INTO collateral_actions(collateral_id,action,status)
+                 SELECT id,'mark_repaid','done' FROM xlm_collateral WHERE loan_id=$1",
+            )
+            .bind(loan)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        on_stellar(&pool, loan, lock).await;
+    }
+    // A loan with no XLM behind it belongs to no wallet.
+    sqlx::query(
+        "INSERT INTO loans(borrower_id,product,principal,rate_bps,term_months,policy_version,
+            status,principal_outstanding)
+         SELECT $1,'deposit_backed',60000,200,3,id,'closed',0 FROM policy_versions WHERE active",
+    )
+    .bind(user)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let shown = look(now).await;
+    let counts = [111, 112, 113].map(|seed| loans(&shown, seed));
+    assert_eq!(counts, [Some(Some((1, 3))), Some(Some((2, 0))), Some(Some((0, 0)))]);
+    // Each loan, oldest first, with its lock, and its return or seizure once
+    // that is confirmed. The cancelled application was never a loan.
+    let moved = |seed: u8| {
+        let listed = shown.wallets.iter().find(|w| w.address == address(seed)).unwrap();
+        serde_json::to_value(&listed.loans.as_ref().unwrap().xlm).unwrap()
+    };
+    let tx = |n: i32| format!("{n:064x}");
+    let step = |status: &str, lock: i32, returned: Option<i32>, seized: Option<i32>| {
+        json!({
+            "status": status,
+            "lock_tx_hash": tx(lock),
+            "return_tx_hash": returned.map(tx),
+            "seizure_tx_hash": seized.map(tx),
+        })
+    };
+    println!("wallet-check | W5-03 | public XLM transactions | {} | {}", moved(111), moved(112));
+    assert_eq!(
+        moved(111),
+        json!([
+            step("unpaid", 0x11_0000, None, None),
+            step("paid", 0x11_0010, None, None),
+            step("paid", 0x11_0020, None, None),
+            step("paid", 0x11_0040, Some(0x11_0041), None),
+        ])
+    );
+    assert_eq!(
+        moved(112),
+        json!([
+            step("unpaid", 0x11_0050, None, Some(0x11_0051)),
+            step("unpaid", 0x11_0060, None, Some(0x11_0061)),
+        ])
+    );
+    assert_eq!(moved(113), json!([]));
+    // An application isn't a loan yet.
+    sqlx::query("UPDATE loans SET status='pending' WHERE id=$1")
+        .bind(open)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(loans(&look(now).await, 111), Some(Some((0, 3))));
+
+    // An address that passed to this member keeps the earlier one's loans out.
+    let (owner, oh, _) =
+        kyc::enroll(&pool, "wallet-doc-114", "wallet-person-114", 114, 482).await;
+    let theirs = position(&pool, owner, &address(114), case("settled and released")).await;
+    on_stellar(&pool, theirs, 0x11_0070).await;
+    link(&pool, &oh, 115).await.unwrap();
+    let old = wallet_id(&pool, owner, 114).await;
+    assert_eq!(unlink(&pool, &oh, old, 114).await, StatusCode::OK);
+    link_as(&pool, &h, 114, Some(true)).await.unwrap();
+    let inherited = loans(&look(now).await, 114);
+    assert_eq!(inherited, Some(Some((0, 0))));
+
+    // A listing signed before the transactions were part of it shows the address
+    // alone, until the member makes that wallet private and public again.
+    let mut earlier = Vec::new();
+    for version in [1, 2] {
+        publish(&pool, user, &address(112), version).await;
+        earlier.push(loans(&look(now).await, 112));
+    }
+    link_as(&pool, &h, 112, Some(false)).await.unwrap();
+    let hidden = loans(&look(now).await, 112);
+    link_as(&pool, &h, 112, Some(true)).await.unwrap();
+    let signed_again = loans(&look(now).await, 112);
+    println!(
+        "wallet-check | W5-03 | public loan counts (unpaid, paid) | {counts:?} | earlier member's address {inherited:?} | earlier wording {earlier:?}, private {hidden:?}, signed again {signed_again:?}"
+    );
+    assert_eq!(earlier, [Some(None), Some(None)]);
+    assert_eq!((hidden, signed_again), (None, Some(Some((2, 0)))));
+
+    // A renewal joins the history once it is confirmed, never before.
+    let first = look(now).await.verification.unwrap();
+    let (attempt, proof) =
+        kyc::renewal(&pool, user, &h, "wallet-doc-110", "wallet-person-110", 110).await;
+    assert_eq!(kyc::finish(&pool, &h, &proof).await, StatusCode::ACCEPTED);
+    let waiting = look(now).await.verification.unwrap();
+    kyc::confirmed(&pool, attempt, 481).await;
+    let renewed = look(now).await.verification.unwrap();
+    // It expires on the second, as in the contract.
+    let last_second = look(renewed.expires_at - 1).await.verification.unwrap().status;
+    let expired = look(renewed.expires_at).await.verification.unwrap().status;
+    let steps: Vec<(i64, &str)> =
+        renewed.history.iter().map(|c| (c.revision, c.tx_hash.as_str())).collect();
+    println!(
+        "wallet-check | public verification | renewals {} -> {} while waiting -> {} confirmed | a second before expiry {last_second} | at expiry {expired}",
+        first.renewals, waiting.renewals, renewed.renewals
+    );
+    assert_eq!((first.renewals, waiting.renewals, renewed.renewals), (0, 0, 1));
+    assert_eq!((first.expires_at, waiting.history.len()), (waiting.expires_at, 1));
+    assert_eq!(
+        steps,
+        [(1, format!("{:064x}", 9480).as_str()), (2, format!("{:064x}", 9481).as_str())]
+    );
+    assert!(renewed.expires_at > first.expires_at);
+    assert_eq!((renewed.status, last_second, expired), ("verified", "verified", "expired"));
 }
 
 #[tokio::test]

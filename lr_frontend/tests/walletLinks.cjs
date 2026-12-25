@@ -38,6 +38,12 @@ async function openSettings(browser, width, linked) {
         signedOut: false,
         lookups: [],
         lookupDown: false,
+        verification: { status: 'verified', expires_at: 1900000000, renewals: 1, history: [
+            { revision: 1, verified_at: 1800000000, expires_at: 1850000000, tx_hash: 'b'.repeat(64) },
+            { revision: 2, verified_at: 1840000000, expires_at: 1900000000, tx_hash: 'c'.repeat(64) },
+        ] },
+        // What each listed wallet backed; one listed under the earlier wording has null.
+        loans: {},
     }
     const sent = key => engine.requests.filter(r => r.key === key)
     const onlyLink = row => !engine.wallets.some(w => w !== row && w.status === 'active')
@@ -59,8 +65,11 @@ async function openSettings(browser, width, linked) {
         if (lookup) {
             engine.lookups.push(lookup[1])
             if (engine.lookupDown) return refuse(500, 'Unable to load public wallets')
-            return ok({ member_hash: lookup[1], registry: registryContract, addresses: lookup[1] === memberHash
-                ? engine.wallets.filter(w => w.status === 'active' && w.public).map(w => w.address) : [] })
+            const known = lookup[1] === memberHash
+            const addresses = known ? engine.wallets.filter(w => w.status === 'active' && w.public).map(w => w.address) : []
+            return ok({ member_hash: lookup[1], registry: registryContract,
+                verification: known ? engine.verification : null, addresses,
+                wallets: addresses.map(a => ({ address: a, loans: a in engine.loans ? engine.loans[a] : { unpaid: 0, paid: 0 } })) })
         }
         if (engine.signedOut) return refuse(401, 'Not authenticated')
         if (key === '/auth/session') {
@@ -374,8 +383,9 @@ async function manyWallets(browser, width) {
     await finish()
 }
 
-// Task 5: the public page of a credit identity. It opens signed out, lists only
-// the wallets the member made public, and follows a change of mind.
+// Task 5: the public page of a credit identity. It opens signed out, shows the
+// verification and its renewals, lists only the wallets the member made public,
+// each with its own loan status, and follows a change of mind.
 async function publicIdentity(browser, width) {
     const { page, engine, activeRow, toast, idle, finish } = await openSettings(browser, width, 'ABC')
     // C was public once, and has since been removed.
@@ -402,7 +412,9 @@ async function publicIdentity(browser, width) {
         await page.goto(origin + '/identity/' + reference, { waitUntil: 'domcontentloaded' })
         await page.getByRole('heading', { name: 'Credit identity', exact: true }).waitFor()
     }
-    const rows = page.locator('a.records-wallet')
+    const rows = page.locator('a.records-wallet-link')
+    const cardOf = title => page.locator('.lending-card', { has: page.getByRole('heading', { name: title, exact: true }) })
+    const reference = cardOf('Member reference')
     const fits = async () => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0)
 
     // A visitor with no account sees A in full, linked to Testnet, and neither
@@ -421,21 +433,88 @@ async function publicIdentity(browser, width) {
     assert.equal(await page.locator('meta[name=robots]').getAttribute('content'), 'noindex, nofollow')
     await fits()
 
-    // Made private again, the address is gone the next time the page is opened.
-    // An identity nobody has heard of reads exactly the same.
-    engine.wallets[0].public = false
+    // The verification, with the transaction behind it and behind each renewal.
+    const pill = reference.locator('.lending-card-head .lending-loan-status')
+    const facts = () => reference.locator('.records-facts > div').evaluateAll(all =>
+        all.map(fact => [fact.children[0].textContent, fact.children[1].textContent]))
+    const when = secs => page.evaluate(s => {
+        const date = new Date(s * 1000)
+        return date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) + ' · '
+            + date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+    }, secs)
+    assert.equal(await pill.textContent(), 'Verified')
+    assert.deepEqual(await facts(), [['Valid until', await when(1900000000)], ['Renewals', '1']])
+    assert.deepEqual(await reference.locator('.records-timeline li').evaluateAll(all =>
+        all.map(step => [step.querySelector('b').textContent, step.children[1].textContent, step.querySelector('a').href])), [
+        ['Verified', await when(1800000000), 'https://stellar.expert/explorer/testnet/tx/' + 'b'.repeat(64)],
+        ['Renewed', await when(1840000000), 'https://stellar.expert/explorer/testnet/tx/' + 'c'.repeat(64)],
+    ])
+
+    // Each wallet has its own loans, with a link for each time their XLM moved.
+    // A paid one is still waiting for its return. B was listed under an earlier
+    // wording, C's engine sends counts alone, and the verification has expired.
+    Object.assign(engine.wallets[1], { public: true })
+    Object.assign(engine.wallets[2], { status: 'active' })
+    engine.wallets.push({ ...engine.wallets[2], id: 'wallet-3', address: address('D') })
+    const moved = (status, lock, back, seized) => ({ status, lock_tx_hash: lock && lock.repeat(64),
+        return_tx_hash: back ? back.repeat(64) : null, seizure_tx_hash: seized ? seized.repeat(64) : null })
+    Object.assign(engine.loans, {
+        [address('A')]: { unpaid: 1, paid: 3, xlm: [
+            moved('paid', '1', '2'), moved('paid', '3', null, '4'), moved('paid', '5'), moved('unpaid', '6')] },
+        [address('B')]: null,
+        [address('C')]: { unpaid: 0, paid: 1 },
+        [address('D')]: { unpaid: 0, paid: 0, xlm: [] },
+        [address('E')]: { unpaid: 1, paid: 0, xlm: [moved('unpaid', null)] },
+    })
+    engine.wallets.push({ ...engine.wallets[2], id: 'wallet-4', address: address('E') })
+    Object.assign(engine.verification, { status: 'expired' })
+    await open(memberHash)
+    await rows.first().waitFor()
+    assert.deepEqual(await page.locator('.records-wallet').evaluateAll(all => all.map(row =>
+        [row.querySelector('a').textContent, [...row.querySelector('.records-wallet-loans').children].map(part => part.textContent)])), [
+        [address('A'), ['1 unpaid loan', '3 paid loans']],
+        [address('B'), ['Loan status not shared']],
+        [address('C'), ['1 paid loan']],
+        [address('D'), ['No loans from this wallet']],
+        [address('E'), ['1 unpaid loan']],
+    ])
+    const onStellar = digit => 'https://stellar.expert/explorer/testnet/tx/' + digit.repeat(64)
+    assert.deepEqual(await page.locator('.records-wallet').evaluateAll(all => all.map(row =>
+        [...row.querySelectorAll('.records-wallet-xlm li')].map(loan =>
+            [...loan.children].map(part => part.href ? [part.textContent, part.href] : part.textContent)))), [
+        [
+            ['Paid loan', ['XLM locked', onStellar('1')], ['XLM returned', onStellar('2')]],
+            ['Paid loan', ['XLM locked', onStellar('3')], ['XLM seized', onStellar('4')]],
+            ['Paid loan', ['XLM locked', onStellar('5')]],
+            ['Unpaid loan', ['XLM locked', onStellar('6')]],
+        ],
+        [], [], [],
+        [['Unpaid loan', 'No Stellar transaction recorded']],
+    ])
+    // Read aloud, each link says which transaction it opens, and it opens apart.
+    const returned = page.getByRole('link', { name: 'XLM returned, transaction 22222…2222', exact: true })
+    assert.deepEqual([await returned.getAttribute('target'), await returned.getAttribute('rel')], ['_blank', 'noreferrer noopener'])
+    assert.equal(await pill.textContent(), 'Expired')
+    assert.deepEqual((await facts())[0], ['Expired', await when(1900000000)])
+    await fits()
+
+    // Made private again, the addresses are gone the next time the page is
+    // opened. The verification stays: the contract shows it to anyone too.
+    for (const wallet of engine.wallets) wallet.public = false
     const empty = 'No public wallets are listed for this reference. Members can keep their wallets private.'
-    for (const reference of [memberHash, 'd'.repeat(64)]) {
-        await open(reference)
+    const unconfirmed = reference.getByText('There’s no confirmed verification for this reference.', { exact: true })
+    for (const [hash, confirmed] of [[memberHash, 1], ['d'.repeat(64), 0]]) {
+        await open(hash)
         await page.getByText(empty, { exact: true }).waitFor()
         assert.equal(await rows.count(), 0)
+        assert.deepEqual([await pill.count(), await unconfirmed.count()], [confirmed, 1 - confirmed])
     }
     await fits()
 
     // A broken link is explained without asking the engine about it.
     const asked = engine.lookups.length
-    for (const reference of [memberHash.slice(1), memberHash.toUpperCase(), 'z'.repeat(64)]) {
-        await open(reference)
+    for (const broken of [memberHash.slice(1), memberHash.toUpperCase(), 'z'.repeat(64)]) {
+        await open(broken)
         await page.getByText('That isn’t a valid member reference. Check that you have the whole link.', { exact: true }).waitFor()
     }
     assert.equal(engine.lookups.length, asked)
@@ -444,7 +523,8 @@ async function publicIdentity(browser, width) {
     engine.lookupDown = true
     await open(memberHash)
     await page.getByText('Couldn’t load the public wallets. Please try again later.', { exact: true }).waitFor()
-    assert.equal(await page.getByText(empty, { exact: true }).count(), 0)
+    await page.getByText('Couldn’t load the verification status. Please try again later.', { exact: true }).waitFor()
+    assert.equal(await page.getByText(empty, { exact: true }).count() + await unconfirmed.count(), 0)
     await finish()
 }
 

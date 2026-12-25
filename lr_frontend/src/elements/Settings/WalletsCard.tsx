@@ -202,8 +202,11 @@ export default function WalletsCard() {
                                         disabled={busy}
                                     />
                                     <span>
-                                        List the new address publicly. Anyone can look it up under your public member hash.
-                                        You can make it private again at any time.
+                                        List the new address publicly. Anyone can look it up under your public member hash,
+                                        with how many paid and unpaid loans it backed and the Stellar transactions that
+                                        locked, returned or seized its XLM. The public loan records show the same
+                                        transactions with each loan’s amount and payments. You can make it private again at
+                                        any time.
                                     </span>
                                 </label>
                             )}

@@ -97,9 +97,9 @@ const EXEMPT_PATHS: &[&str] = &[
 ];
 
 /// `GET /public/credit-identities/{member_hash}/wallets`, the lookup members
-/// agree to when they list an address ("Anyone can look up this address under
-/// my public member hash"). It must open in a plain browser, so it needs no
-/// key. Only this read: no session, and nothing in the answer is private.
+/// agree to when they list an address ("Anyone can look up this address ...
+/// under my public member hash"). It must open in a plain browser, so it needs
+/// no key. Only this read: no session, and nothing in the answer is private.
 /// A caller that does send a key still gets a sealed response.
 fn is_public_lookup(method: &Method, path: &str) -> bool {
     method == Method::GET
