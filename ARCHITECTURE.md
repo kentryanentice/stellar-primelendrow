@@ -67,7 +67,7 @@ lr_engine/       Rust engine — the primary backend
   src/api/         users/ · kyc/ · wallets/ · credit/ · lending/
   src/routes/      the HTTP surface (/api/v1)
   src/infra/       database, storage, mailer client, price oracle, crypto helpers
-  src/migrations/  the SQL schema, 001 … 061 (applied in order)
+  src/migrations/  the SQL schema, 001 … 062 (applied in order)
   scripts/         registry signing, integration checks and operations
 lr_contracts/    Soroban contracts (soroban-sdk 30):
   collateral_vault    XLM collateral custody (lock / claim / release / seize)
@@ -138,7 +138,11 @@ The private schema spans migrations `001`–`059`. The following tables cover th
 - `lending_policy` — versioned rate & limit tiers (changing a rule is a new
   version; live loans keep the parameters they were issued under)
 - `deposits` — pool deposits and their status (Available / Reserved / Locked)
-- `loans` — loan records: amount, term, product, rate, schedule, status
+- `loans` — loan records: amount, term, product, rate, schedule, status, and the
+  credit identity the loan was taken under (`062`). The engine sets that hash
+  when the loan is applied for, and it never changes. The borrower and
+  administrators can see it; the public loan book can't show it. Loans of
+  members approved before the registry have none
 - `guarantors` — guarantor invitations and their locked backing (cap of 2)
 - `xlm_collateral` — the link between a loan and its on-chain XLM lock, plus
   the XLM/PHP rate that position was priced at and the feeds behind it (`025`)
@@ -540,7 +544,7 @@ for the public preview, full private build and isolated database tests.
   KYC capture on a real phone over LAN.
 - **Engine** — the Rust binary (`lr_engine`) against a **Supabase-hosted
   PostgreSQL** database; the schema is defined by the ordered migrations
-  `001`–`061` in `src/migrations/`.
+  `001`–`062` in `src/migrations/`.
 - **Identity worker** — [On-demand Testnet signing job](lr_engine/scripts/CREDIT_IDENTITY.md#deploy-the-on-demand-signer).
 - **Contracts** — the vault and four registries use `soroban-sdk` 30.
   [Build instructions](lr_contracts/README.md) use Stellar CLI 30.1.0 to

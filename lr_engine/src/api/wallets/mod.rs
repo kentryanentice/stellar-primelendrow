@@ -1,7 +1,7 @@
 mod challenge;
 mod connect;
 mod disconnect;
-mod identity;
+pub(crate) mod identity;
 mod list;
 mod obligations;
 mod proof;

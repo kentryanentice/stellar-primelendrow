@@ -123,6 +123,9 @@ pub struct LoanView {
     pub disbursed_at: Option<i64>,
     pub closed_at: Option<i64>,
     pub created_at: i64,
+    /// The credit identity the loan was taken under, in hex (062). None when
+    /// the borrower had no credit identity.
+    pub member_hash: Option<String>,
     pub schedule: Vec<ScheduleView>,
     pub collateral: Option<CollateralView>,
     pub guarantors: Vec<GuarantorView>,
@@ -146,6 +149,7 @@ type LoanRow = (
     Option<i64>,
     Option<i64>,
     i64,
+    Option<String>,
 );
 
 /// Four bounded round trips for all the related data, shared by both list shapes.
@@ -242,6 +246,7 @@ async fn build_loan_views(
                 disbursed_at,
                 closed_at,
                 created_at,
+                member_hash,
             ) = row;
             let collateral = positions.remove(&id).map(
                 |(
@@ -310,6 +315,7 @@ async fn build_loan_views(
                 disbursed_at,
                 closed_at,
                 created_at,
+                member_hash,
                 schedule: by_loan.remove(&id).unwrap_or_default(),
                 collateral,
                 guarantors: guarantors.remove(&id).unwrap_or_default(),
@@ -335,7 +341,7 @@ pub async fn list(
 
     let loan_rows: Vec<LoanRow> = sqlx::query_as(
         "SELECT id, product, principal, rate_bps, term_months, status,
-                principal_outstanding, disbursed_at, closed_at, created_at
+                principal_outstanding, disbursed_at, closed_at, created_at, encode(member_hash, 'hex')
            FROM public.loans
           WHERE borrower_id = $1 AND (NOT $2
             OR status IN ('active','pending','reconciling','defaulted')
@@ -417,7 +423,7 @@ pub async fn history(
 
     let loan_rows: Vec<LoanRow> = sqlx::query_as(
         "SELECT id, product, principal, rate_bps, term_months, status,
-                principal_outstanding, disbursed_at, closed_at, created_at
+                principal_outstanding, disbursed_at, closed_at, created_at, encode(member_hash, 'hex')
            FROM public.loans
           WHERE borrower_id = $1
           ORDER BY created_at DESC, id

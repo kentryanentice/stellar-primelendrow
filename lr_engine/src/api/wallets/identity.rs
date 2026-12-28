@@ -1,5 +1,5 @@
 //! The signed-in member's confirmed credit identity, resolved on the server.
-//! Wallet requests never accept an owner ID or member hash from the client.
+//! Wallet and loan requests never accept an owner ID or member hash from the client.
 
 use sqlx::PgExecutor;
 use uuid::Uuid;

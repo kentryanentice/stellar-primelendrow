@@ -9,14 +9,15 @@
 //! so it isn't here either.
 //!
 //! The wallet part is the active, consented addresses, each with how many paid
-//! and unpaid loans it backed for this member, and the Stellar transactions
-//! that locked, returned or seized the XLM. The public loan book
-//! (`lending::public`) never says whose a loan is, but it shows the same
-//! transactions, so these let anyone match a listed wallet to its loans there.
-//! The signed listing says so. No loan reference, amount or date is added here,
-//! and no labels, account details, signatures or KYC data. An unknown member and
-//! one whose identity isn't confirmed get the same empty response. The website
-//! shows it at /identity/{member_hash}.
+//! and unpaid loans it backed for this member, and for each of them its ID and
+//! the Stellar transactions that locked, returned or seized the XLM. A loan is
+//! here only when the identity hash saved on it (062) is this member's. The
+//! public loan book (`lending::public`) never says whose a loan is, but it shows
+//! the same transactions, so a listed wallet could already be matched to its
+//! loans there, and the signed listing says so. The ID opens that same record.
+//! No amount or date is added here, and no labels, account details, signatures
+//! or KYC data. An unknown member and one whose identity isn't confirmed get the
+//! same empty response. The website shows it at /identity/{member_hash}.
 
 use axum::{
     Extension, Json,
@@ -26,6 +27,7 @@ use axum::{
 use chrono::Utc;
 use serde::Serialize;
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use super::identity;
 use super::proof::LOANS_DISCLOSED_FROM;
@@ -82,9 +84,11 @@ pub struct PublicLoans {
     pub xlm: Vec<LoanXlm>,
 }
 
-/// The confirmed Stellar transactions that moved one loan's XLM.
+/// One loan, and the confirmed Stellar transactions that moved its XLM.
 #[derive(Serialize)]
 pub struct LoanXlm {
+    /// Opens the loan's public record, at `/public/loans/{loan_id}`.
+    pub loan_id: Uuid,
     /// `unpaid` or `paid`, as counted in `PublicLoans`.
     pub status: &'static str,
     pub lock_tx_hash: Option<String>,
@@ -178,7 +182,8 @@ async fn verification(
 
 /// Active, consented links of the confirmed member `hash` in `registry`. An
 /// address can pass to another member once its loans are cleared, so only
-/// loans of the member who holds it now are included.
+/// loans of the member who holds it now are included, and only those that were
+/// saved with that member's identity hash.
 pub(super) async fn published(
     pool: &PgPool,
     hash: &[u8],
@@ -187,7 +192,7 @@ pub(super) async fn published(
     // One row per loan, or a single row without one. A queued vault action has
     // moved nothing yet, and a mark_* action never moves XLM.
     let rows: Vec<LoanRow> = sqlx::query_as(
-        "SELECT w.address, w.disclosure_version >= $3 AS disclosed, x.paid,
+        "SELECT w.address, w.disclosure_version >= $3 AS disclosed, x.id AS loan_id, x.paid,
                 x.lock_tx_hash, x.return_tx_hash, x.seizure_tx_hash
            FROM public.wallet_identity_links w
            LEFT JOIN LATERAL (
@@ -200,7 +205,7 @@ pub(super) async fn published(
                   LEFT JOIN public.collateral_actions a
                     ON a.collateral_id = c.id AND a.status = 'done'
                  WHERE c.wallet_address = w.address AND c.user_id = w.user_id
-                   AND w.disclosure_version >= $3
+                   AND l.member_hash = w.member_hash AND w.disclosure_version >= $3
                    AND l.status IN ('active', 'defaulted', 'reconciling', 'closed', 'reconciled')
                  GROUP BY l.id, c.id
            ) x ON true
@@ -222,9 +227,10 @@ pub(super) async fn published(
             });
         }
         let loans = wallets.last_mut().and_then(|w| w.loans.as_mut());
-        if let (Some(loans), Some(paid)) = (loans, row.paid) {
+        if let (Some(loans), Some(loan_id), Some(paid)) = (loans, row.loan_id, row.paid) {
             *(if paid { &mut loans.paid } else { &mut loans.unpaid }) += 1;
             loans.xlm.push(LoanXlm {
+                loan_id,
                 status: if paid { "paid" } else { "unpaid" },
                 lock_tx_hash: row.lock_tx_hash,
                 return_tx_hash: row.return_tx_hash,
@@ -235,11 +241,13 @@ pub(super) async fn published(
     Ok(wallets)
 }
 
-/// One listed address with one of its loans. `paid` is None without a loan.
+/// One listed address with one of its loans. `loan_id` and `paid` are None
+/// without a loan.
 #[derive(sqlx::FromRow)]
 struct LoanRow {
     address: String,
     disclosed: bool,
+    loan_id: Option<Uuid>,
     paid: Option<bool>,
     lock_tx_hash: Option<String>,
     return_tx_hash: Option<String>,

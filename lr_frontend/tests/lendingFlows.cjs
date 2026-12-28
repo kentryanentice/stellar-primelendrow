@@ -75,10 +75,11 @@ async function check(browser, width) {
     const loanId = member['/loans/history'].items[0].id
     const lockKey = `plr:lock:Test SDF Network ; September 2015:${vault}:${loanId}`
     const lockHash = 'a'.repeat(64)
+    let memberHash = null
     // The member's loan list, with the loan backed by XLM from A instead.
     const backedByA = (key, loan, collateral) => {
         const data = structuredClone(member[key])
-        Object.assign((data.items ?? data.loans)[0], { product: 'xlm_collateral', ...loan, collateral: {
+        Object.assign((data.items ?? data.loans)[0], { product: 'xlm_collateral', member_hash: memberHash, ...loan, collateral: {
             ...lockTerms, wallet_address: address('A'), locked_stroops: 0, lock_tx_hash: null,
             principal_centavos: 60000, health_pct: null, contract_id: vault, return_due: false, can_claim: false, ...collateral,
         } })
@@ -391,6 +392,23 @@ async function check(browser, width) {
         resume.click(),
     ])
     assert.deepEqual(confirmations, [{ loan_id: loanId, tx_hash: lockHash }])
+
+    // An open loan row names the credit identity it was taken under, or says
+    // there is none. An engine that doesn't send it yet shows neither.
+    const identityLink = page.locator('.lending-loan-detail a[href^="/identity/"]')
+    const noIdentity = page.getByText('No credit identity on this loan')
+    for (const [hash, links, none] of [['f'.repeat(64), 1, 0], [null, 0, 1], [undefined, 0, 0]]) {
+        memberHash = hash
+        await visit('/borrow', 'resume')
+        await loanRow.click()
+        await page.locator('.lending-loan-detail').waitFor()
+        assert.deepEqual([await identityLink.count(), await noIdentity.count()], [links, none])
+        if (links) {
+            assert.equal(await identityLink.getAttribute('href'), '/identity/' + hash)
+            assert.equal(await identityLink.innerText(), 'fffff…ffff')
+        }
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0)
+    }
 
     // W11-01 and W11-02, the browser part: a loan locked from A, with one
     // payment. Its two rows follow the wallet app and the member's links.

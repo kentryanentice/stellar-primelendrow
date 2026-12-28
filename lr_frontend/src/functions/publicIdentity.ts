@@ -17,9 +17,11 @@ export type PublicVerification = {
     history: PublicConfirmation[]
 }
 
-/** The confirmed Stellar transactions that moved one loan's XLM. A return or
- *  seizure that is still waiting is null. */
+/** One loan, and the confirmed Stellar transactions that moved its XLM. A return
+ *  or seizure that is still waiting is null. */
 export type PublicLoanXlm = {
+    /** Opens its public record. Missing on an engine from before it was added. */
+    loan_id?: string
     status: 'unpaid' | 'paid'
     lock_tx_hash: string | null
     return_tx_hash: string | null

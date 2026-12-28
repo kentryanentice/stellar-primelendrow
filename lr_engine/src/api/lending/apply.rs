@@ -28,6 +28,7 @@ use super::policy;
 use super::pricing;
 use super::shared::{db_err, disburse, has_unsettled_default, ledger_err, validate_centavos, validate_product};
 use crate::api::users::shared::{E, require_verified_user};
+use crate::api::wallets::identity;
 use crate::infra::stellar;
 
 #[derive(Deserialize, Serialize, PartialEq)]
@@ -341,6 +342,20 @@ pub async fn apply(
         .await
         .map_err(|e| db_err(e, "lock borrower"))?;
     crate::api::kyc::registry::require_current(&mut tx, user_id).await?;
+    // The credit identity this loan is recorded under for life (062), read here
+    // and never taken from the request. It is the member's, so it doesn't change
+    // with the wallet or with a renewal. Without a registry, members were
+    // approved by hand and have none; the check above already refused a registry
+    // that is set but unusable.
+    let member_hash = match identity::registry() {
+        None => None,
+        Some(registry) => Some(
+            identity::confirmed_member(&mut *tx, user_id, &registry)
+                .await
+                .map_err(|e| db_err(e, "borrower identity"))?
+                .ok_or((StatusCode::FORBIDDEN, "Current credit identity verification required"))?,
+        ),
+    };
 
     // An unsettled obligation of any shape blocks a new loan. Two of these are
     // not "open" in the everyday sense but are obligations all the same:
@@ -439,8 +454,8 @@ pub async fn apply(
     let loan_id: Uuid = sqlx::query_scalar(
         "INSERT INTO public.loans
             (borrower_id, product, principal, rate_bps, term_months, policy_version,
-             borrower_cover_centavos, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending')
+             borrower_cover_centavos, member_hash, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending')
          RETURNING id",
     )
     .bind(user_id)
@@ -450,6 +465,7 @@ pub async fn apply(
     .bind(p.term_months)
     .bind(rules.id)
     .bind(cover_total)
+    .bind(&member_hash)
     .fetch_one(&mut *tx)
     .await
     .map_err(|e| {
@@ -480,6 +496,7 @@ pub async fn apply(
                 "product": product, "amount": amount, "term_months": p.term_months,
                 "rate_bps": rate, "score": score, "consent": terms, "wallet_id": p.wallet_id,
                 "deposit_cover": p.deposit_cover, "xlm_cover": p.xlm_cover,
+                "member_hash": member_hash.as_ref().map(hex::encode),
                 "pledges": p.guarantors.iter().map(|g| g.pledge_amount).collect::<Vec<_>>()
             }),
             actor_id: Some(user_id),
@@ -687,4 +704,158 @@ pub async fn apply(
     tx.commit().await.map_err(|e| db_err(e, "commit apply"))?;
     tracing::info!(%user_id, %loan_id, product, amount, "loan application recorded");
     Ok(Json(response))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{
+        kyc::regression as kyc,
+        lending::{admin, deposit, loans, public, rails, regression},
+    };
+    use axum::extract::{Path, Query};
+    use serde_json::{from_value, json};
+
+    /// Has its own run in scripts/check_integration.sh. A loan takes a credit
+    /// identity only where a registry is configured, and the other checks run
+    /// without one.
+    #[tokio::test]
+    #[ignore = "requires a disposable PLR_TEST_DATABASE_URL and the test registry in CREDIT_IDENTITY_CONTRACT_ID"]
+    async fn a_loan_keeps_its_borrowers_credit_identity() {
+        let pool = PgPool::connect(&std::env::var("PLR_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let registry = identity::registry().unwrap();
+        assert_eq!(registry, kyc::test_registry());
+        let rules = policy::active(&pool).await.unwrap().id;
+        // The hash in the request is not the borrower's. Nothing may read it.
+        let borrow = async |h: &HeaderMap| {
+            let input = json!({"product":"deposit_backed","amount":60000,"term_months":3,"member_hash":"00".repeat(32),
+                "consent":{"policy_id":rules,"rate_bps":200,"deposit_hold":66667,"stroops":0,"accepted":true}});
+            apply(Extension(pool.clone()), h.clone(), Json(from_value(input).unwrap())).await.map(|r| r.0.loan_id)
+        };
+        // What the loan and its application event say.
+        let recorded = async |loan: Uuid| -> (Option<Vec<u8>>, Option<String>) {
+            sqlx::query_as(
+                "SELECT l.member_hash, (SELECT e.payload->>'member_hash' FROM ledger_events e
+                    WHERE e.loan_id=l.id AND e.kind='loan_applied') FROM loans l WHERE l.id=$1",
+            )
+            .bind(loan)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        };
+
+        // Approved by hand, so there is no identity: no loan either.
+        let (by_hand, _, by_hand_h) = regression::member(&pool, "User").await;
+        assert_eq!(borrow(&by_hand_h).await.unwrap_err().0, StatusCode::FORBIDDEN);
+        let refused: i64 = sqlx::query_scalar("SELECT count(*) FROM loans WHERE borrower_id=$1")
+            .bind(by_hand)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(refused, 0);
+
+        let (user, h, _) = kyc::enroll(&pool, "loan-doc-210", "loan-person-210", 210, 500).await;
+        let (other, _, _) = kyc::enroll(&pool, "loan-doc-211", "loan-person-211", 211, 501).await;
+        let hash = identity::confirmed_member(&pool, user, &registry).await.unwrap().unwrap();
+        let others = identity::confirmed_member(&pool, other, &registry).await.unwrap().unwrap();
+        assert_ne!(hash, others);
+        let hex = hex::encode(&hash);
+        let (claim, payment) = regression::payment(&pool, user, None).await;
+        deposit::credit(&pool, user, &claim, rails::Captured { payment, rail: "stripe" }).await.unwrap();
+
+        let first = borrow(&h).await.unwrap();
+        assert_eq!(recorded(first).await, (Some(hash.clone()), Some(hex.clone())));
+
+        // Settled, renewed through a second wallet, and the first one removed:
+        // the next loan is still under the same identity.
+        sqlx::query("UPDATE loans SET status='closed',principal_outstanding=0 WHERE id=$1")
+            .bind(first)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let key = ed25519_dalek::SigningKey::from_bytes(&[212; 32]);
+        let second_wallet = stellar_strkey::ed25519::PublicKey(key.verifying_key().to_bytes());
+        sqlx::query("INSERT INTO wallets(user_id,address,source,status) VALUES($1,$2,'user_added','active')")
+            .bind(user)
+            .bind(format!("{second_wallet}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (attempt, proof) = kyc::renewal(&pool, user, &h, "loan-doc-210", "loan-person-210", 212).await;
+        assert_eq!(kyc::finish(&pool, &h, &proof).await, StatusCode::ACCEPTED);
+        kyc::confirmed(&pool, attempt, 502).await;
+        sqlx::query("UPDATE wallets SET status='disconnected',disconnected_at=1 WHERE user_id=$1 AND address<>$2")
+            .bind(user)
+            .bind(format!("{second_wallet}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let revision: i64 = sqlx::query_scalar("SELECT revision FROM credit_identities WHERE user_id=$1")
+            .bind(user)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(revision, 2);
+        let second = borrow(&h).await.unwrap();
+        assert_eq!(recorded(second).await, (Some(hash.clone()), Some(hex.clone())));
+
+        // The database refuses another member's identity, and any change.
+        let set = async |loan: Uuid, to: Option<&Vec<u8>>| {
+            sqlx::query("UPDATE loans SET member_hash=$2 WHERE id=$1").bind(loan).bind(to).execute(&pool).await
+        };
+        let old_loan = async |to: Option<&Vec<u8>>| {
+            sqlx::query_scalar::<_, Uuid>(
+                "INSERT INTO loans(borrower_id,product,principal,rate_bps,term_months,policy_version,status,member_hash)
+                 VALUES($1,'deposit_backed',60000,200,3,$2,'closed',$3) RETURNING id",
+            )
+            .bind(user)
+            .bind(rules)
+            .bind(to)
+            .fetch_one(&pool)
+            .await
+        };
+        assert!(set(second, Some(&others)).await.is_err());
+        assert!(set(second, None).await.is_err());
+        assert!(old_loan(Some(&others)).await.is_err());
+        // A loan from before 062 can be filled in once, with the borrower's own.
+        let old = old_loan(None).await.unwrap();
+        assert!(set(old, Some(&others)).await.is_err());
+        set(old, Some(&hash)).await.unwrap();
+        assert!(set(old, None).await.is_err());
+
+        // The borrower and Operations see it. The public loan book doesn't.
+        let ext = || Extension(pool.clone());
+        let recent = Query(from_value(json!({"recent":true})).unwrap());
+        let mine = loans::list(ext(), h.clone(), recent).await.unwrap().0.loans;
+        let page = loans::history(ext(), h.clone(), Json(from_value(json!({})).unwrap())).await.unwrap().0.items;
+        assert_eq!((mine.len(), page.len()), (3, 3));
+        assert!(mine.iter().chain(&page).all(|l| l.member_hash.as_ref() == Some(&hex)));
+        // Both lists come in pages, and the other checks left loans here too.
+        let (_, _, admin_h) = regression::member(&pool, "Admin").await;
+        let mut book = Vec::new();
+        for page in 1.. {
+            let input = Json(from_value(json!({"filter":"open","page":page})).unwrap());
+            let listed = admin::loans::list(ext(), admin_h.clone(), input).await.unwrap().0;
+            book.extend(listed.items);
+            if page >= listed.total_pages {
+                break;
+            }
+        }
+        assert_eq!(book.iter().find(|l| l.id == second).unwrap().member_hash.as_ref(), Some(&hex));
+        let mut published = String::new();
+        for page in 1.. {
+            let listed = public::list(ext(), Query(from_value(json!({"page":page})).unwrap())).await.unwrap().0;
+            published += &json!(listed).to_string();
+            if page >= listed.total_pages {
+                break;
+            }
+        }
+        assert!(published.contains(&second.to_string()));
+        published += &json!(public::detail(ext(), Path(second)).await.unwrap().0).to_string();
+        assert!(!published.contains(&hex) && !published.contains("member_hash"));
+
+        println!(
+            "loan-check | 1.1 | two loans, one before and one after renewing through another wallet | same member hash | without an identity 403 | another member's hash and later changes refused | not on the public loan book"
+        );
+    }
 }

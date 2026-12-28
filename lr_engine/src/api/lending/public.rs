@@ -718,7 +718,7 @@ mod tests {
     const PERSONAL: &[&str] = &[
         "user_id", "borrower_id", "guarantor_id", "borrower", "username", "email", "wallet",
         "wallet_address", "payer_id", "rail_ref", "reference", "capture_id", "score", "actor_id",
-        "name", "phone", "address",
+        "name", "phone", "address", "member_hash",
     ];
 
     fn keys(value: &serde_json::Value, out: &mut Vec<String>) {

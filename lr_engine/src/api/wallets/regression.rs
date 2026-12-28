@@ -12,6 +12,7 @@ use super::{
 use crate::api::{kyc::regression as kyc, lending, users::shared::E};
 use axum::{
     Extension, Json,
+    extract::Path,
     http::{HeaderMap, StatusCode},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -249,7 +250,8 @@ const CASES: [Case; 10] = [
     Case { check: "W10-05", name: "settled and released", loan: "closed", xlm: "released", outstanding: 0, action: Some(("release", "done")), blocked: false },
 ];
 
-/// A loan backed by XLM locked from `address`, in the case's loan and vault states.
+/// A loan backed by XLM locked from `address`, in the case's loan and vault
+/// states, saved with the borrower's identity hash as `apply` does.
 async fn position(pool: &PgPool, borrower: Uuid, address: &str, case: &Case) -> Uuid {
     let rules: i64 = sqlx::query_scalar("SELECT id FROM policy_versions WHERE active")
         .fetch_one(pool)
@@ -257,13 +259,14 @@ async fn position(pool: &PgPool, borrower: Uuid, address: &str, case: &Case) -> 
         .unwrap();
     let loan: Uuid = sqlx::query_scalar(
         "INSERT INTO loans(borrower_id,product,principal,rate_bps,term_months,policy_version,
-            status,principal_outstanding)
-         VALUES($1,'xlm_collateral',60000,200,3,$2,$3,$4) RETURNING id",
+            status,principal_outstanding,member_hash)
+         VALUES($1,'xlm_collateral',60000,200,3,$2,$3,$4,$5) RETURNING id",
     )
     .bind(borrower)
     .bind(rules)
     .bind(case.loan)
     .bind(case.outstanding)
+    .bind(confirmed_member(pool, borrower, &kyc::test_registry()).await.unwrap())
     .fetch_one(pool)
     .await
     .unwrap();
@@ -571,6 +574,7 @@ async fn the_public_lookup_counts_each_wallets_own_loans_and_lists_every_renewal
     }
     let open = position(&pool, user, &address(111), case("partially repaid")).await;
     on_stellar(&pool, open, 0x11_0000).await;
+    let mut ids = vec![open];
     for (seed, name, lock) in [
         (111, "settled, release queued", 0x11_0010),
         (111, "reconciled, seizure queued", 0x11_0020),
@@ -592,6 +596,7 @@ async fn the_public_lookup_counts_each_wallets_own_loans_and_lists_every_renewal
             .unwrap();
         }
         on_stellar(&pool, loan, lock).await;
+        ids.push(loan);
     }
     // A loan with no XLM behind it belongs to no wallet.
     sqlx::query(
@@ -606,15 +611,16 @@ async fn the_public_lookup_counts_each_wallets_own_loans_and_lists_every_renewal
     let shown = look(now).await;
     let counts = [111, 112, 113].map(|seed| loans(&shown, seed));
     assert_eq!(counts, [Some(Some((1, 3))), Some(Some((2, 0))), Some(Some((0, 0)))]);
-    // Each loan, oldest first, with its lock, and its return or seizure once
-    // that is confirmed. The cancelled application was never a loan.
+    // Each loan, oldest first, with its ID, its lock, and its return or seizure
+    // once that is confirmed. The cancelled application was never a loan.
     let moved = |seed: u8| {
         let listed = shown.wallets.iter().find(|w| w.address == address(seed)).unwrap();
         serde_json::to_value(&listed.loans.as_ref().unwrap().xlm).unwrap()
     };
     let tx = |n: i32| format!("{n:064x}");
-    let step = |status: &str, lock: i32, returned: Option<i32>, seized: Option<i32>| {
+    let step = |id: Uuid, status: &str, lock: i32, returned: Option<i32>, seized: Option<i32>| {
         json!({
+            "loan_id": id,
             "status": status,
             "lock_tx_hash": tx(lock),
             "return_tx_hash": returned.map(tx),
@@ -625,20 +631,61 @@ async fn the_public_lookup_counts_each_wallets_own_loans_and_lists_every_renewal
     assert_eq!(
         moved(111),
         json!([
-            step("unpaid", 0x11_0000, None, None),
-            step("paid", 0x11_0010, None, None),
-            step("paid", 0x11_0020, None, None),
-            step("paid", 0x11_0040, Some(0x11_0041), None),
+            step(open, "unpaid", 0x11_0000, None, None),
+            step(ids[1], "paid", 0x11_0010, None, None),
+            step(ids[2], "paid", 0x11_0020, None, None),
+            step(ids[4], "paid", 0x11_0040, Some(0x11_0041), None),
         ])
     );
     assert_eq!(
         moved(112),
         json!([
-            step("unpaid", 0x11_0050, None, Some(0x11_0051)),
-            step("unpaid", 0x11_0060, None, Some(0x11_0061)),
+            step(ids[5], "unpaid", 0x11_0050, None, Some(0x11_0051)),
+            step(ids[6], "unpaid", 0x11_0060, None, Some(0x11_0061)),
         ])
     );
     assert_eq!(moved(113), json!([]));
+    // The ID opens the loan's public record, which shows the same lock and still
+    // doesn't say whose loan it is.
+    let record = lending::public_loan(Extension(pool.clone()), Path(ids[4])).await.unwrap().0;
+    let record = serde_json::to_value(record).unwrap();
+    assert_eq!(record["loan"]["id"], json!(ids[4]));
+    let record = record.to_string();
+    assert!(record.contains(&tx(0x11_0040)) && !record.contains(&hex::encode(&hash)));
+    // A copy of that loan, saved without the hash as an older engine does, isn't
+    // listed until 062 fills it in.
+    let unnamed: Uuid = sqlx::query_scalar(
+        "INSERT INTO loans(borrower_id,product,principal,rate_bps,term_months,policy_version,
+            status,principal_outstanding)
+         SELECT borrower_id,product,principal,rate_bps,term_months,policy_version,status,
+                principal_outstanding FROM loans WHERE id=$1 RETURNING id",
+    )
+    .bind(ids[4])
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO xlm_collateral(loan_id,user_id,wallet_address,required_stroops,locked_stroops,
+            status,principal_centavos)
+         SELECT $1,user_id,$2,required_stroops,locked_stroops,status,principal_centavos
+           FROM xlm_collateral WHERE loan_id=$3",
+    )
+    .bind(unnamed)
+    .bind(address(113))
+    .bind(ids[4])
+    .execute(&pool)
+    .await
+    .unwrap();
+    let before = loans(&look(now).await, 113);
+    sqlx::query("UPDATE loans SET member_hash=$2 WHERE id=$1")
+        .bind(unnamed)
+        .bind(&hash)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let after = loans(&look(now).await, 113);
+    println!("wallet-check | W5-03 | loan without the identity hash {before:?} | once filled in {after:?}");
+    assert_eq!((before, after), (Some(Some((0, 0))), Some(Some((0, 1)))));
     // An application isn't a loan yet.
     sqlx::query("UPDATE loans SET status='pending' WHERE id=$1")
         .bind(open)
