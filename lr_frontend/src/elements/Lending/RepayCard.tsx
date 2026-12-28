@@ -1,11 +1,12 @@
 import { lazy, Suspense } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ClipboardList, CircleCheckBig, Wallet, Check, Loader2 } from 'lucide-react'
+import { ClipboardList, CircleCheckBig, Loader2 } from 'lucide-react'
 import { formatDate, pesos, rate } from '../../functions/Lending/money'
 import { grossUp } from '../../functions/Lending/fees'
 import { PRODUCT_LABEL, type Loan, type PoolResponse } from '../../functions/Lending/types'
 import type { RepayRef } from '../../functions/Lending/useLoans'
 import { RepayCardBody } from './PaySkeleton'
+import StripeButton from './StripeButton'
 
 // Lazy so the page shell (and the summary/history cards next to it) paint
 // before the PayPal SDK bootstrap loads.
@@ -197,33 +198,36 @@ function RepayCard({ data, loans, loading, error, repay, repayingId }: {
                     ) : null}
                     {payNow > 0 ? (
                         <div className='lending-repay-methods' hidden={repayingId === activeLoan.id}>
-                            <label className='lending-label'>Payment method</label>
-                            {withFee && (
-                                <p className='lending-muted lending-fee-note'>
-                                    {pesos(payNow)} goes to your loan. With PayPal you pay{' '}
-                                    <b>{pesos(withFee.paypal.total)}</b> ({pesos(withFee.paypal.fee)} PayPal fee).
-                                </p>
+                            <p className='lending-label'>Payment method</p>
+                            {(data.params.paypal_ready || !data.params.stripe_ready) && (
+                                <>
+                                    {data.params.paypal_ready && withFee && (
+                                        <p className='lending-muted lending-fee-note'>
+                                            PayPal total <b>{pesos(withFee.paypal.total)}</b> · estimated fee {pesos(withFee.paypal.fee)}
+                                        </p>
+                                    )}
+                                    <Suspense fallback={<p className='lending-muted'>Loading payment…</p>}>
+                                        <PayPalButton
+                                            amountCentavos={payNow}
+                                            purpose='repay'
+                                            loanId={activeLoan.id}
+                                            onApproved={async orderId => {
+                                                await repay(activeLoan.id, { order_id: orderId })
+                                            }}
+                                        />
+                                    </Suspense>
+                                </>
                             )}
-                            {data.params.paypal_ready && (
-                                <div className='lending-payment-method'>
-                                    <span className='lending-payment-method-icon'><Wallet aria-hidden='true' /></span>
-                                    <span className='lending-payment-method-info'>
-                                        <b>PayPal</b>
-                                        <span>Connected · balance & linked cards</span>
-                                    </span>
-                                    <Check className='lending-payment-method-check' aria-hidden='true' />
-                                </div>
-                            )}
-                            <Suspense fallback={<p className='lending-muted'>Loading payment…</p>}>
-                                <PayPalButton
+                            {/* The same installment, paid on Stripe's own page.
+                                Hidden when the engine has no Stripe key. */}
+                            {data.params.stripe_ready && (
+                                <StripeButton
                                     amountCentavos={payNow}
+                                    estimate={withFee?.card ?? null}
                                     purpose='repay'
                                     loanId={activeLoan.id}
-                                    onApproved={async orderId => {
-                                        await repay(activeLoan.id, { order_id: orderId })
-                                    }}
                                 />
-                            </Suspense>
+                            )}
                         </div>
                     ) : repayingId === activeLoan.id ? null : settling ? (
                         <p className='lending-muted'>

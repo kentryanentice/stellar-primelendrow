@@ -6,7 +6,7 @@ import { Hourglass, ShieldQuestion } from 'lucide-react'
  * AccessProvider lets both onto /dashboard (it's where sign-in lands), but
  * every figure on the overview belongs to member features they're still gated
  * out of — so the page says what unlocks it instead. Same split as the
- * sidebar's status card: Pending can act, Verifying can only wait.
+ * sidebar's status card: Pending can start, Verifying can check progress.
  */
 function VerifyPrompt({ verifying }: { verifying: boolean }) {
     const navigate = useNavigate()
@@ -17,18 +17,20 @@ function VerifyPrompt({ verifying }: { verifying: boolean }) {
             <div className='lending-empty'>
                 <div className='lending-empty-icon'><Icon aria-hidden='true' /></div>
                 <p className='lending-empty-title'>
-                    {verifying ? 'Your verification is under review' : 'Verify your identity to get started'}
+                    {verifying ? 'Verification in progress' : 'Verify your identity to get started'}
                 </p>
                 <p className='lending-muted'>
                     {verifying
-                        ? 'We’ll unlock lending, borrowing and your dashboard as soon as it’s approved.'
+                        ? 'We check your identity automatically. Once verified, you can lend and borrow.'
                         : 'Once you’re verified, your balance, loans and credit score all show up here.'}
                 </p>
-                {!verifying && (
-                    <button type='button' className='lending-btn-primary' onClick={() => navigate('/verification')}>
-                        Verify account
-                    </button>
-                )}
+                <button
+                    type='button'
+                    className='lending-btn-primary'
+                    onClick={() => navigate(verifying ? '/settings' : '/verification')}
+                >
+                    {verifying ? 'Check status in Settings' : 'Verify account'}
+                </button>
             </div>
         </section>
     )

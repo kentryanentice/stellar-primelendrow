@@ -19,7 +19,8 @@ pub struct CapturedPayment {
     /// Whole centavos actually received — the gross the member paid.
     pub centavos: i64,
     /// The fee the provider reports keeping out of `centavos`, in PHP
-    /// centavos. `None` when the provider didn't report one in pesos; the
+    /// centavos (converted at the provider's own rate when it settles in
+    /// another currency). `None` when it reported none that can be used; the
     /// caller then falls back to the policy estimate.
     pub fee: Option<i64>,
 }

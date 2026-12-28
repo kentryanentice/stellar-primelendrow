@@ -6,7 +6,7 @@ import { useSession } from '../../providers/useSession'
 import { useToast } from '../../providers/useToast'
 import { lockAndConfirmCollateral, quoteFromPinned, savedLock } from '../../functions/Lending/stellarLock'
 import { formatDate, pesos, rate, xlm } from '../../functions/Lending/money'
-import { PAYOUT_LABEL, PRODUCT_LABEL, payoutNeedsAttention, type Loan, type PoolResponse } from '../../functions/Lending/types'
+import { PAYOUT_LABEL, PRODUCT_LABEL, payoutNeedsAttention, type Loan } from '../../functions/Lending/types'
 import useCollateralRecord from '../../functions/Lending/useCollateralRecord'
 import usePayouts from '../../functions/Lending/usePayouts'
 import CollateralRecordCard from './CollateralRecordCard'
@@ -32,8 +32,7 @@ const STATUS_CLS: Record<Loan['status'], string> = {
  * paying an installment happens on the Pay page (the "Pay" button below
  * just routes there).
  */
-function LoanHistoryCard({ data, history, onChanged }: {
-    data: PoolResponse
+function LoanHistoryCard({ history, onChanged }: {
     history: ReturnType<typeof useLoanHistory>
     onChanged: () => void
 }) {
@@ -62,7 +61,7 @@ function LoanHistoryCard({ data, history, onChanged }: {
     const { forLoan } = usePayouts()
 
     const resumeLock = async (loan: Loan, submitted: string | null) => {
-        if (!loan.collateral || !data.params.collateral_contract) return
+        if (!loan.collateral) return
         if (loan.status !== 'pending' && !submitted) return
         // Resuming submits the quote pinned when the loan was applied for,
         // never a fresh one — the position is priced once, at issuance. If
@@ -76,7 +75,7 @@ function LoanHistoryCard({ data, history, onChanged }: {
         setLockingId(loan.id)
         try {
             const result = await lockAndConfirmCollateral({
-                contractId: data.params.collateral_contract,
+                contractId: loan.collateral.contract_id,
                 walletAddress: loan.collateral.wallet_address,
                 loanId: loan.id,
                 stroops: loan.collateral.required_stroops,
@@ -133,7 +132,7 @@ function LoanHistoryCard({ data, history, onChanged }: {
                             const open = openRow?.id === loan.id
                             const submitted = loan.collateral?.lock_tx_hash
                                 ?? (open ? openRow.submitted : null)
-                                ?? savedLock(loan.id, data.params.collateral_contract ?? '')
+                                ?? savedLock(loan.id, loan.collateral?.contract_id ?? '')
                             const awaitingLock = !!loan.collateral && (
                                 (loan.status === 'pending' && (loan.collateral.status === 'pending' || !!submitted))
                                 || (['cancelled', 'declined'].includes(loan.status) && !!submitted && !loan.collateral.lock_tx_hash)
@@ -222,7 +221,7 @@ function LoanHistoryCard({ data, history, onChanged }: {
                                                 <button
                                                     type='button'
                                                     className='lending-btn-primary'
-                                                    disabled={lockingId === loan.id || !data.params.collateral_contract}
+                                                    disabled={lockingId === loan.id}
                                                     onClick={() => resumeLock(loan, submitted)}
                                                 >
                                                     {lockingId === loan.id ? 'Checking…' : submitted ? 'Resume confirmation' : `Lock ${xlm(loan.collateral?.required_stroops ?? 0)} with Varial`}
@@ -323,7 +322,7 @@ function LoanHistoryCard({ data, history, onChanged }: {
                             </p>
                         )}
                         <p className='lending-muted'>
-                            Any locked XLM requires a signed vault release. You can apply again afterwards — the new application is priced at the rate on the day,
+                            Any XLM you already locked stays in the vault until its return is signed. You can apply again afterwards — the new application is priced at the rate on the day,
                             not this one's.
                         </p>
                         <div className='admin-default-actions'>

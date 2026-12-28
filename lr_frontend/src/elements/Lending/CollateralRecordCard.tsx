@@ -157,8 +157,8 @@ export default function CollateralRecordCard({ record }: { record: CollateralRec
                         <span>{shortKey(record.contract_id)}</span>
                         <ExternalLink aria-hidden='true' />
                     </a>
-                    . Only the platform key can release or seize it, and only after the outcome is recorded
-                    on-chain — both movements show up in this list when they happen.
+                    . Once the loan is repaid, the XLM can only go back to the wallet that locked it. It can only be
+                    seized after a default is recorded on-chain. Every movement shows up in this list.
                 </p>
             )}
         </div>

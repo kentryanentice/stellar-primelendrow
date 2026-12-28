@@ -133,6 +133,16 @@ async fn main() {
             "COLLATERAL_CONTRACT_ID not set; XLM-collateral loans will be refused"
         );
     }
+    // Printed because the vault has to be told the same key: a mismatch shows up
+    // only when a borrower's claim fails.
+    match infra::stellar::note::public_key() {
+        Some(public_key) => tracing::info!(
+            "Borrowers can sign for their own XLM return; the vault's set_repayment_key must be {public_key}"
+        ),
+        None => tracing::warn!(
+            "COLLATERAL_REPAYMENT_KEY is not set or invalid (expects 64 hex chars); an administrator has to sign every XLM return"
+        ),
+    }
 
     // Payload encryption refuses to start half-configured: a key that can't be
     // parsed would have the frontend sealing every request to nothing.

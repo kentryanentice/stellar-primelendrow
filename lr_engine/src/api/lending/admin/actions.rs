@@ -17,6 +17,11 @@
 //! vault is the one thing a compromised server must not be able to use, so it
 //! stays in the admin's wallet and never reaches this process.
 //!
+//! A return no longer has to wait for this. In a vault with `claim`, the
+//! borrower signs for their own coins (`lending::claim`), which settles both of
+//! its rows here. The admin keeps the same two steps as the backup, and they are
+//! still the only way out of the older vault.
+//!
 //! **The engine picks the numbers, not the admin.** `prepare` pins a freshly
 //! agreed quote onto the seizure row and hands back the treasury address from
 //! the environment. `confirm` reads both back off the row — it does not accept
@@ -30,6 +35,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::api::lending::claim;
 use crate::api::lending::domain;
 use crate::api::lending::pricing;
 use crate::api::lending::recovery;
@@ -51,6 +57,9 @@ pub struct QueuedAction {
     /// Set once prepared: the rate this seizure will be valued at.
     pub quote_php_per_xlm_centavos: Option<i64>,
     pub created_at: i64,
+    /// The borrower can sign for this return themselves, so it needs the admin
+    /// only if they can't.
+    pub borrower_can_sign: bool,
 }
 
 #[derive(Serialize)]
@@ -62,18 +71,20 @@ pub struct ActionsResponse {
     pub treasury: Option<String>,
 }
 
-type QueuedRow = (i64, Uuid, String, String, String, i64, Option<i64>, i64);
+type QueuedRow = (i64, Uuid, String, String, String, i64, Option<i64>, i64, String);
 
 const QUEUED_COLUMNS: &str = "a.id, c.loan_id, a.action, u.username, c.wallet_address,
-                              c.locked_stroops, a.quote_php_per_xlm_centavos, a.created_at";
+                              c.locked_stroops, a.quote_php_per_xlm_centavos, a.created_at,
+                              c.contract_id";
 
 const QUEUED_FROM: &str = "FROM public.collateral_actions a
                            JOIN public.xlm_collateral c ON c.id = a.collateral_id
                            JOIN public.users u ON u.id = c.user_id";
 
 fn view(row: QueuedRow) -> QueuedAction {
-    let (id, loan_id, action, borrower, wallet_address, locked_stroops, quote_php_per_xlm_centavos, created_at) = row;
-    QueuedAction { id, loan_id, action, borrower, wallet_address, locked_stroops, quote_php_per_xlm_centavos, created_at }
+    let (id, loan_id, action, borrower, wallet_address, locked_stroops, quote_php_per_xlm_centavos, created_at, vault) = row;
+    let borrower_can_sign = matches!(action.as_str(), "mark_repaid" | "release") && claim::open_for(&vault);
+    QueuedAction { id, loan_id, action, borrower, wallet_address, locked_stroops, quote_php_per_xlm_centavos, created_at, borrower_can_sign }
 }
 
 /// Everything still waiting for the admin key, oldest first. Queue order IS
@@ -144,13 +155,9 @@ pub async fn prepare(
     Json(p): Json<ActionInput>,
 ) -> Result<Json<PreparedAction>, E> {
     require_admin(&pool, &headers).await?;
-    let contract_id = stellar::contract_id().ok_or((
-        StatusCode::SERVICE_UNAVAILABLE,
-        "No vault contract is configured on this deployment",
-    ))?;
 
-    let row: Option<(String, Uuid, String, Uuid)> = sqlx::query_as(
-        "SELECT a.action, c.loan_id, a.status, a.collateral_id
+    let row: Option<(String, Uuid, String, Uuid, String)> = sqlx::query_as(
+        "SELECT a.action, c.loan_id, a.status, a.collateral_id, c.contract_id
            FROM public.collateral_actions a
            JOIN public.xlm_collateral c ON c.id = a.collateral_id
           WHERE a.id = $1",
@@ -159,7 +166,7 @@ pub async fn prepare(
     .fetch_optional(&pool)
     .await
     .map_err(|e| db_err(e, "action lookup"))?;
-    let (action, loan_id, status, collateral_id) =
+    let (action, loan_id, status, collateral_id, contract_id) =
         row.ok_or((StatusCode::NOT_FOUND, "No such movement"))?;
     validate_queue(&pool, collateral_id, p.action_id, &action).await?;
     if status != "queued" {
@@ -244,15 +251,11 @@ pub async fn confirm(
     Json(p): Json<ConfirmInput>,
 ) -> Result<Json<ConfirmResponse>, E> {
     let admin_id = require_admin(&pool, &headers).await?;
-    let contract_id = stellar::contract_id().ok_or((
-        StatusCode::SERVICE_UNAVAILABLE,
-        "No vault contract is configured on this deployment",
-    ))?;
     let tx_hash = p.tx_hash.trim().to_ascii_lowercase();
 
-    let row: Option<(String, String, Uuid, Uuid, Uuid, Option<i64>)> = sqlx::query_as(
+    let row: Option<(String, String, Uuid, Uuid, Uuid, Option<i64>, String)> = sqlx::query_as(
         "SELECT a.action, a.status, a.collateral_id, c.loan_id, c.user_id,
-                a.quote_php_per_xlm_centavos
+                a.quote_php_per_xlm_centavos, c.contract_id
            FROM public.collateral_actions a
            JOIN public.xlm_collateral c ON c.id = a.collateral_id
           WHERE a.id = $1",
@@ -261,7 +264,7 @@ pub async fn confirm(
     .fetch_optional(&pool)
     .await
     .map_err(|e| db_err(e, "action lookup"))?;
-    let (action, status, collateral_id, loan_id, borrower_id, pinned_rate) =
+    let (action, status, collateral_id, loan_id, borrower_id, pinned_rate, contract_id) =
         row.ok_or((StatusCode::NOT_FOUND, "No such movement"))?;
     validate_queue(&pool, collateral_id, p.action_id, &action).await?;
     if status != "queued" {
@@ -346,8 +349,8 @@ pub async fn confirm(
     .await
     .map_err(|e| {
         if e.as_database_error().is_some_and(|d| d.is_unique_violation()) {
-            // idx_collateral_actions_tx: that transaction already settled a
-            // movement, so this one isn't it.
+            // idx_collateral_actions_tx_action: that transaction already settled
+            // a movement of this kind, so this one isn't it.
             return (StatusCode::CONFLICT, "That transaction has already been recorded against a movement");
         }
         db_err(e, "settle action")

@@ -158,6 +158,16 @@ pub fn routes(mail_limiter: RateLimiter, kyc_limiter: RateLimiter) -> Router {
             "/collateral/confirm",
             post(lending::collateral_confirm).layer(DefaultBodyLimit::max(LENDING_BODY_LIMIT)),
         )
+        // The way back out: the borrower signs for their own XLM once the loan
+        // owes nothing.
+        .route(
+            "/collateral/claim",
+            post(lending::claim_prepare).layer(DefaultBodyLimit::max(LENDING_BODY_LIMIT)),
+        )
+        .route(
+            "/collateral/claim/confirm",
+            post(lending::claim_confirm).layer(DefaultBodyLimit::max(LENDING_BODY_LIMIT)),
+        )
         .route("/loans/{loan_id}/collateral", get(lending::collateral_record))
         .route(
             "/loans/payout",

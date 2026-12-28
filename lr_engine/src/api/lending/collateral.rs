@@ -25,6 +25,7 @@ use crate::infra::stellar::{self, proof};
 #[derive(sqlx::FromRow)]
 struct Pinned {
     wallet_address: String,
+    contract_id: String,
     required_stroops: i64,
     status: String,
     principal_centavos: i64,
@@ -55,10 +56,6 @@ pub async fn confirm(
     Json(p): Json<ConfirmInput>,
 ) -> Result<Json<ConfirmResponse>, E> {
     let user_id = require_verified_user(&pool, &headers).await?;
-    let contract = stellar::contract_id().ok_or((
-        StatusCode::SERVICE_UNAVAILABLE,
-        "XLM collateral is not enabled on this deployment yet",
-    ))?;
 
     // Read the pinned expectations WITHOUT locks first: the Horizon
     // round-trip must never hold row locks open (blueprint §3.3).
@@ -73,6 +70,7 @@ pub async fn confirm(
     .map_err(|e| db_err(e, "collateral lookup"))?
     .ok_or((StatusCode::NOT_FOUND, "No collateral loan found"))?;
     let wallet_address = pinned.wallet_address;
+    let mut contract = pinned.contract_id;
     let required_stroops = pinned.required_stroops;
     let hash = p.tx_hash.trim().to_ascii_lowercase();
     let retry = pinned.status == "locked"
@@ -86,9 +84,19 @@ pub async fn confirm(
             "Check the existing collateral record before continuing",
         ));
     }
-    let locked_stroops = stellar::verify_collateral_lock(&hash, &wallet_address, &contract)
-        .await
-        .map_err(|m| (StatusCode::UNPROCESSABLE_ENTITY, m))?;
+    let mut found = stellar::verify_collateral_lock(&hash, &wallet_address, &contract).await;
+    // When the deployment moves to a new vault, a page that was already open can
+    // send an older application's coins to the new one. They are just as safe
+    // there, so the position follows them instead of losing sight of them.
+    if let (Err(_), false, Some(current)) = (&found, retry, stellar::contract_id())
+        && current != contract
+        && let Ok(stroops) =
+            stellar::verify_collateral_lock(&hash, &wallet_address, &current).await
+    {
+        found = Ok(stroops);
+        contract = current;
+    }
+    let locked_stroops = found.map_err(|m| (StatusCode::UNPROCESSABLE_ENTITY, m))?;
     if locked_stroops < required_stroops {
         return Err((
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -148,13 +156,14 @@ pub async fn confirm(
         let updated = sqlx::query(
             "UPDATE public.xlm_collateral
             SET locked_stroops = $1, lock_tx_hash = $2, status = 'locked',
-                locked_at = $3, updated_at = $3
+                locked_at = $3, updated_at = $3, contract_id = $5
           WHERE loan_id = $4 AND status IN ('pending','cancelled')",
         )
         .bind(locked_stroops)
         .bind(&hash)
         .bind(Utc::now().timestamp())
         .bind(p.loan_id)
+        .bind(&contract)
         .execute(&mut *tx)
         .await
         .map_err(|e| {
@@ -217,7 +226,7 @@ pub async fn confirm(
             loan_id: p.loan_id,
             status: "cancelled",
             locked_stroops,
-            message: "Application closed. A vault release is queued for administrator confirmation.",
+            message: "Application closed. Your XLM is safe in the vault and ready to be returned.",
         }));
     }
     let mut tx = pool.begin().await.map_err(|e| db_err(e, "begin funding"))?;

@@ -8,16 +8,22 @@ Two things are enforced here rather than promised:
 **Every exit is gated on a recorded outcome.**
 
 ```
-lock ──▶ Active ──mark_repaid──▶ Repaid ────release──▶ depositor
-           │
-           └───mark_defaulted──▶ Defaulted ──seize──▶ treasury
+lock ──▶ Active ─────────────claim───────────────────▶ depositor
+           ├───mark_repaid─────▶ Repaid ────release──▶ depositor
+           └───mark_defaulted──▶ Defaulted ───seize──▶ treasury
 ```
 
-Users can only ever put coins **in** (`lock`). `mark_repaid`, `mark_defaulted`,
-`release` and `seize` require the admin key — the engine's Stellar account. No
-call sequence takes coins out of an `Active` position, and no seizure is
-possible without a default recorded on-chain ahead of it. `release` always pays
-the depositor recorded at lock time; the admin cannot redirect it.
+The borrower signs two calls: `lock` puts their coins in, and `claim` brings them
+home once the loan is repaid. `claim` records the repayment and returns the coins
+in one transaction. It takes the depositor's signature **and** a note, signed by
+the engine, that this loan owes nothing. The note covers the network, this vault
+and the loan id, so it is good for no other loan or deployment.
+
+`mark_repaid`, `mark_defaulted`, `release` and `seize` require the admin key,
+which stays in the operator's wallet. Coins never leave before an outcome is
+recorded, and no seizure is possible without a default recorded on-chain ahead of
+it. `claim` and `release` always pay the depositor recorded at lock time; nobody
+can redirect them.
 
 **Nothing is priced at a number nobody checked.** `lock` and `seize` carry the
 engine's candidate rate, and the vault measures it against a public SEP-40
@@ -41,9 +47,11 @@ at.
 
 ## What the contract does *not* claim
 
-The admin decides *what* to record. The contract makes the record unavoidable,
-ordered and public; it does not judge whether a default really happened. And
-within the 5% band, the backend still chooses the exact number submitted — the
+The platform decides *what* to record: the admin by signing it, the engine by
+signing the note. The contract makes the record unavoidable, ordered and public;
+it does not judge whether a loan was really repaid or a default really happened.
+Whoever holds the engine's note key could vouch for an unpaid loan, which would
+let that borrower take their own coins back, and nothing more. And within the 5% band, the backend still chooses the exact number submitted — the
 feed narrows that discretion rather than removing it. Only the XLM/USD leg is
 checkable on-chain; the USD/PHP leg the peso rate is crossed through is
 recorded but no Stellar feed can verify it. See `src/lib.rs` and `src/oracle.rs`
@@ -58,7 +66,10 @@ cargo test --locked
 Tests live in `src/test.rs` (kept out of `lib.rs`) and run against a mock
 SEP-40 feed, so the refusals are exercised rather than described:
 release-while-open, seize-without-recorded-default, stale feed, out-of-band
-quote, under-collateralization, and admin auth on every exit.
+quote, under-collateralization, admin auth on every admin call, and a claim with
+someone else's wallet or with a note for another loan, vault or network. One note
+is a fixed example that the engine's own tests also produce, so the two sides
+can't drift apart.
 
 ## Build & deploy (testnet)
 
@@ -128,6 +139,33 @@ stellar contract invoke --id <CONTRACT_ID> --source lr-admin --network testnet \
   -- get_admin
 ```
 
+**Let borrowers sign for their own returns.** Make a key for the engine and set it
+as `COLLATERAL_REPAYMENT_KEY` (below). It is a secret, and it should be a new one,
+not the admin's:
+
+```sh
+openssl rand -hex 32
+```
+
+On its next start the engine logs the public half. Give that to the vault, then
+check it:
+
+```sh
+stellar contract invoke --id <CONTRACT_ID> --source lr-admin --network testnet \
+  -- set_repayment_key --key <PUBLIC_KEY_AS_64_HEX_CHARS>
+stellar contract invoke --id <CONTRACT_ID> --source lr-admin --network testnet \
+  -- get_repayment_key
+```
+
+To replace a key, set the new one on the engine and call `set_repayment_key`
+again. Until both match, claims are refused and no coins move.
+
+**Replacing an earlier vault.** A vault can't be upgraded, so this is a new
+deployment. Run migration 061 first; it pins every existing position to the vault
+it is already in. If your earlier vault is not the default written in that file,
+change it there before running it. Loans in the old vault finish there, through
+the runbook below.
+
 To follow a feed migration or recalibrate the ratio (admin only; already-locked
 positions are unaffected):
 
@@ -143,6 +181,8 @@ stellar contract invoke --id <CONTRACT_ID> --source lr-admin --network testnet \
 
 ```
 COLLATERAL_CONTRACT_ID=C...          # the deployed vault; unset = XLM loans refused
+COLLATERAL_REPAYMENT_KEY=...         # SECRET, 64 hex chars; signs repayment notes.
+                                     # Unset = an administrator signs every return
 HORIZON_URL=https://horizon-testnet.stellar.org
 XLM_PRICE_SOURCES=                   # optional: narrow the price feeds, e.g.
                                      # "coingecko,kraken,er-api". Unset = all six
@@ -174,12 +214,16 @@ VITE_STELLAR_NETWORK=testnet         # "public" for mainnet
 The borrower's wallet calls `lock` directly (`src/functions/Lending/stellarLock.ts`),
 submitting the quote the engine pinned at application time. The engine then
 verifies the resulting transaction on Horizon before disbursing — it believes
-the chain, never the client.
+the chain, never the client. `claim` works the same way
+(`src/functions/Lending/stellarClaim.ts`): the engine hands over the note, the
+wallet signs, and the engine records the return from the transaction's two events.
 
 ## Release / seize runbook (admin key only)
 
 The engine queues on-chain work in `public.collateral_actions` when a loan
-closes or defaults. **Order matters**: the outcome is recorded first, and the
+closes or defaults. A borrower's `claim` settles both rows of a return, so use
+the repaid half below only when the borrower can't sign, or for a vault without
+`claim`. **Order matters**: the outcome is recorded first, and the
 contract refuses the money movement if it isn't. Execute with the admin key and
 mark each row done with its transaction hash.
 

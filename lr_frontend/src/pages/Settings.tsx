@@ -9,10 +9,9 @@ import { useToast } from '../providers/useToast'
 import { THEMES, useTheme } from '../providers/useTheme'
 import { useCreditScore, CREDIT_SCORE_MAX } from '../functions/useCreditScore'
 import { CreditScoreSkeleton, WalletsCardSkeleton } from '../elements/Settings/Skeleton'
-// Not lazy like WalletsCard: there's no SDK behind either of them, just a
-// fetch and a redirect.
+// Not lazy like WalletsCard: there's no SDK behind it, just a fetch and a
+// redirect.
 import PaypalCard from '../elements/Settings/PaypalCard'
-import StripeCard from '../elements/Settings/StripeCard'
 import IdentityCard from '../elements/Settings/IdentityCard'
 import { apiFetch } from '../functions/apiFetch'
 import type { KycStatus } from '../functions/creditIdentity'
@@ -48,14 +47,11 @@ const AVATAR_BADGE: Record<string, { icon: LucideIcon; cls: string; label: strin
     Verifying: { icon: ShieldQuestion, cls: 'is-verifying', label: 'Verifying' },
 }
 
-/** Keyed by whatever the backend actually sends — a fallback (below) covers
- *  anything not in this map, so a stale/legacy status string (e.g. this
- *  account's row predating the "verifying" rename) never renders a blank
- *  label, just the closest honest meaning: "still under review". */
+/** Older submission statuses fall back to the in-progress label. */
 const KYC_STATUS_META: Record<string, { label: string; icon: LucideIcon; cls: string }> = {
     registering: { label: 'Confirming', icon: Clock, cls: 'is-verifying' },
     expired: { label: 'Renew verification', icon: Hourglass, cls: 'is-verifying' },
-    verifying: { label: 'Under review', icon: ShieldQuestion, cls: 'is-verifying' },
+    verifying: { label: 'In progress', icon: ShieldQuestion, cls: 'is-verifying' },
     rejected: { label: 'Rejected', icon: CircleAlert, cls: 'is-rejected' },
 }
 /** Null when there's nothing to add: the role chip already says "Verified". */
@@ -309,10 +305,10 @@ function Settings() {
                 {/* Not gated on score: connecting a payout account is
                     something a member should be able to do before they ever
                     qualify to borrow, not a step wedged into the withdrawal.
-                    Both rails are offered — a member needs only one, and the
-                    engine pays out over whichever they connected. */}
+                    PayPal only, because that is where withdrawals go. If the
+                    engine is ever set to PAYOUT_RAIL=stripe, StripeCard
+                    belongs here too. */}
                 <PaypalCard />
-                <StripeCard />
 
                 <section className='settings-card settings-card-account'>
                     <div className='settings-card-head'>

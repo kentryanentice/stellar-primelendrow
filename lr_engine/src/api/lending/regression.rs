@@ -80,6 +80,50 @@ async fn payment(
     };
     (claim, c)
 }
+/// A card deposit under the active rates (060). The member gets the round number
+/// they typed, `cash` rises by what Stripe left, and the gap between the fee
+/// they paid and the one Stripe took is on the books instead of hidden.
+#[tokio::test]
+#[ignore = "requires a fresh, disposable PLR_TEST_DATABASE_URL with all migrations"]
+async fn a_card_deposit_books_the_fee_stripe_took() {
+    let pool = PgPool::connect(&std::env::var("PLR_TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let fees = policy::active(&pool).await.unwrap().params.payment_fees;
+    assert_eq!((fees.stripe.receive_bps, fees.stripe.receive_fixed), (540, 2000));
+    assert_eq!((fees.stripe.payout_bps, fees.stripe.payout_cap), (0, 0));
+    // The PayPal rates are untouched.
+    assert_eq!((fees.paypal.receive_bps, fees.paypal.receive_fixed), (340, 1500));
+    assert_eq!((fees.paypal.payout_bps, fees.paypal.payout_cap), (200, 0));
+
+    let (id, _, _) = member(&pool, "User").await;
+    let (claim, mut c) = payment(&pool, id, None).await;
+    let (gross, paid_fee) = (c.centavos, c.centavos - 200000);
+    let reference = c.capture_id.clone();
+    // Stripe took ₱1 less than the member was charged for.
+    c.fee = Some(paid_fee - 100);
+    let d = deposit::credit(&pool, id, &claim, rails::Captured { payment: c, rail: "stripe" })
+        .await
+        .unwrap();
+    assert_eq!((d.amount, d.paid, d.fee), (200000, gross, paid_fee));
+    let mut postings: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT p.account, p.amount FROM ledger_postings p
+           JOIN ledger_events e ON e.id = p.event_id WHERE e.rail_ref = $1",
+    )
+    .bind(&reference)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    postings.sort();
+    assert_eq!(
+        postings,
+        [
+            ("cash".to_string(), gross - paid_fee + 100),
+            ("member_deposits".to_string(), -200000),
+            ("payment_fee_variance".to_string(), -100),
+        ]
+    );
+}
 // Run serially on the private cluster so the query count belongs to this call.
 #[tokio::test]
 #[ignore = "requires the disposable cluster with pg_stat_statements"]
@@ -494,6 +538,131 @@ async fn repayment_and_guarantor_settlement() {
         .0;
     assert_eq!(payments.totals.arrears_paid, 30000);
     assert_eq!(payments.items[0].arrears_paid, 30000);
+}
+
+/// The borrower signing for their own XLM (061): who may be given the engine's
+/// "this loan owes nothing", and what one confirmed return settles.
+#[tokio::test]
+#[ignore = "requires a fresh, disposable PLR_TEST_DATABASE_URL with all migrations"]
+async fn a_settled_loan_returns_its_xlm_once() {
+    use axum::http::StatusCode;
+    let pool = PgPool::connect(&std::env::var("PLR_TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let policy = policy::active(&pool).await.unwrap().id;
+    // A loan in some state with 10 stroops in the vault, and what was queued.
+    let make = |status: &'static str, outstanding: i64, funded: bool, queued: &'static [&'static str]| {
+        let pool = pool.clone();
+        async move {
+            let (b, _, h) = member(&pool, "User").await;
+            let l: Uuid = sqlx::query_scalar(
+                "INSERT INTO loans (borrower_id,product,principal,rate_bps,term_months,policy_version,
+                     status,principal_outstanding,disbursed_at)
+                 VALUES ($1,'xlm_collateral',50000,200,3,$2,$3,$4,$5) RETURNING id",
+            )
+            .bind(b).bind(policy).bind(status).bind(outstanding).bind(funded.then_some(1_i64))
+            .fetch_one(&pool).await.unwrap();
+            let c: Uuid = sqlx::query_scalar(
+                "INSERT INTO xlm_collateral
+                     (loan_id,user_id,wallet_address,required_stroops,locked_stroops,status,principal_centavos)
+                 VALUES ($1,$2,'synthetic',10,10,'locked',50000) RETURNING id",
+            )
+            .bind(l).bind(b).fetch_one(&pool).await.unwrap();
+            for action in queued {
+                sqlx::query("INSERT INTO collateral_actions (collateral_id,action) VALUES ($1,$2)")
+                    .bind(c).bind(action).execute(&pool).await.unwrap();
+            }
+            (b, l, c, h)
+        }
+    };
+    const RETURN: &[&str] = &["mark_repaid", "release"];
+
+    for (status, outstanding, funded, queued, due) in [
+        ("closed", 0, true, RETURN, true),
+        ("reconciled", 0, true, RETURN, true),
+        ("cancelled", 0, false, RETURN, true),
+        ("declined", 0, false, RETURN, true),
+        // Still owed, whatever the queue or the label says.
+        ("active", 50000, true, &[], false),
+        ("active", 50000, true, RETURN, false),
+        ("closed", 1, true, RETURN, false),
+        ("reconciling", 0, true, RETURN, false),
+        ("cancelled", 0, true, RETURN, false),
+        // A default was recorded, or nothing was queued.
+        ("defaulted", 50000, true, &["mark_defaulted", "seize"], false),
+        ("closed", 0, true, &["mark_defaulted", "seize", "release"], false),
+        ("closed", 0, true, &[], false),
+    ] {
+        let (b, l, _, h) = make(status, outstanding, funded, queued).await;
+        let found = claim::position(&pool, b, l).await.unwrap();
+        assert_eq!(found.due, due, "{status} {outstanding} {funded} {queued:?}");
+        // No key is set here, so even a due return is refused, and says why.
+        let refused = claim::prepare(Extension(pool.clone()), h, Json(from_value(json!({"loan_id":l})).unwrap()))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(refused.0, StatusCode::CONFLICT);
+        assert_eq!(refused.1.contains("administrator"), due, "{}", refused.1);
+    }
+
+    // Someone else's loan does not resolve at all.
+    let (b, l, c, h) = make("closed", 0, true, RETURN).await;
+    let (stranger, _, _) = member(&pool, "User").await;
+    assert!(matches!(claim::position(&pool, stranger, l).await, Err((StatusCode::NOT_FOUND, _))));
+
+    // It stays on the short loan list however many loans came after it.
+    for _ in 0..7 {
+        sqlx::query(
+            "INSERT INTO loans (borrower_id,product,principal,rate_bps,term_months,policy_version,status,
+                 principal_outstanding,created_at,disbursed_at)
+             VALUES ($1,'deposit_backed',50000,200,3,$2,'closed',0,4000000000,4000000000)",
+        )
+        .bind(b).bind(policy).execute(&pool).await.unwrap();
+    }
+    let recent = || async {
+        let scope = axum::extract::Query(from_value(json!({"recent":true})).unwrap());
+        let listed = loans::list(Extension(pool.clone()), h.clone(), scope).await.unwrap().0.loans;
+        listed.into_iter().find(|v| v.id == l).and_then(|v| v.collateral)
+    };
+    let shown = recent().await.unwrap();
+    assert!(shown.return_due && !shown.can_claim);
+
+    // One transaction settles both steps, once.
+    let rows = |c: Uuid| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (String, String, Option<String>, Option<i64>)>(
+                "SELECT action,status,tx_hash,moved_stroops FROM collateral_actions
+                  WHERE collateral_id=$1 ORDER BY id",
+            )
+            .bind(c).fetch_all(&pool).await.unwrap()
+        }
+    };
+    let done = |action: &str, hash: &str, moved| (action.to_string(), "done".to_string(), Some(hash.to_string()), moved);
+    let (first, second) = ("a1".repeat(32), "b2".repeat(32));
+    claim::settle(&pool, c, &first, 10).await.unwrap();
+    let returned = [done("mark_repaid", &first, None), done("release", &first, Some(10))];
+    assert_eq!(rows(c).await, returned);
+    let status = || async { claim::position(&pool, b, l).await.unwrap() };
+    assert!(!status().await.due);
+    assert!(recent().await.is_none());
+    claim::settle(&pool, c, &second, 10).await.unwrap();
+    assert_eq!(rows(c).await, returned);
+    // Confirming again is not an error: the XLM is already back.
+    let again = json!({"loan_id":l,"tx_hash":first});
+    assert!(claim::confirm(Extension(pool.clone()), h.clone(), Json(from_value(again).unwrap())).await.is_ok());
+
+    // The same transaction cannot return a second loan's XLM.
+    let (b2, l2, c2, _) = make("closed", 0, true, RETURN).await;
+    assert!(matches!(claim::settle(&pool, c2, &first, 10).await, Err((StatusCode::CONFLICT, _))));
+    assert!(claim::position(&pool, b2, l2).await.unwrap().due);
+
+    // A repayment the admin recorded first keeps its own transaction.
+    sqlx::query("UPDATE collateral_actions SET status='done',tx_hash=$1 WHERE collateral_id=$2 AND action='mark_repaid'")
+        .bind(&second).bind(c2).execute(&pool).await.unwrap();
+    let third = "c3".repeat(32);
+    claim::settle(&pool, c2, &third, 10).await.unwrap();
+    assert_eq!(rows(c2).await, [done("mark_repaid", &second, None), done("release", &third, Some(10))]);
 }
 
 #[tokio::test]

@@ -4,12 +4,13 @@ import { extensionNetworkError } from '../Wallet/wallet'
 /**
  * The four admin-gated vault movements, signed in the operator's own wallet.
  *
- * This is the deliberate mirror of stellarLock.ts. There, the BORROWER signs
- * the one entry point a user is allowed to call; here the ADMIN signs the four
- * they are. The engine never signs either: the key that can move coins out of
- * the vault is the one thing a compromised server must not be able to use, so
- * it lives in a wallet extension and the backend only ever verifies what the
- * chain did afterwards.
+ * This is the deliberate mirror of stellarLock.ts and stellarClaim.ts. There,
+ * the BORROWER locks their coins and takes them home once the loan is repaid;
+ * here the ADMIN signs the four calls they can't. The engine never sends any of
+ * them. The most it signs is a note that a loan is repaid, and that can only
+ * send coins back to the wallet that locked them. The key that can move them
+ * anywhere else lives in a wallet extension, out of a compromised server's
+ * reach, and the backend only ever verifies what the chain did afterwards.
  *
  * Nothing here decides anything. The loan, the destination and the price all
  * come from `/lending/admin/actions/prepare` — the engine pins the seizure

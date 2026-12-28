@@ -211,8 +211,7 @@
         border-color: warn(.55);
     }
 
-    /* still under review, not a problem to fix — accent rather than the amber
-       "action needed" tone Pending uses */
+    /* Verification in progress uses the accent color. */
     &.is-verifying {
         background: acc(.1);
         border-color: acc(.3);

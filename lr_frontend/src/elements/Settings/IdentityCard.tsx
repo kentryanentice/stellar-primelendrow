@@ -9,7 +9,7 @@ import { publicIdentityPath } from '../../functions/publicIdentity'
 import { IdentityTimelineSkeleton } from './Skeleton'
 
 type Tone = 'accent' | 'ok' | 'warn' | 'bad'
-type StepState = 'done' | 'current' | 'upcoming' | 'warn' | 'expired' | 'rejected' | 'todo'
+type StepState = 'done' | 'current' | 'upcoming' | 'warn' | 'expired' | 'rejected'
 type Step = { title: string; time: string; state: StepState }
 type IdentityView = { tone: Tone; pill: string; lead: string; steps: Step[]; action: string | null }
 
@@ -91,24 +91,18 @@ const identityView = (kyc: KycStatus, expiring: boolean): IdentityView => {
     }
     if (kyc.status === 'rejected') {
         return {
-            tone: 'bad', pill: 'Rejected', lead: 'We couldn’t verify your submission. Please review the reason below and resubmit.',
+            tone: 'bad', pill: 'Rejected', lead: 'We couldn’t verify your identity. Check your details and try again.',
             steps: [
                 submitted,
-                { title: 'Reviewed by our team', time: formatDate(kyc.reviewed_at), state: 'done' },
-                { title: 'Rejected — resubmit required', time: formatDate(kyc.reviewed_at), state: 'rejected' },
+                { title: 'Verification unsuccessful', time: formatDate(kyc.reviewed_at), state: 'rejected' },
             ],
             action: 'Resubmit verification',
         }
     }
-    // verifying: no "last checked" time exists until a decision is made
     return {
-        tone: 'accent', pill: 'Under review',
-        lead: 'A reviewer is verifying your ID against your selfie. This usually takes 24–48 hours — no action needed from you.',
-        steps: [
-            submitted,
-            { title: 'Under review', time: 'A reviewer is checking your submission', state: 'current' },
-            { title: 'Decision', time: 'Estimated within 24–48 hours', state: 'todo' },
-        ],
+        tone: 'accent', pill: 'In progress',
+        lead: 'Verification is automatic. You can leave this page and check back later.',
+        steps: [submitted, { title: 'Checking your identity', time: '', state: 'current' }],
         action: null,
     }
 }
@@ -116,8 +110,7 @@ const identityView = (kyc: KycStatus, expiring: boolean): IdentityView => {
 const StepIcon = ({ state }: { state: StepState }) =>
     state === 'done' ? <Check aria-hidden='true' />
         : state === 'rejected' ? <X aria-hidden='true' />
-            : state === 'todo' ? null
-                : <Clock aria-hidden='true' />
+            : <Clock aria-hidden='true' />
 
 type Props = {
     kyc: KycStatus | null

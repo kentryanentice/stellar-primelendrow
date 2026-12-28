@@ -1,6 +1,6 @@
 # Lending integration checks
 
-The reference application pairs `lr_frontend` with the PostgreSQL engine in `lr_engine`. The contract interface is unchanged. The full integration check uses private migrations through 059. See the [credit identity guide](CREDIT_IDENTITY.md) for Testnet setup. Keep the private migration set and identity verification implementation in their approved locations outside the public checkout.
+The reference application pairs `lr_frontend` with the PostgreSQL engine in `lr_engine`. The contract interface is unchanged. The full integration check uses private migrations through 061. See the [credit identity guide](CREDIT_IDENTITY.md) for Testnet setup. Keep the private migration set and identity verification implementation in their approved locations outside the public checkout.
 
 ## Public checkout
 

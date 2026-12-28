@@ -35,7 +35,6 @@ use super::policy;
 use super::pricing;
 use super::shared::db_err;
 use crate::api::users::shared::{E, require_verified_user};
-use crate::infra::stellar;
 
 /// One movement of collateral in or out of the vault, in submission order.
 #[derive(Serialize)]
@@ -44,7 +43,7 @@ pub struct MovementView {
     /// contract entry point this movement corresponds to.
     pub kind: String,
     /// `confirmed` once a transaction hash is on record, `queued` while it is
-    /// still waiting for the admin key. A queued movement is a claim about
+    /// still waiting to be signed. A queued movement is a claim about
     /// intent, not about the chain, and is labelled as such.
     pub status: &'static str,
     pub tx_hash: Option<String>,
@@ -88,9 +87,9 @@ pub struct CollateralRecord {
     pub loan_id: Uuid,
     pub principal: i64,
     pub loan_status: String,
-    /// The vault this deployment locks into, so the record can be checked
-    /// against the right contract on an explorer.
-    pub contract_id: Option<String>,
+    /// The vault this position is in, so the record can be checked against the
+    /// right contract on an explorer.
+    pub contract_id: String,
     pub wallet_address: String,
     pub required_stroops: i64,
     pub locked_stroops: i64,
@@ -126,6 +125,7 @@ struct PositionRow {
     principal_centavos: i64,
     id: Uuid,
     wallet_address: String,
+    contract_id: String,
     required_stroops: i64,
     locked_stroops: i64,
     status: String,
@@ -164,7 +164,7 @@ pub async fn record(
         "SELECT principal_centavos, id, wallet_address, required_stroops, locked_stroops, status,
                 lock_tx_hash, locked_at, created_at,
                 priced_centavos_per_xlm, priced_at, priced_usd_per_xlm_e8,
-                priced_usd_php_centavos, collateral_ratio_bps
+                priced_usd_php_centavos, collateral_ratio_bps, contract_id
            FROM public.xlm_collateral WHERE loan_id = $1",
     )
     .bind(loan_id)
@@ -215,7 +215,8 @@ pub async fn record(
         && health_pct.is_some_and(|h| h < rules.params.xlm_liquidation_pct);
 
     // The lock comes first and is the borrower's own transaction; everything
-    // after it is admin-signed and comes off the outbox in submission order.
+    // after it comes off the outbox in submission order. A return the borrower
+    // signed shows one hash on two rows: the repayment and the release.
     let mut movements = Vec::with_capacity(actions.len() + 1);
     if let Some(tx_hash) = position.lock_tx_hash.clone() {
         movements.push(MovementView {
@@ -254,7 +255,7 @@ pub async fn record(
         loan_id,
         principal,
         loan_status,
-        contract_id: stellar::contract_id(),
+        contract_id: position.contract_id,
         wallet_address: position.wallet_address,
         required_stroops: position.required_stroops,
         locked_stroops: position.locked_stroops,

@@ -853,8 +853,14 @@ mod tests {
             min_loan: 50_000,
             interest_split: sow_split(),
             deposit_limits: sow_deposit_limits(),
-            payment_fees: crate::api::lending::policy::PaymentFees { paypal: paypal_ph(), stripe: paypal_ph() },
+            payment_fees: crate::api::lending::policy::PaymentFees { paypal: paypal_ph(), stripe: stripe_usd() },
         }
+    }
+
+    /// What the Stripe account charges on a foreign card paying in pesos (060):
+    /// 2.9% + 1.5% + 1% conversion, plus $0.30 held as ₱20. Nothing on payouts.
+    fn stripe_usd() -> RailFees {
+        RailFees { receive_bps: 540, receive_fixed: 2_000, payout_bps: 0, payout_cap: 0 }
     }
 
     /// PayPal Philippines' published rates: 3.40% + ₱15 in, 2% capped at ₱50 out.
@@ -1394,6 +1400,23 @@ mod tests {
         assert_eq!(payout_fee(500_000, &f), 5_000);
         // Never the whole payout.
         assert_eq!(payout_fee(1, &f), 0);
+    }
+
+    #[test]
+    fn the_stripe_estimate_covers_what_stripe_really_takes() {
+        let f = stripe_usd();
+        // The test account kept $1.14 of a ₱1,000 payment, ₱73.24 at its rate.
+        assert_eq!(receive_fee_estimate(100_000, &f), 7_400);
+        // 5.4% + $0.30 at ₱64.25 a dollar, across the deposit range: the
+        // estimate is never short, and never more than ₱1 over.
+        for applies in [10_000, 100_000, 500_000, 2_000_000, 5_000_000] {
+            let (total, fee) = gross_up(applies, &f);
+            assert_eq!(total, applies + fee);
+            let real = round_half_even(total as i128 * 540, 10_000) + 1_927;
+            assert!((0..=100).contains(&(fee - real)), "{applies}: charged {fee}, Stripe takes {real}");
+        }
+        // Withdrawals: nothing is deducted for a Stripe transfer.
+        assert_eq!(payout_fee(500_000, &f), 0);
     }
 
     #[test]

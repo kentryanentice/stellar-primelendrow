@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { BetweenHorizontalStart, BetweenHorizontalEnd, LayoutGrid, Landmark, ClipboardList, CreditCard, Settings, Users, Hourglass, Lock, ShieldCheck, ShieldQuestion, BadgeCheck, Gauge, type LucideIcon } from 'lucide-react'
+import { BetweenHorizontalStart, BetweenHorizontalEnd, LayoutGrid, Landmark, ClipboardList, CreditCard, Settings, BriefcaseBusiness, Hourglass, Lock, ShieldCheck, ShieldQuestion, BadgeCheck, Gauge, type LucideIcon } from 'lucide-react'
 
 import { useSession } from '../providers/useSession'
 import { useToast } from '../providers/useToast'
@@ -28,7 +28,7 @@ const NAV_ITEMS: NavItem[] = [
   { key: 'settings', label: 'Settings', icon: Settings, route: '/settings' },
 ]
 /** Only Admin accounts see this — spliced in right after Dashboard. */
-const ADMIN_NAV_ITEM: NavItem = { key: 'admin', label: 'Admin Review', icon: Users, route: '/admin' }
+const ADMIN_NAV_ITEM: NavItem = { key: 'admin', label: 'Operations', icon: BriefcaseBusiness, route: '/admin' }
 /** Every nav item locks for a Pending or Verifying account except Settings. */
 const UNLOCKED_WHILE_RESTRICTED: NavKey[] = ['settings']
 
@@ -133,7 +133,6 @@ function Sidebar({ collapsed, onToggleCollapsed }: SidebarProps) {
     // what the status card says and whether it offers a way to act
     const isRestricted = isPendingRole || isVerifying
     const badge = user ? STATUS_BADGE[user.role] : undefined
-    // Admin Review is spliced in right after Dashboard, only for Admin accounts
     const navItems = user?.role === 'Admin'
         ? [NAV_ITEMS[0], ADMIN_NAV_ITEM, ...NAV_ITEMS.slice(1)]
         : NAV_ITEMS
@@ -149,10 +148,8 @@ function Sidebar({ collapsed, onToggleCollapsed }: SidebarProps) {
         navigate('/verification')
     }, [navigate])
 
-    // Pending can act on the lock (go verify); Verifying is just waiting on an
-    // admin decision, so the copy for a locked item differs between the two.
     const restrictedReason = isVerifying
-        ? 'unlocks once your verification is approved'
+        ? 'unlocks once your identity is verified'
         : 'verify your identity to unlock'
 
     // clicking a locked item can't navigate anywhere useful yet, so it nudges
@@ -218,12 +215,9 @@ function Sidebar({ collapsed, onToggleCollapsed }: SidebarProps) {
                     <p className='sidebar-status-value'>{isVerifying ? 'Verifying' : 'Pending'}</p>
                     <p className='sidebar-status-desc'>
                         {isVerifying
-                            ? 'Your identity verification is under review. We’ll unlock full access as soon as it’s approved.'
-                            : 'Complete identity verification to access latest and advanced features'}
+                            ? 'Verification is automatic. Check Settings for updates.'
+                            : 'Verify your identity to start lending and borrowing.'}
                     </p>
-                    {/* Verifying has nothing to act on yet — submit.rs blocks a
-                        re-submission until an admin rejects, so there is no
-                        "verify again" button to offer here */}
                     {!isVerifying && (
                         <button type='button' className='sidebar-status-btn' onClick={verifyAccount}>
                             Verify Account
