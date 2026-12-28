@@ -38,14 +38,8 @@ export function RepayCardBody() {
             <p className='lending-muted'><SkeletonBone width={150} height={13} /></p>
 
             <span className='lending-label'><SkeletonBone width={110} height={12} /></span>
-            <div className='lending-payment-method' aria-hidden='true'>
-                <span className='lending-payment-method-icon' />
-                <span className='lending-payment-method-info'>
-                    <b><SkeletonBone width={50} height={13} /></b>
-                    <span><SkeletonBone width={140} height={12} /></span>
-                </span>
-            </div>
-            <SkeletonBone width='100%' height={42} radius={10} />
+            <p className='lending-muted'><SkeletonBone width={190} height={13} /></p>
+            <SkeletonBone width='100%' height={42} radius={999} />
 
             <span className='lending-stat-label'><SkeletonBone width={130} height={11} /></span>
             <div className='lending-schedule-scroll'>

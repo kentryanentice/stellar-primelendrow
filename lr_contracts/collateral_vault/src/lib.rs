@@ -8,8 +8,8 @@
 //! `Active` and can only leave the vault the way its recorded state allows:
 //!
 //! ```text
-//!   lock ──▶ Active ──mark_repaid──▶ Repaid ────release──▶ depositor
-//!              │
+//!   lock ──▶ Active ──────────────claim───────────────────▶ depositor
+//!              ├────mark_repaid────▶ Repaid ────release──▶ depositor
 //!              └────mark_defaulted─▶ Defaulted ──seize──▶ treasury
 //! ```
 //!
@@ -17,6 +17,12 @@
 //!                        (the borrower signs from their wallet; the engine
 //!                        verifies the resulting transaction on Horizon before
 //!                        the loan disburses).
+//!   * `claim`          — DEPOSITOR ONLY. The borrower's own way home: one
+//!                        signature from the wallet that locked the coins
+//!                        records the repayment and returns them. It needs the
+//!                        engine's signed note that this loan owes nothing (see
+//!                        `repayment_note`), so a borrower cannot take coins
+//!                        back from a loan they have not repaid.
 //!   * `mark_repaid` /
 //!     `mark_defaulted` — ADMIN ONLY. The outcome, recorded on-chain as its
 //!                        own transaction, before any money moves.
@@ -28,21 +34,26 @@
 //!                        treasury.
 //!
 //! So "collateral on an open loan cannot be released" and "seizure only after
-//! a recorded default" are contract behavior, not policy: there is no call
-//! sequence that takes coins out of an `Active` position, and no seizure that
-//! does not leave a default record on the ledger ahead of it. The admin still
-//! decides *what* to record — the contract makes the record unavoidable and
-//! public, which is the boundary the SOW claims and no more.
+//! a recorded default" are contract behavior, not policy: coins never leave
+//! before an outcome is recorded (`claim` records it in the same transaction,
+//! just ahead of the transfer), and no seizure is possible that does not leave
+//! a default record on the ledger ahead of it. The platform still decides
+//! *what* to record — the admin by signing it, the engine by signing the note.
+//! The contract makes the record unavoidable and public, which is the boundary
+//! the SOW claims and no more.
 //!
 //! **2. Nothing is priced at a number nobody checked.** `lock` and `seize`
 //! both take the engine's candidate rate and refuse it unless a public SEP-40
 //! feed agrees within a published band (see [`oracle`]). A stale feed or an
 //! out-of-band quote fails the transaction; there is no unchecked path.
 //!
-//! The admin is the engine's Stellar account. A compromised frontend (or a
-//! user talking to the contract directly) can put coins in, but can never take
-//! any out; a compromised engine key can only move them along the two recorded
-//! routes above, at a price the feed vouches for.
+//! The admin key stays in the operator's wallet. A compromised frontend (or a
+//! user talking to the contract directly) can put coins in, but cannot take any
+//! out without the engine's note; a compromised admin key can only move them
+//! along the recorded routes above, at a price the feed vouches for. The
+//! engine holds only the key that signs notes, and that key moves nothing by
+//! itself: with it, coins could go home early, but only to the wallet that
+//! locked them and only when that wallet signs.
 
 #![no_std]
 
@@ -53,8 +64,8 @@ pub use oracle::{
 };
 
 use soroban_sdk::{
-    contract, contracterror, contractevent, contractimpl, contracttype, token, Address, BytesN,
-    Env,
+    contract, contracterror, contractevent, contractimpl, contracttype, token, xdr::ToXdr, Address,
+    Bytes, BytesN, Env,
 };
 
 #[contracterror]
@@ -85,7 +96,13 @@ pub enum Error {
     NotActive = 13,
     /// Configuration outside the bounds the contract will accept.
     InvalidConfig = 14,
+    /// `claim` on a vault whose admin has not set the key it checks notes with.
+    NoRepaymentKey = 15,
 }
+
+/// Opens every repayment note, so a signature made for any other purpose can
+/// never be read as one.
+const REPAYMENT_NOTE: &[u8] = b"primelendrow:repaid:v1";
 
 /// Stroops in one XLM — the unit `amount` is counted in.
 pub const STROOPS_PER_XLM: i128 = 10_000_000;
@@ -107,17 +124,19 @@ pub enum DataKey {
     Config,
     /// One lock per loan; the key is the loan UUID's 16 bytes.
     Lock(BytesN<16>),
+    /// The ed25519 public key the engine signs repayment notes with.
+    RepaymentKey,
 }
 
 /// What the vault does with a loan's collateral is decided by which of these
-/// it is in, and only the admin can advance it.
+/// it is in. The admin advances it, or the depositor with a repayment note.
 #[contracttype]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum LoanState {
     /// Coins in, loan open. Nothing leaves the vault from here.
     Active = 0,
-    /// Recorded repaid — `release` is now the only exit.
+    /// Recorded repaid — the coins can now only go home to the depositor.
     Repaid = 1,
     /// Recorded defaulted — `seize` is now the only exit.
     Defaulted = 2,
@@ -246,6 +265,14 @@ pub struct Configured {
     pub collateral_ratio_bps: i128,
 }
 
+/// Published so a change of the key that vouches for repayments is as public
+/// as the repayments themselves.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepaymentKeySet {
+    pub key: BytesN<32>,
+}
+
 /// Locks live in persistent storage and are bumped on every touch so an
 /// active loan's collateral cannot silently expire out of the ledger.
 const LOCK_TTL_THRESHOLD: u32 = 518_400; // ~30 days of ledgers
@@ -304,6 +331,16 @@ impl CollateralVault {
             collateral_ratio_bps: config.collateral_ratio_bps,
         }
         .publish(&env);
+        Ok(())
+    }
+
+    /// Set the public key `claim` checks repayment notes with. Admin-only.
+    /// Calling it again replaces the key, and notes signed with the old one
+    /// stop working at once.
+    pub fn set_repayment_key(env: Env, key: BytesN<32>) -> Result<(), Error> {
+        Self::admin(&env)?.require_auth();
+        env.storage().instance().set(&DataKey::RepaymentKey, &key);
+        RepaymentKeySet { key }.publish(&env);
         Ok(())
     }
 
@@ -384,6 +421,35 @@ impl CollateralVault {
         Ok(())
     }
 
+    /// The borrower takes their own coins home: one signature records the loan
+    /// as repaid and returns the collateral.
+    ///
+    /// Requires the signature of the wallet that locked, and `signature` over
+    /// this loan's `repayment_note` — the engine signs that only once
+    /// the loan owes nothing. A note that is wrong, or was made for another
+    /// loan, vault or network, fails the whole transaction. The coins can only
+    /// go to the depositor recorded at lock time.
+    ///
+    /// If the admin already recorded the repayment, the record on the ledger is
+    /// the proof and the note is not looked at.
+    pub fn claim(env: Env, loan_id: BytesN<16>, signature: BytesN<64>) -> Result<(), Error> {
+        let key = DataKey::Lock(loan_id.clone());
+        let mut lock = Self::lock_at(&env, &key)?;
+        lock.depositor.require_auth();
+        if lock.state != LoanState::Repaid {
+            let signer: BytesN<32> = env
+                .storage()
+                .instance()
+                .get(&DataKey::RepaymentKey)
+                .ok_or(Error::NoRepaymentKey)?;
+            env.crypto()
+                .ed25519_verify(&signer, &repayment_note(&env, &loan_id), &signature);
+            // Refuses a defaulted position: its outcome is already recorded.
+            Self::set_outcome(&env, &key, &loan_id, &mut lock, LoanState::Repaid)?;
+        }
+        Self::send_home(&env, &key, loan_id, lock)
+    }
+
     /// Record the loan as fully repaid. Admin-only, and the only thing that
     /// opens `release`.
     pub fn mark_repaid(env: Env, loan_id: BytesN<16>) -> Result<(), Error> {
@@ -409,17 +475,7 @@ impl CollateralVault {
             // seizure or not at all.
             return Err(Error::LoanStillOpen);
         }
-
-        let token_id = Self::token(&env)?;
-        token::TokenClient::new(&env, &token_id).transfer(
-            &env.current_contract_address(),
-            &lock.depositor,
-            &lock.amount,
-        );
-        env.storage().persistent().remove(&key);
-
-        Released { loan_id, to: lock.depositor, amount: lock.amount }.publish(&env);
-        Ok(())
+        Self::send_home(&env, &key, loan_id, lock)
     }
 
     /// Default/liquidation: coins go to the treasury `to`, valued at a
@@ -478,10 +534,27 @@ impl CollateralVault {
         Self::admin(&env)
     }
 
+    /// The key repayment notes are checked with, or nothing if `claim` is not
+    /// switched on for this vault.
+    pub fn get_repayment_key(env: Env) -> Option<BytesN<32>> {
+        env.storage().instance().get(&DataKey::RepaymentKey)
+    }
+
     fn record(env: Env, loan_id: BytesN<16>, state: LoanState) -> Result<(), Error> {
         Self::admin(&env)?.require_auth();
         let key = DataKey::Lock(loan_id.clone());
         let mut lock = Self::lock_at(&env, &key)?;
+        Self::set_outcome(&env, &key, &loan_id, &mut lock, state)
+    }
+
+    /// Write the outcome. The caller has already proven it may.
+    fn set_outcome(
+        env: &Env,
+        key: &DataKey,
+        loan_id: &BytesN<16>,
+        lock: &mut Lock,
+        state: LoanState,
+    ) -> Result<(), Error> {
         if lock.state != LoanState::Active {
             // An outcome is recorded once. Re-recording would let a repayment
             // be turned into a default after the fact.
@@ -489,12 +562,27 @@ impl CollateralVault {
         }
         lock.state = state;
         lock.state_at = env.ledger().timestamp();
-        env.storage().persistent().set(&key, &lock);
+        env.storage().persistent().set(key, lock);
         env.storage()
             .persistent()
-            .extend_ttl(&key, LOCK_TTL_THRESHOLD, LOCK_TTL_EXTEND);
+            .extend_ttl(key, LOCK_TTL_THRESHOLD, LOCK_TTL_EXTEND);
 
-        Recorded { loan_id, state, at: lock.state_at }.publish(&env);
+        Recorded { loan_id: loan_id.clone(), state, at: lock.state_at }.publish(env);
+        Ok(())
+    }
+
+    /// Return a repaid position's coins to the depositor recorded at lock time
+    /// and close it. The caller has already checked the state.
+    fn send_home(env: &Env, key: &DataKey, loan_id: BytesN<16>, lock: Lock) -> Result<(), Error> {
+        let token_id = Self::token(env)?;
+        token::TokenClient::new(env, &token_id).transfer(
+            &env.current_contract_address(),
+            &lock.depositor,
+            &lock.amount,
+        );
+        env.storage().persistent().remove(key);
+
+        Released { loan_id, to: lock.depositor, amount: lock.amount }.publish(env);
         Ok(())
     }
 
@@ -522,6 +610,19 @@ impl CollateralVault {
             .get(&DataKey::Config)
             .ok_or(Error::NotInitialized)
     }
+}
+
+/// The exact bytes the engine signs to say "this loan owes nothing": the
+/// label, the network, this vault's address (as XDR) and the loan id. Naming
+/// the network and the vault is what keeps a note from being used anywhere
+/// else. `infra/stellar/note.rs` in the engine builds the same bytes, and a
+/// test on each side holds the two to one shared example.
+fn repayment_note(env: &Env, loan_id: &BytesN<16>) -> Bytes {
+    let mut note = Bytes::from_slice(env, REPAYMENT_NOTE);
+    note.append(&env.ledger().network_id().into());
+    note.append(&env.current_contract_address().to_xdr(env));
+    note.append(&loan_id.clone().into());
+    note
 }
 
 fn validated_config(

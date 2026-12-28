@@ -8,8 +8,9 @@
 extern crate std;
 
 use super::*;
-use soroban_sdk::testutils::{Address as _, Ledger as _};
-use soroban_sdk::{contract, contractimpl, Symbol};
+use ed25519_dalek::{Signer, SigningKey};
+use soroban_sdk::testutils::{Address as _, Events as _, Ledger as _, MockAuth, MockAuthInvoke};
+use soroban_sdk::{contract, contractimpl, Event as _, IntoVal, Symbol};
 
 /// A ledger clock the price ages are measured against — the default is 0,
 /// which would make every feed look fresh.
@@ -84,17 +85,21 @@ struct World<'a> {
 const MINTED: i128 = 1_000 * STROOPS_PER_XLM;
 
 // Exercise the release binary in CI and the native contract by default.
-fn register(env: &Env) -> Address {
+fn register(env: &Env, at: &Address) -> Address {
     match std::env::var_os("LR_CONTRACT_WASM") {
         Some(path) => {
             let wasm = std::fs::read(path).expect("read the contract WASM");
-            env.register(wasm.as_slice(), ())
+            env.register_at(at, wasm.as_slice(), ())
         }
-        None => env.register(CollateralVault, ()),
+        None => env.register_at(at, CollateralVault, ()),
     }
 }
 
 fn setup(env: &Env) -> World<'_> {
+    setup_at(env, &Address::generate(env))
+}
+
+fn setup_at<'a>(env: &'a Env, vault: &Address) -> World<'a> {
     env.mock_all_auths();
     env.ledger().set_timestamp(NOW);
 
@@ -107,7 +112,7 @@ fn setup(env: &Env) -> World<'_> {
     let feed = MockFeedClient::new(env, &env.register(MockFeed, ()));
     feed.set(&FEED_PRICE, &(NOW * 1000), &FEED_DECIMALS);
 
-    let vault = CollateralVaultClient::new(env, &register(env));
+    let vault = CollateralVaultClient::new(env, &register(env, vault));
     vault.initialize(
         &admin,
         &sac.address(),
@@ -436,6 +441,214 @@ fn a_pinned_position_keeps_the_ratio_it_was_struck_at() {
     assert_eq!(w.vault.get_lock(&id).unwrap().ratio_bps, RATIO_BPS);
 }
 
+// ---- the borrower's own way home -------------------------------------------
+
+/// The engine's note-signing key, for tests only.
+fn engine_key() -> SigningKey {
+    SigningKey::from_bytes(&[7u8; 32])
+}
+
+/// A vault `claim` is switched on for, with one loan locked in it.
+fn claimable(env: &Env) -> (World<'_>, BytesN<16>) {
+    let w = setup(env);
+    w.vault.set_repayment_key(&BytesN::from_array(
+        env,
+        &engine_key().verifying_key().to_bytes(),
+    ));
+    let id = loan_id(env);
+    lock(&w, &id);
+    (w, id)
+}
+
+/// The engine's "this loan owes nothing", built here byte by byte rather than
+/// with the contract's own function.
+fn note(env: &Env, key: &SigningKey, vault: &Address, id: &BytesN<16>) -> BytesN<64> {
+    let mut bytes = b"primelendrow:repaid:v1".to_vec();
+    bytes.extend(env.ledger().network_id().to_array());
+    bytes.extend(vault.to_xdr(env).iter());
+    bytes.extend(id.to_array());
+    BytesN::from_array(env, &key.sign(&bytes).to_bytes())
+}
+
+#[test]
+fn one_borrower_signature_records_the_repayment_and_returns_the_coins() {
+    let env = Env::default();
+    let (w, id) = claimable(&env);
+    let signature = note(&env, &engine_key(), &w.vault.address, &id);
+
+    // The depositor's authorization and nobody else's: no admin is involved.
+    w.vault
+        .mock_auths(&[MockAuth {
+            address: &w.depositor,
+            invoke: &MockAuthInvoke {
+                contract: &w.vault.address,
+                fn_name: "claim",
+                args: (id.clone(), signature.clone()).into_val(&env),
+                sub_invokes: &[],
+            },
+        }])
+        .claim(&id, &signature);
+
+    // Recorded first, returned second, both in this one transaction.
+    assert_eq!(
+        env.events().all().filter_by_contract(&w.vault.address),
+        [
+            Recorded { loan_id: id.clone(), state: LoanState::Repaid, at: NOW }
+                .to_xdr(&env, &w.vault.address),
+            Released { loan_id: id.clone(), to: w.depositor.clone(), amount: REQUIRED_STROOPS }
+                .to_xdr(&env, &w.vault.address),
+        ]
+    );
+    assert_eq!(w.token.balance(&w.depositor), MINTED);
+    assert_eq!(w.token.balance(&w.vault.address), 0);
+    assert!(w.vault.get_lock(&id).is_none());
+    // And only once.
+    assert_eq!(w.vault.try_claim(&id, &signature), Err(Ok(Error::LockNotFound)));
+}
+
+#[test]
+fn a_claim_without_a_real_note_for_this_loan_moves_nothing() {
+    let env = Env::default();
+    let (w, id) = claimable(&env);
+    let vault = &w.vault.address;
+    let other_loan = BytesN::from_array(&env, &[8u8; 16]);
+    let other_vault = Address::generate(&env);
+
+    // Everything here is signed by the depositor. What is missing is the
+    // engine's word that this loan, in this vault, owes nothing.
+    for signature in [
+        BytesN::from_array(&env, &[0u8; 64]),
+        note(&env, &SigningKey::from_bytes(&[8u8; 32]), vault, &id),
+        note(&env, &engine_key(), vault, &other_loan),
+        note(&env, &engine_key(), &other_vault, &id),
+    ] {
+        assert!(w.vault.try_claim(&id, &signature).is_err());
+    }
+    // Nor does a note from another network.
+    let here = env.ledger().network_id().to_array();
+    env.ledger().set_network_id([3u8; 32]);
+    let elsewhere = note(&env, &engine_key(), vault, &id);
+    env.ledger().set_network_id(here);
+    assert!(w.vault.try_claim(&id, &elsewhere).is_err());
+
+    assert_eq!(w.vault.get_lock(&id).unwrap().state, LoanState::Active);
+    assert_eq!(w.token.balance(&w.depositor), MINTED - REQUIRED_STROOPS);
+}
+
+#[test]
+fn only_the_wallet_that_locked_can_claim() {
+    let env = Env::default();
+    let (w, id) = claimable(&env);
+    let signature = note(&env, &engine_key(), &w.vault.address, &id);
+    let stranger = Address::generate(&env);
+
+    // A leaked note is no use to anyone else, the admin included.
+    for signer in [&stranger, &w.admin] {
+        assert!(w
+            .vault
+            .mock_auths(&[MockAuth {
+                address: signer,
+                invoke: &MockAuthInvoke {
+                    contract: &w.vault.address,
+                    fn_name: "claim",
+                    args: (id.clone(), signature.clone()).into_val(&env),
+                    sub_invokes: &[],
+                },
+            }])
+            .try_claim(&id, &signature)
+            .is_err());
+    }
+    env.mock_all_auths();
+    assert_eq!(w.vault.get_lock(&id).unwrap().state, LoanState::Active);
+    assert_eq!(w.token.balance(&w.vault.address), REQUIRED_STROOPS);
+}
+
+#[test]
+fn a_defaulted_loan_cannot_be_claimed() {
+    let env = Env::default();
+    let (w, id) = claimable(&env);
+    w.vault.mark_defaulted(&id);
+
+    let signature = note(&env, &engine_key(), &w.vault.address, &id);
+    assert_eq!(w.vault.try_claim(&id, &signature), Err(Ok(Error::NotActive)));
+    assert_eq!(w.vault.get_lock(&id).unwrap().state, LoanState::Defaulted);
+    assert_eq!(w.token.balance(&w.vault.address), REQUIRED_STROOPS);
+}
+
+#[test]
+fn a_repayment_the_admin_recorded_can_be_claimed_without_a_note() {
+    let env = Env::default();
+    let (w, id) = claimable(&env);
+    w.vault.mark_repaid(&id);
+
+    w.vault.claim(&id, &BytesN::from_array(&env, &[0u8; 64]));
+    assert_eq!(w.token.balance(&w.depositor), MINTED);
+    assert!(w.vault.get_lock(&id).is_none());
+}
+
+#[test]
+fn claiming_is_off_until_the_admin_sets_the_key_and_follows_a_new_one() {
+    let env = Env::default();
+    let w = setup(&env);
+    let id = loan_id(&env);
+    lock(&w, &id);
+    let signature = note(&env, &engine_key(), &w.vault.address, &id);
+    assert_eq!(w.vault.get_repayment_key(), None);
+    assert_eq!(w.vault.try_claim(&id, &signature), Err(Ok(Error::NoRepaymentKey)));
+
+    let public = |key: &SigningKey| BytesN::from_array(&env, &key.verifying_key().to_bytes());
+    w.vault.set_repayment_key(&public(&engine_key()));
+    assert_eq!(w.vault.get_repayment_key(), Some(public(&engine_key())));
+
+    // Replacing the key retires every note the old one signed.
+    let new_key = SigningKey::from_bytes(&[8u8; 32]);
+    w.vault.set_repayment_key(&public(&new_key));
+    assert!(w.vault.try_claim(&id, &signature).is_err());
+    w.vault.claim(&id, &note(&env, &new_key, &w.vault.address, &id));
+    assert_eq!(w.token.balance(&w.depositor), MINTED);
+}
+
+/// One note as the engine signs it, with the vault, network and loan written
+/// out. `infra/stellar/note.rs` in the engine asserts the same signature, so
+/// neither side can change the bytes without a test failing.
+#[test]
+fn accepts_the_note_the_engine_signs() {
+    const TESTNET: [u8; 32] = [
+        0xce, 0xe0, 0x30, 0x2d, 0x59, 0x84, 0x4d, 0x32, 0xbd, 0xca, 0x91, 0x5c, 0x82, 0x03, 0xdd,
+        0x44, 0xb3, 0x3f, 0xbb, 0x7e, 0xdc, 0x19, 0x05, 0x1e, 0xa3, 0x7a, 0xbe, 0xdf, 0x28, 0xec,
+        0xd4, 0x72,
+    ];
+    let mut bytes = b"primelendrow:repaid:v1".to_vec();
+    bytes.extend(TESTNET);
+    // An address value, holding a contract address, holding these 32 bytes.
+    bytes.extend([0, 0, 0, 18, 0, 0, 0, 1]);
+    bytes.extend([9u8; 32]);
+    bytes.extend([7u8; 16]);
+    let signature = engine_key().sign(&bytes).to_bytes();
+    let hex: std::string::String = signature.iter().map(|b| std::format!("{b:02x}")).collect();
+    assert_eq!(
+        hex,
+        "32180887ab0f6b268ea8a7c09e4239d1cfec7174abb7d73a593ccc4228f68049\
+         562333b4fdb2cd8d48f5d13c72c9793a2578f80b250e79d9f49da79fbfc41b0b"
+    );
+
+    let env = Env::default();
+    env.ledger().set_network_id(TESTNET);
+    let vault = Address::from_str(
+        &env,
+        "CAEQSCIJBEEQSCIJBEEQSCIJBEEQSCIJBEEQSCIJBEEQSCIJBEEQTD2L",
+    );
+    let w = setup_at(&env, &vault);
+    w.vault.set_repayment_key(&BytesN::from_array(
+        &env,
+        &engine_key().verifying_key().to_bytes(),
+    ));
+    let id = loan_id(&env);
+    lock(&w, &id);
+    w.vault.claim(&id, &BytesN::from_array(&env, &signature));
+    assert_eq!(w.token.balance(&w.depositor), MINTED);
+}
+
 // ---- authorization ---------------------------------------------------------
 
 #[test]
@@ -453,6 +666,10 @@ fn every_exit_and_every_record_requires_admin_auth() {
     assert!(w.vault.try_mark_defaulted(&id).is_err());
     assert!(w.vault.try_release(&id).is_err());
     assert!(w.vault.try_seize(&id, &treasury, &quote()).is_err());
+    // Whoever sets this key decides which repayments the vault believes.
+    let key = BytesN::from_array(&env, &[1u8; 32]);
+    assert!(w.vault.try_set_repayment_key(&key).is_err());
+    assert_eq!(w.vault.get_repayment_key(), None);
     assert!(
         w.vault
             .try_configure(

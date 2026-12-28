@@ -466,8 +466,9 @@ export type Payout = {
 
 /**
  * One movement of collateral in or out of the vault. `queued` means the
- * engine has recorded the intent but the admin key hasn't executed it yet —
- * a claim about us, not about the chain, and shown as such.
+ * engine has recorded the intent but nobody has signed it yet (the borrower
+ * for a return, an administrator for a seizure) — a claim about us, not about
+ * the chain, and shown as such.
  */
 export type CollateralMovement = {
     kind: 'lock' | 'mark_repaid' | 'release' | 'mark_defaulted' | 'seize'
@@ -561,6 +562,12 @@ export type Loan = {
     schedule: ScheduleRow[]
     collateral: (PinnedQuote & {
         wallet_address: string
+        /** The vault this position was opened in, which a later loan may not share. */
+        contract_id: string
+        /** The loan is over and its XLM is still in the vault. */
+        return_due: boolean
+        /** The borrower can sign that return; otherwise an administrator does. */
+        can_claim: boolean
         required_stroops: number
         /** The principal these coins stand behind — the whole loan on an
          *  `xlm_collateral` product, the borrower's coin share on a guarantor

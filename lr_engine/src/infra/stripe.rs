@@ -353,6 +353,9 @@ pub async fn create_checkout_session(
         // Also on the PaymentIntent, so the ownership stamp survives on the
         // object the ledger's rail_ref actually names.
         ("payment_intent_data[metadata][user_id]", user_id.to_string()),
+        // Stripe's default captures in the background and reports its fee a few
+        // seconds later. This has the fee ready when the member comes back.
+        ("payment_intent_data[capture_method]", "automatic".to_string()),
         ("line_items[0][quantity]", "1".to_string()),
         ("line_items[0][price_data][currency]", "php".to_string()),
         // Stripe takes the minor unit directly, so unlike the PayPal rail
@@ -403,6 +406,52 @@ struct SessionRead {
     payment_intent: Option<serde_json::Value>,
 }
 
+/// A paid session can be read before Stripe has worked out its fee: the test
+/// account took between one and four seconds. It is read again this many times,
+/// this far apart, before the policy estimate is used instead.
+const FEE_REREADS: usize = 3;
+const FEE_REREAD_GAP: std::time::Duration = std::time::Duration::from_millis(1500);
+
+async fn read_session(session_id: &str) -> Result<SessionRead, &'static str> {
+    let body = get(&format!(
+        "/v1/checkout/sessions/{session_id}?expand[]=payment_intent.latest_charge.balance_transaction"
+    ))
+        .await
+        .map_err(|(status, body)| {
+            let (_, message) = decode_error(&body);
+            tracing::error!("stripe session read {status}: {message}");
+            "Payment could not be verified"
+        })?;
+
+    serde_json::from_str(&body).map_err(|e| {
+        tracing::error!("stripe session read decode: {e}");
+        "Payment could not be verified"
+    })
+}
+
+/// The expanded payment's balance transaction, where Stripe records its fee.
+/// `None` until Stripe has written it.
+fn balance_transaction(intent: &serde_json::Value) -> Option<&serde_json::Value> {
+    intent.get("latest_charge")?.get("balance_transaction").filter(|t| t.is_object())
+}
+
+/// What Stripe kept out of a payment of `charged` centavos, in centavos.
+///
+/// Stripe reports the fee in the account's own currency. On an account that
+/// settles in dollars that is US cents, so it is turned back into pesos with
+/// the `exchange_rate` Stripe used for this same payment (centavos × rate =
+/// cents). Anything that can't be a fee on this payment is `None`, never a guess.
+fn fee_in_centavos(txn: &serde_json::Value, charged: i64) -> Option<i64> {
+    let fee = txn.get("fee")?.as_i64()?;
+    let centavos = if txn.get("currency")?.as_str()? == "php" {
+        fee
+    } else {
+        let rate = txn.get("exchange_rate")?.as_f64().filter(|r| r.is_finite() && *r > 0.0)?;
+        (fee as f64 / rate).round() as i64
+    };
+    (0..charged).contains(&centavos).then_some(centavos)
+}
+
 /// Verifies a completed session and returns what was really paid.
 ///
 /// Idempotency comes from the ledger's unique `rail_ref`: this function is
@@ -416,20 +465,7 @@ pub async fn capture_session(
         return Err("Invalid payment reference");
     }
 
-    let body = get(&format!(
-        "/v1/checkout/sessions/{session_id}?expand[]=payment_intent.latest_charge.balance_transaction"
-    ))
-        .await
-        .map_err(|(status, body)| {
-            let (_, message) = decode_error(&body);
-            tracing::error!("stripe session read {status}: {message}");
-            "Payment could not be verified"
-        })?;
-
-    let session: SessionRead = serde_json::from_str(&body).map_err(|e| {
-        tracing::error!("stripe session read decode: {e}");
-        "Payment could not be verified"
-    })?;
+    let session = read_session(session_id).await?;
 
     // Ownership before amount: a paid session belonging to another member is
     // not a deposit this member gets to claim, however real the payment was.
@@ -451,21 +487,31 @@ pub async fn capture_session(
     // checkout attempt, the intent is the money.
     let (intent, fee) = match session.payment_intent {
         Some(serde_json::Value::String(id)) => (id, None),
-        Some(object) => {
+        Some(mut object) => {
             let id = object.get("id").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-            // The balance transaction is in the account's settlement currency;
-            // its fee is only usable here when that is pesos.
-            let txn = object.get("latest_charge").and_then(|c| c.get("balance_transaction"));
-            let fee = txn
-                .filter(|t| t.get("currency").and_then(|c| c.as_str()) == Some("php"))
-                .and_then(|t| t.get("fee"))
-                .and_then(|f| f.as_i64());
+            // The payment is already proven; only its fee may still be on the
+            // way. A failed re-read costs nothing but the exact figure.
+            for _ in 0..FEE_REREADS {
+                if balance_transaction(&object).is_some() {
+                    break;
+                }
+                tokio::time::sleep(FEE_REREAD_GAP).await;
+                if let Ok(SessionRead { payment_intent: Some(again), .. }) = read_session(session_id).await {
+                    object = again;
+                }
+            }
+            let fee = balance_transaction(&object).and_then(|t| fee_in_centavos(t, centavos));
             (id, fee)
         }
         None => (String::new(), None),
     };
     if intent.is_empty() {
         return Err("Payment could not be verified");
+    }
+    if fee.is_none() {
+        // The books will use the policy estimate, which hides any gap between
+        // it and the real fee, so this must be visible somewhere.
+        tracing::warn!(%intent, "stripe reported no usable fee; booking the policy estimate");
     }
 
     Ok(CapturedPayment {
@@ -900,7 +946,37 @@ pub async fn transfer_reference(id: &str) -> Result<Option<String>, SubmitError>
 
 #[cfg(test)]
 mod tests {
-    use super::{Form, form_body, transfer_group, valid_id, verify_webhook};
+    use super::{Form, balance_transaction, fee_in_centavos, form_body, transfer_group, valid_id, verify_webhook};
+    use serde_json::json;
+
+    /// The figures Stripe's test account gave for a ₱1,000 payment on a foreign
+    /// card (28 Dec 2026): $15.56, less $0.98 processing and $0.16 conversion.
+    #[test]
+    fn a_dollar_fee_is_read_back_in_pesos() {
+        let intent = json!({ "id": "pi_1", "latest_charge": { "balance_transaction": {
+            "amount": 1556, "currency": "usd", "exchange_rate": 0.0155646, "fee": 114, "net": 1442,
+        } } });
+        let txn = balance_transaction(&intent).unwrap();
+        assert_eq!(fee_in_centavos(txn, 100_000), Some(7_324)); // ₱73.24, not ₱1.14
+
+        // An account that settles in pesos needs no conversion.
+        assert_eq!(fee_in_centavos(&json!({ "currency": "php", "exchange_rate": null, "fee": 5_000 }), 100_000), Some(5_000));
+    }
+
+    #[test]
+    fn a_fee_that_cannot_be_right_is_never_used() {
+        // Not written yet, right after the payment: read again, don't guess.
+        assert!(balance_transaction(&json!({ "latest_charge": { "balance_transaction": null } })).is_none());
+        assert!(balance_transaction(&json!({ "latest_charge": "ch_1" })).is_none());
+        // Dollars with no usable rate must not be booked as centavos.
+        for rate in [json!(null), json!(0), json!(-0.0155)] {
+            assert_eq!(fee_in_centavos(&json!({ "currency": "usd", "exchange_rate": rate, "fee": 114 }), 100_000), None);
+        }
+        // Negative, or as large as the payment itself.
+        for fee in [-1, 100_000] {
+            assert_eq!(fee_in_centavos(&json!({ "currency": "php", "fee": fee }), 100_000), None);
+        }
+    }
 
     #[test]
     fn form_encoding_survives_the_characters_that_matter() {

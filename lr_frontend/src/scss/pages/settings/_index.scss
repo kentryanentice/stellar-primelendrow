@@ -381,7 +381,6 @@
     line-height: 19px;
     color: var(--plr-text);
 
-    .is-todo & { color: var(--plr-muted); }
     .is-rejected & { color: var(--plr-bad); }
 }
 

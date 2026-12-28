@@ -13,22 +13,26 @@
 //!                     the recorded stroops from the recorded wallet into the
 //!                     vault, a release went back to that wallet, a seizure
 //!                     went to the treasury, a mark called the function it
-//!                     names. Each position's status must also agree with the
-//!                     movements recorded against it.
+//!                     names (or `claim`, when the borrower's one signature
+//!                     recorded the repayment and brought the coins back).
+//!                     Each position's status must also agree with the
+//!                     movements recorded against it, and each is checked
+//!                     against the vault it was locked in.
 //!   chain → database  Every movement event the vault published must carry a
 //!                     hash the database recorded. One that does not is coins
 //!                     moved on chain that the books never heard of — a lock
 //!                     whose confirm never arrived, or a release or seizure
 //!                     signed outside the engine.
 //!
-//! The second direction is bounded by the RPC: a public node keeps about a week
+//! The second direction covers every vault a position was ever opened in, and the
+//! one new loans use. It is bounded by the RPC: a public node keeps about a week
 //! of events, so the report states the window it covered and "zero drift" means
 //! zero inside it. Run it at least weekly, and at sprint close for the evidence.
 //!
 //! Exit status: 0 zero drift, 1 drift found, 2 the check could not finish — a
 //! network or database failure is not a finding either way.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
@@ -36,8 +40,8 @@ use uuid::Uuid;
 
 use crate::infra::stellar;
 
-/// id, loan id, wallet, locked stroops, lock hash, status
-type PositionRow = (Uuid, Uuid, Option<String>, i64, Option<String>, String);
+/// id, loan id, wallet, locked stroops, lock hash, status, vault
+type PositionRow = (Uuid, Uuid, Option<String>, i64, Option<String>, String, String);
 /// position id, action, status, tx hash, moved stroops
 type ActionRow = (Uuid, String, String, Option<String>, Option<i64>);
 
@@ -94,8 +98,15 @@ async fn check_lock(hash: &str, wallet: &str, locked: i64, contract: &str) -> Re
     judged(result, "lock", hash)
 }
 
+/// The vault function a recorded mark must have called. A repayment recorded by
+/// the same transaction that released the coins was the borrower's `claim`.
+fn called_by<'a>(action: &'a str, hash: &str, release_hash: Option<&str>) -> &'a str {
+    if action == "mark_repaid" && release_hash == Some(hash) { "claim" } else { action }
+}
+
 async fn check_movement(
     action: &str,
+    called: &str,
     hash: &str,
     moved: Option<i64>,
     depositor: Option<&str>,
@@ -113,7 +124,7 @@ async fn check_movement(
                 Check::Verified(format!("{action:<11} {}  {} out of the vault", short(hash), xlm(m.stroops)))
             }
         }),
-        _ => stellar::verify_contract_call(hash, action)
+        _ => stellar::verify_contract_call(hash, called)
             .await
             .map(|()| Check::Verified(format!("{action:<11} {}  recorded on chain", short(hash)))),
     };
@@ -133,25 +144,30 @@ pub async fn report(pool: &PgPool) -> i32 {
 }
 
 async fn run(pool: &PgPool) -> Result<usize, String> {
-    let contract = stellar::contract_id().ok_or("COLLATERAL_CONTRACT_ID is not set")?;
+    let current = stellar::contract_id().ok_or("COLLATERAL_CONTRACT_ID is not set")?;
     // Without it a seizure's destination cannot be checked, which the report
     // says rather than passing it silently.
     let treasury = stellar::treasury_address().ok();
 
     println!("PrimeLendRow — collateral reconciliation, database against chain");
     println!("Generated: {}", Utc::now().format("%Y-%m-%d %H:%M:%S UTC"));
-    println!("Vault:     {contract}");
-    if treasury.is_none() {
-        println!("Treasury:  not configured — seizure destinations are not checked");
-    }
+    println!("Vault:     {current}");
 
     let positions: Vec<PositionRow> = sqlx::query_as(
-        "SELECT id, loan_id, wallet_address, locked_stroops, lock_tx_hash, status
+        "SELECT id, loan_id, wallet_address, locked_stroops, lock_tx_hash, status, contract_id
            FROM public.xlm_collateral ORDER BY created_at, id",
     )
     .fetch_all(pool)
     .await
     .map_err(|e| format!("the database could not be read ({e})"))?;
+    let mut vaults: BTreeSet<&str> = positions.iter().map(|p| p.6.as_str()).collect();
+    for older in vaults.iter().filter(|v| **v != current) {
+        println!("Older:     {older}");
+    }
+    vaults.insert(&current);
+    if treasury.is_none() {
+        println!("Treasury:  not configured — seizure destinations are not checked");
+    }
     let actions: Vec<ActionRow> = sqlx::query_as(
         "SELECT collateral_id, action, status, tx_hash, moved_stroops
            FROM public.collateral_actions ORDER BY id",
@@ -166,7 +182,7 @@ async fn run(pool: &PgPool) -> Result<usize, String> {
 
     println!();
     println!("== Database → chain: every recorded movement, verified again");
-    for (id, loan_id, wallet, locked, lock_hash, status) in &positions {
+    for (id, loan_id, wallet, locked, lock_hash, status, contract) in &positions {
         let reference = loan_ref(loan_id);
         println!();
         println!("Loan {reference}  {status}");
@@ -185,7 +201,7 @@ async fn run(pool: &PgPool) -> Result<usize, String> {
         match (lock_hash, wallet) {
             (Some(hash), Some(wallet)) => {
                 recorded.insert(hash.as_str());
-                note(check_lock(hash, wallet, *locked, &contract).await?, &mut verified, &mut problems);
+                note(check_lock(hash, wallet, *locked, contract).await?, &mut verified, &mut problems);
             }
             (Some(hash), None) => note(
                 Check::Problem(format!("lock {} is recorded with no wallet to check it against", short(hash))),
@@ -200,6 +216,10 @@ async fn run(pool: &PgPool) -> Result<usize, String> {
             (None, _) => println!("  – nothing recorded on chain"),
         }
 
+        let release_hash = actions
+            .iter()
+            .find(|a| a.0 == *id && a.1 == "release")
+            .and_then(|a| a.3.as_deref());
         let (mut releases, mut seizures, mut done) = (0, 0, 0);
         for (_, action, action_status, hash, moved) in actions.iter().filter(|a| a.0 == *id) {
             if action_status != "done" {
@@ -221,7 +241,8 @@ async fn run(pool: &PgPool) -> Result<usize, String> {
                 continue;
             };
             recorded.insert(hash.as_str());
-            let check = check_movement(action, hash, *moved, wallet.as_deref(), treasury.as_deref(), &contract).await?;
+            let called = called_by(action, hash, release_hash);
+            let check = check_movement(action, called, hash, *moved, wallet.as_deref(), treasury.as_deref(), contract).await?;
             note(check, &mut verified, &mut problems);
         }
 
@@ -246,16 +267,19 @@ async fn run(pool: &PgPool) -> Result<usize, String> {
 
     println!();
     println!("== Chain → database: every movement the vault published");
-    let scan = stellar::vault_events(&contract).await.map_err(|why| why.to_string())?;
-    println!(
-        "Window: ledgers {}–{}, {} to {} (the RPC keeps about a week)",
-        scan.from_ledger,
-        scan.to_ledger,
-        when(scan.from_time),
-        when(scan.to_time),
-    );
-    let movements: Vec<&stellar::VaultEvent> =
-        scan.events.iter().filter(|e| MOVEMENTS.contains(&e.name.as_str())).collect();
+    let mut movements: Vec<stellar::VaultEvent> = Vec::new();
+    for vault in vaults {
+        let scan = stellar::vault_events(vault).await.map_err(|why| why.to_string())?;
+        println!(
+            "Vault {}…: ledgers {}–{}, {} to {} (the RPC keeps about a week)",
+            short(vault),
+            scan.from_ledger,
+            scan.to_ledger,
+            when(scan.from_time),
+            when(scan.to_time),
+        );
+        movements.extend(scan.events.into_iter().filter(|e| MOVEMENTS.contains(&e.name.as_str())));
+    }
     let mut matched = 0usize;
     for event in &movements {
         if recorded.contains(event.tx_hash.as_str()) {
@@ -300,6 +324,15 @@ mod tests {
     fn amounts_read_as_xlm_to_the_stroop() {
         assert_eq!(xlm(5_489_478_500), "548.9478500 XLM");
         assert_eq!(xlm(1), "0.0000001 XLM");
+    }
+
+    #[test]
+    fn a_repayment_recorded_with_its_return_was_the_borrowers_claim() {
+        assert_eq!(called_by("mark_repaid", "aa", Some("aa")), "claim");
+        // The admin's two steps are two transactions, or one still waiting.
+        assert_eq!(called_by("mark_repaid", "aa", Some("bb")), "mark_repaid");
+        assert_eq!(called_by("mark_repaid", "aa", None), "mark_repaid");
+        assert_eq!(called_by("mark_defaulted", "aa", Some("aa")), "mark_defaulted");
     }
 
     #[test]

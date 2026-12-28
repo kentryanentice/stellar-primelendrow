@@ -93,6 +93,8 @@ export type QueuedAction = {
     locked_stroops: number
     quote_php_per_xlm_centavos: number | null
     created_at: number
+    /** The borrower can sign this return themselves, so it doesn't need the admin key. */
+    borrower_can_sign: boolean
 }
 
 type LoansPage = {

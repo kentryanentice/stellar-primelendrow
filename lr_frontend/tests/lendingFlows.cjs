@@ -4,7 +4,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { chromium } = require('playwright')
-const { Address, Networks, SorobanDataBuilder, StrKey, TransactionBuilder, xdr } = require('@stellar/stellar-sdk')
+const { Address, Keypair, Networks, SorobanDataBuilder, StrKey, TransactionBuilder, xdr } = require('@stellar/stellar-sdk')
 const { address, simulateWallet } = require('./simulatedWallet.cjs')
 
 const dist = path.resolve(process.argv[2])
@@ -21,9 +21,26 @@ const lockTerms = {
     priced_usd_per_xlm_e8: 20000000, priced_usd_php_centavos: 6000,
 }
 
-// The Stellar RPC, up to the point where the wallet is asked to sign: every
-// account exists and every simulation succeeds.
-function rpcResult({ method, params }) {
+// The Stellar RPC. Every account exists, a simulation succeeds unless the vault
+// `refuses` it, and a transaction is on `ledger` as soon as it is sent.
+function rpcResult({ method, params }, chain) {
+    if (method === 'sendTransaction') {
+        const transaction = TransactionBuilder.fromXDR(params.transaction, Networks.TESTNET)
+        const hash = transaction.hash().toString('hex')
+        chain.ledger.set(hash, transaction)
+        return { status: 'PENDING', hash, latestLedger: 1, latestLedgerCloseTime: '1800000000' }
+    }
+    if (method === 'getTransaction') {
+        const transaction = chain.ledger.get(params.hash)
+        const known = { latestLedger: 2, latestLedgerCloseTime: '1800000005', oldestLedger: 1, oldestLedgerCloseTime: '1800000000' }
+        // All zeroes is a plain success, and an empty record of what changed.
+        return transaction ? { ...known, status: 'SUCCESS', ledger: 2, createdAt: '1800000005', applicationOrder: 1, feeBump: false,
+            envelopeXdr: transaction.toXDR(), resultXdr: Buffer.alloc(20).toString('base64'),
+            resultMetaXdr: Buffer.alloc(8).toString('base64') } : { ...known, status: 'NOT_FOUND' }
+    }
+    if (method === 'simulateTransaction' && chain.refuses) {
+        return { latestLedger: 1, error: `HostError: Error(Contract, #${chain.refuses})` }
+    }
     if (method === 'getLedgerEntries') {
         const [key] = params.keys
         const entry = xdr.LedgerEntryData.account(new xdr.AccountEntry({
@@ -49,6 +66,12 @@ async function check(browser, width) {
     const requests = []
     const applications = []
     const confirmations = []
+    const cardCalls = []
+    const chain = { ledger: new Map(), refuses: null }
+    // A finished loan's XLM: whether the borrower may sign for it, whether it
+    // is back yet, and what the engine was told about that.
+    const giveBack = { canClaim: true, done: false, notes: 0, confirmed: [] }
+    const noteSignature = 'ab'.repeat(64)
     const loanId = member['/loans/history'].items[0].id
     const lockKey = `plr:lock:Test SDF Network ; September 2015:${vault}:${loanId}`
     const lockHash = 'a'.repeat(64)
@@ -57,7 +80,7 @@ async function check(browser, width) {
         const data = structuredClone(member[key])
         Object.assign((data.items ?? data.loans)[0], { product: 'xlm_collateral', ...loan, collateral: {
             ...lockTerms, wallet_address: address('A'), locked_stroops: 0, lock_tx_hash: null,
-            principal_centavos: 60000, health_pct: null, ...collateral,
+            principal_centavos: 60000, health_pct: null, contract_id: vault, return_due: false, can_claim: false, ...collateral,
         } })
         return data
     }
@@ -70,7 +93,7 @@ async function check(browser, width) {
         if (url.origin !== origin && req.postData()?.includes('"jsonrpc"')) {
             const call = req.postDataJSON()
             try {
-                return await route.fulfill({ json: { jsonrpc: '2.0', id: call.id, result: rpcResult(call) },
+                return await route.fulfill({ json: { jsonrpc: '2.0', id: call.id, result: rpcResult(call, chain) },
                     headers: { 'access-control-allow-origin': '*' } })
             } catch (err) { errors.push(err.message) }
         }
@@ -124,6 +147,49 @@ async function check(browser, width) {
                 const split = { amount_received: 21200, arrears_paid: 0, interest_paid: 1200, principal_paid: 20000, fee_paid: 0 }
                 return respond({ ...member[key], total: 1, totals: split,
                     items: [{ id: 7, loan_id: loanId, product: 'xlm_collateral', excess: 0, paid_at: 1800000000, ...split }] })
+            }
+        }
+        // Fully repaid, with the XLM still in the vault until it is signed for.
+        if (mode === 'returning') {
+            if (key === '/wallets') return respond({ member_hash: null, wallets: [linkedWallet('A'), linkedWallet('B')] })
+            if (key === '/loans' || key === '/loans/history') {
+                return respond(backedByA(key, { status: 'closed', principal_outstanding: 0, closed_at: 1800000000, schedule: [] }, {
+                    status: giveBack.done ? 'released' : 'locked', locked_stroops: lockTerms.required_stroops, lock_tx_hash: lockHash,
+                    return_due: !giveBack.done, can_claim: !giveBack.done && giveBack.canClaim,
+                }))
+            }
+            if (key === '/collateral/claim') {
+                giveBack.notes++
+                assert.deepEqual(req.postDataJSON(), { loan_id: loanId })
+                return respond({ contract_id: vault, wallet_address: address('A'), signature: noteSignature })
+            }
+            if (key === '/collateral/claim/confirm') {
+                giveBack.confirmed.push(req.postDataJSON())
+                // Horizon hasn't seen the first one yet.
+                if (giveBack.confirmed.length === 1) return route.fulfill({ status: 422, body: 'Transaction not found on Stellar yet' })
+                giveBack.done = true
+                return respond({ message: 'Your XLM is back in your wallet' })
+            }
+        }
+        // Stripe switched on. Its page is skipped: the deposit comes straight
+        // back cancelled, the repayment comes straight back paid.
+        if (mode === 'card') {
+            if (key === '/pool') {
+                const pool = structuredClone(member[key])
+                pool.params.stripe_ready = true
+                return respond(pool)
+            }
+            if (key === '/stripe/account') return respond({ connected: false, onboarding: false, stripe_ready: true })
+            if (key === '/stripe/checkout') {
+                const asked = req.postDataJSON()
+                cardCalls.push([key, asked])
+                const back = asked.purpose === 'deposit' ? '/lending?stripe=cancelled'
+                    : `/pay?loan=${loanId}&stripe=success&session_id=cs_test_1`
+                return respond({ url: origin + back, session_id: 'cs_test_1' })
+            }
+            if (key === '/stripe/checkout/cancel' || key === '/loans/repay') {
+                cardCalls.push([key, req.postDataJSON()])
+                return respond(key === '/loans/repay' ? { message: 'Payment applied' } : { cancelled: true })
             }
         }
         if (key === '/credit/score') return respond({ score: 50 })
@@ -195,9 +261,56 @@ async function check(browser, width) {
     await page.getByText(/Paying early does not change/).waitFor()
     await page.getByText('Repayment schedule', { exact: true }).waitFor()
     assert.equal(await walletsCard.count(), 0)
+    // Without a Stripe key on the engine, neither page offers Stripe.
+    const withStripe = page.getByRole('button', { name: /^Pay by card/ })
+    const cardSummary = page.locator('.lending-stripe-summary')
+    assert.equal(await withStripe.count(), 0)
     await visit('/lending')
     await page.getByText('Total deposited', { exact: true }).waitFor()
+    assert.equal(await withStripe.count(), 0)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0)
+
+    // With one, both show the whole charge before leaving for Stripe, at 5.4%
+    // + ₱20 (060). The engine is only told what the money is for: it works out
+    // the charge itself.
+    await visit('/lending', 'card')
+    await withStripe.waitFor()
+    assert.equal(await withStripe.isDisabled(), true)
+    await page.getByLabel('Deposit amount').fill('1000')
+    await cardSummary.getByText('₱78.22', { exact: true }).waitFor()
+    await cardSummary.getByText('₱1,000.00', { exact: true }).waitFor()
+    await cardSummary.getByText('₱1,078.22', { exact: true }).waitFor()
+    assert.equal(await withStripe.innerText(), 'Pay by card · ₱1,078.22')
+    await page.getByText('Secure checkout by Stripe', { exact: true }).waitFor()
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0)
+    await Promise.all([
+        page.waitForResponse(r => r.url().endsWith('/stripe/checkout/cancel')),
+        withStripe.click(),
+    ])
+    await visit('/pay', 'card')
+    await cardSummary.getByText('₱33.24', { exact: true }).waitFor()
+    await cardSummary.getByText('₱212.00', { exact: true }).waitFor()
+    await cardSummary.getByText('₱245.24', { exact: true }).waitFor()
+    assert.equal(await withStripe.innerText(), 'Pay by card · ₱245.24')
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0)
+    await Promise.all([
+        page.waitForResponse(r => r.url().endsWith('/loans/repay')),
+        withStripe.click(),
+    ])
+    assert.deepEqual(cardCalls, [
+        ['/stripe/checkout', { purpose: 'deposit', amount: 100000 }],
+        ['/stripe/checkout/cancel', { purpose: 'deposit' }],
+        ['/stripe/checkout', { purpose: 'repay', amount: 21200, loan_id: loanId }],
+        ['/loans/repay', { session_id: 'cs_test_1', loan_id: loanId }],
+    ])
+    // A card only pays in. Withdrawals go to PayPal, so Settings offers no
+    // Stripe account to connect, even with Stripe switched on.
+    await visit('/settings', 'card')
+    await page.locator('.settings-card').getByRole('heading', { name: 'PayPal', exact: true }).waitFor()
+    await page.waitForLoadState('networkidle')
+    assert.equal(await page.getByText(/Stripe/).count(), 0)
+    await visit('/lending')
+    await page.getByText('Total deposited', { exact: true }).waitFor()
     for (let i = 0; i < 4; i++) {
         if (i > 0) await page.reload({ waitUntil: 'domcontentloaded' })
         await page.locator('.lending-tab').filter({ hasText: 'Withdraw' }).first().click()
@@ -360,6 +473,76 @@ async function check(browser, width) {
     await unavailable
     await page.waitForTimeout(100)
     await showsWallets(brief('B'), brief('A'))
+
+    // Once the loan is repaid, the wallet that locked the XLM signs once to get
+    // it back. While it is being repaid, there is nothing to sign.
+    const returnCard = page.locator('.lending-card-return')
+    const getBack = returnCard.getByRole('button', { name: 'Sign and get XLM back' })
+    const claimKey = `plr:claim:Test SDF Network ; September 2015:${loanId}`
+    const saved = () => page.evaluate(key => localStorage.getItem(key), claimKey)
+    const noSidewaysScroll = async () =>
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0)
+    assert.equal(await returnCard.count(), 0)
+    const before = wallet.transactions.length
+    await visit('/pay', 'returning')
+    await returnCard.getByText(/fully repaid/).waitFor()
+    assert.deepEqual(await returnCard.locator('.lending-quote-row').allTextContents(), ['XLM in the vault60 XLM', 'Goes back to' + brief('A')])
+    await noSidewaysScroll()
+    // The app is on B, which can't sign for A's coins.
+    await getBack.click()
+    await refused.waitFor()
+    assert.equal(chain.ledger.size, 0)
+    assert.equal(await saved(), null)
+    Object.assign(wallet, { provider: 'A', signs: true })
+    await getBack.click()
+    // Polling takes a few seconds, and so does the second confirm.
+    await page.getByText('Your XLM is back in your wallet').first().waitFor({ timeout: 15000 })
+    await returnCard.waitFor({ state: 'detached' })
+    const [[claimHash, claimed]] = chain.ledger
+    assert.equal(chain.ledger.size, 1)
+    assert.equal(claimed.source, address('A'))
+    assert.ok(Keypair.fromPublicKey(address('A')).verify(claimed.hash(), claimed.signatures[0].signature()))
+    const call = claimed.operations[0].func.invokeContract()
+    assert.equal(Address.fromScAddress(call.contractAddress()).toString(), vault)
+    assert.equal(call.functionName().toString(), 'claim')
+    assert.deepEqual(call.args().map(arg => Buffer.from(arg.bytes()).toString('hex')), [loanId.replaceAll('-', ''), noteSignature])
+    assert.deepEqual(wallet.transactions.slice(before).map(t => t.account), [address('A'), address('A')])
+    assert.deepEqual(giveBack.confirmed, Array(2).fill({ loan_id: loanId, tx_hash: claimHash }))
+    assert.equal(await saved(), null)
+
+    // The page closed after sending: the next press only records that return.
+    // One the network hasn't answered for yet is not signed a second time.
+    const keep = (hash, until) => page.evaluate(([key, value]) => localStorage.setItem(key, value), [claimKey, JSON.stringify({ hash, until })])
+    const signedSoFar = wallet.transactions.length
+    const notesSoFar = giveBack.notes
+    giveBack.done = false
+    await keep(lockHash, Date.now() + 60000)
+    await visit('/borrow', 'returning')
+    await getBack.click()
+    await page.getByText(/still confirming it/).first().waitFor()
+    await keep(claimHash, 0)
+    await getBack.click()
+    await returnCard.waitFor({ state: 'detached' })
+    assert.deepEqual(giveBack.confirmed.slice(2), [{ loan_id: loanId, tx_hash: claimHash }])
+    assert.equal(giveBack.notes, notesSoFar)
+    // Returned from another device: the vault holds nothing, so the engine is
+    // asked to find it.
+    giveBack.done = false
+    chain.refuses = 5
+    await visit('/borrow', 'returning')
+    await getBack.click()
+    await returnCard.waitFor({ state: 'detached' })
+    assert.deepEqual(giveBack.confirmed.slice(3), [{ loan_id: loanId }])
+    assert.equal(wallet.transactions.length, signedSoFar)
+    assert.equal(chain.ledger.size, 1)
+    // In an older vault only an administrator can send it.
+    Object.assign(giveBack, { done: false, canClaim: false })
+    for (const route of ['/borrow', '/pay']) {
+        await visit(route, 'returning')
+        await returnCard.getByText(/An administrator will return the XLM/).waitFor()
+        assert.equal(await returnCard.getByRole('button').count(), 0)
+        await noSidewaysScroll()
+    }
     assert.deepEqual(errors, [])
     console.log('Passed at', width, 'px')
     await page.close()

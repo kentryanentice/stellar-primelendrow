@@ -14,6 +14,7 @@
 pub mod admin;
 mod apply;
 mod cancel;
+mod claim;
 mod collateral;
 mod credit_history;
 mod custody;
@@ -55,6 +56,8 @@ pub use admin::loans::list as admin_loans;
 pub use admin::reconcile::{mark_paid as loan_mark_paid, reopen as loan_reopen};
 pub use apply::apply;
 pub use cancel::cancel as loan_cancel;
+// The borrower signing for the return of their own XLM once the loan is settled.
+pub use claim::{confirm as claim_confirm, prepare as claim_prepare};
 pub use collateral::confirm as collateral_confirm;
 // A member's own score explained — what moved it, what is due, what is at
 // stake. Lives here rather than in `api::credit` because every number it shows

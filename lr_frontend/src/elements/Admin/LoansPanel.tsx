@@ -148,6 +148,7 @@ function LoansPanel({ lending }: { lending: ReturnType<typeof useAdminLending> }
                                     <span className='lending-muted'>
                                         {action.borrower} · {xlm(action.locked_stroops)} · queued {formatDate(action.created_at)}
                                         {blocked && ' · waiting on the movement above it'}
+                                        {action.borrower_can_sign && ' · the borrower can sign this themselves'}
                                     </span>
                                 </div>
                                 <button
@@ -509,7 +510,7 @@ function LoansPanel({ lending }: { lending: ReturnType<typeof useAdminLending> }
                                 </p>
                                 {settling.loan.collateral?.status === 'locked' && (
                                     <p className='lending-muted'>
-                                        Their collateral release will be queued for your key.
+                                        Their XLM will then be ready to go back to the wallet that locked it.
                                     </p>
                                 )}
                                 {settling.loan.collateral?.status === 'seized' && (

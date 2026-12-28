@@ -124,7 +124,7 @@ function Enrollment() {
         Icon = Wallet
         primaryDisabled = !!busy || !proof
         if (!kyc.walletAddress) {
-            primaryLabel = busy ? 'Waiting for approval…' : 'Connect Varial wallet'
+            primaryLabel = busy ? 'Waiting for Varial…' : 'Connect Varial wallet'
             primaryAction = kyc.connectWallet
         } else {
             primaryLabel = busy === 'sign' ? 'Sign in wallet…' : busy ? 'Submitting…' : 'Sign and submit'

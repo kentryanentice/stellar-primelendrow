@@ -360,9 +360,37 @@ async function checkPhotoSizes(browser) {
     await page.close()
 }
 
+async function checkVerificationNavigation(browser) {
+    const errors = []
+    let role = 'Verifying'
+    const page = await openPage(browser, errors, (key, { ok }) => {
+        if (key === '/auth/session') return ok({ id: 'test', role, username: 'fixture', email: 'test@example.invalid', created_at: 1800000000 })
+        if (key === '/kyc/status') return ok({ status: 'verifying', submitted_at: 1800000000, registry: null })
+        if (key === '/lending/admin/actions') return ok({ actions: [], contract_id: null })
+        if (key.startsWith('/lending/admin/')) return ok({ items: [], page: 1, total_pages: 1, total: 0 })
+        if (key === '/credit/score') return ok({ score: 50, updated_at: 1800000000 })
+        return ok({})
+    })
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto(origin + '/dashboard')
+    await page.getByText('Verification in progress', { exact: true }).waitFor()
+    assert.equal(await page.getByTitle('Operations').count(), 0)
+    await page.getByRole('button', { name: 'Check status in Settings' }).click()
+    await page.getByText('Checking your identity', { exact: true }).waitFor()
+    assert.doesNotMatch(await page.locator('body').innerText(), /under review|reviewer|24–48 hours/i)
+
+    role = 'Admin'
+    await page.goto(origin + '/admin')
+    await page.getByTitle('Operations').waitFor()
+    await page.getByRole('heading', { name: 'Lending operations' }).waitFor()
+    assert.deepEqual(errors, [])
+    await page.close()
+}
+
 async function run() {
     const browser = await chromium.launch({ headless: true, args: ['--disable-background-networking'] })
     try {
+        await checkVerificationNavigation(browser)
         let mode = 'abandon', sessions = 0, scans = 0
         const errors = []
         const page = await openPage(browser, errors, (key, { route, request, ok }) => {

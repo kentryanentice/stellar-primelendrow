@@ -5,17 +5,16 @@
     text-align: center;
 }
 
-/* amber, not green — the submission is under review, not yet approved */
 .kyc-success-icon {
     width: 76px;
     height: 76px;
     border-radius: 50%;
-    background: rgba(var(--plr-warn-rgb), calc(.15 * var(--plr-status-k)));
+    background: rgba(var(--auth-primary-rgb), .15);
     display: grid;
     place-items: center;
     margin: 0 auto 24px;
 
-    svg { width: 40px; height: 40px; color: var(--auth-warn); }
+    svg { width: 40px; height: 40px; color: var(--auth-primary); }
 }
 
 .kyc-success h2 {
@@ -73,10 +72,7 @@
 
     svg { width: 40px; height: 40px; }
 
-    /* still under review — tracks the accent theme, matching the Verifying pip/status elsewhere */
-    &.is-verifying { background: rgba(var(--auth-primary-rgb), .15); svg { color: var(--auth-primary); } }
-    /* fully approved — tracks the accent theme, matching the Verified pip/chip elsewhere */
-    &.is-verified { background: rgba(var(--auth-primary-rgb), .15); svg { color: var(--auth-primary); } }
+    &.is-verifying, &.is-verified { background: rgba(var(--auth-primary-rgb), .15); svg { color: var(--auth-primary); } }
 }
 
 .kyc-guard h2 {

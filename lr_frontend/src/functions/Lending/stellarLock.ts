@@ -3,11 +3,11 @@ import type { PinnedQuote } from './types'
 import { apiFetch } from '../apiFetch'
 
 /**
- * Builds, signs (Varial), and submits the vault contract's `lock` call —
- * the ONLY contract entry a user ever invokes. Recording an outcome,
- * releasing and seizing are admin-gated inside the contract itself, so
- * nothing this file could be tampered into doing can move funds out of the
- * vault.
+ * Builds, signs (Varial), and submits the vault contract's `lock` call. It is
+ * one of the two a borrower ever signs: the other, `claim`, brings the same
+ * coins home once the loan is repaid (stellarClaim.ts). Recording a default
+ * and seizing are admin-gated inside the contract itself, so nothing this file
+ * could be tampered into doing can move funds out of the vault.
  *
  * The call carries the engine's pinned quote (the peso rate and the two legs
  * behind it) and the principal it covers. None of that is taken on trust
@@ -20,22 +20,23 @@ import { apiFetch } from '../apiFetch'
  * never touch XLM collateral don't download it.
  */
 
-const RPC_URL = (import.meta.env.VITE_SOROBAN_RPC_URL as string | undefined) || 'https://soroban-testnet.stellar.org'
-const NETWORK_PASSPHRASE = import.meta.env.VITE_STELLAR_NETWORK === 'public'
+export const RPC_URL = (import.meta.env.VITE_SOROBAN_RPC_URL as string | undefined) || 'https://soroban-testnet.stellar.org'
+export const NETWORK_PASSPHRASE = import.meta.env.VITE_STELLAR_NETWORK === 'public'
     ? 'Public Global Stellar Network ; September 2015'
     : 'Test SDF Network ; September 2015'
 
-/** Loan UUID -> its 16 raw bytes, the BytesN<16> key the contract stores under. */
-function uuidTo16Bytes(uuid: string): Uint8Array {
-    const hex = uuid.replace(/-/g, '')
-    const bytes = new Uint8Array(16)
-    for (let i = 0; i < 16; i++) {
+export function hexToBytes(hex: string): Uint8Array {
+    const bytes = new Uint8Array(hex.length / 2)
+    for (let i = 0; i < bytes.length; i++) {
         bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
     }
     return bytes
 }
 
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+/** Loan UUID -> its 16 raw bytes, the BytesN<16> key the contract stores under. */
+export const uuidTo16Bytes = (uuid: string) => hexToBytes(uuid.replace(/-/g, ''))
+
+export const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 /**
  * The vault's refusals, in the borrower's language. These are the states the
@@ -55,10 +56,15 @@ const CONTRACT_REFUSALS: Record<number, string> = {
 }
 
 /** Pull a contract error code out of whatever the RPC or SDK threw. */
-function refusalFrom(err: unknown): string | null {
+export function contractError(err: unknown): number | null {
     const text = err instanceof Error ? err.message : String(err ?? '')
     const code = /Error\(Contract,\s*#(\d+)\)/.exec(text)
-    return code ? CONTRACT_REFUSALS[Number(code[1])] ?? null : null
+    return code ? Number(code[1]) : null
+}
+
+function refusalFrom(err: unknown): string | null {
+    const code = contractError(err)
+    return code === null ? null : CONTRACT_REFUSALS[code] ?? null
 }
 
 export type CollateralQuote = {

@@ -13,6 +13,8 @@ const RepayCard = lazy(() => import('../elements/Lending/RepayCard'))
 const PaymentHistoryCard = lazy(() => import('../elements/Lending/PaymentHistoryCard'))
 // Only for a loan being repaid with XLM behind it.
 const LoanWalletsCard = lazy(() => import('../elements/Lending/LoanWalletsCard'))
+// Only for a finished loan whose XLM is still in the vault.
+const CollateralReturnCard = lazy(() => import('../elements/Lending/CollateralReturnCard'))
 
 /**
  * The Pay page: settle the next installment on the caller's one open loan —
@@ -27,16 +29,17 @@ function Pay() {
     // deposit lot), the loan itself, and the payment history. `useLoans`
     // reloads all three at once, and holds "Applying your payment…" until they
     // are all back, so no card is left showing a stale number.
-    const { loans, loading: loansLoading, error: loansError, repay, repayingId } = useLoans(
+    const { loans, loading: loansLoading, error: loansError, refresh: refreshLoans, repay, repayingId } = useLoans(
         () => Promise.all([refresh(), payments.refresh()]),
     )
-    // Repayments are PayPal-only on the page now; this is here for the return
-    // trip of a card payment started before that, so a cancelled one releases
-    // its hold rather than blocking the loan's next payment for an hour.
+    // For the return trip of a card payment: a cancelled one releases its hold
+    // rather than blocking the loan's next payment for an hour.
     const { cancelCheckout } = useStripeCheckout()
     const toast = useToast()
     // The loan RepayCard collects for.
     const repaying = loansError ? undefined : loans.find(l => l.status === 'active' || l.status === 'reconciling')
+    // Right after the last payment, this is the loan that was just paid off.
+    const returning = loansError ? [] : loans.filter(l => l.collateral?.return_due)
 
     // Coming back from Stripe Checkout. A card repayment is confirmed on page
     // *load*, because the borrower has been away paying on stripe.com — unlike
@@ -87,6 +90,11 @@ function Pay() {
             ) : (
                 <div className='lending-columns'>
                     <div className='lending-column'>
+                        {returning.map(loan => (
+                            <Suspense key={loan.id} fallback={null}>
+                                <CollateralReturnCard loan={loan} onReturned={refreshLoans} />
+                            </Suspense>
+                        ))}
                         <Suspense fallback={<RepayCardSkeleton />}>
                             <RepayCard
                                 data={data}

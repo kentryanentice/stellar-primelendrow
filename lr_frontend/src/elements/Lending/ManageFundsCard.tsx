@@ -8,6 +8,7 @@ import { formatDate, parsePesoInput, pesos, pesosCompact } from '../../functions
 import { grossUp, payoutFee } from '../../functions/Lending/fees'
 import { PAYOUT_LABEL, payoutNeedsAttention, type PoolResponse } from '../../functions/Lending/types'
 import PayPalButton from './PayPalButton'
+import StripeButton from './StripeButton'
 
 type Tab = 'deposit' | 'withdraw'
 
@@ -35,9 +36,8 @@ function ManageFundsCard({ data, onChanged }: { data: PoolResponse; onChanged: (
     const { me, params } = data
     const { confirmDeposit, confirming } = useMyFunds(onChanged)
     const { requestWithdrawal, withdrawing, withdrawals } = usePayouts()
-    // Deposits are PayPal-only on the page now; this is here for the return
-    // trip of a card payment started before that, so a cancelled one releases
-    // its hold instead of waiting out the hour.
+    // For the return trip of a card payment: a cancelled one releases its hold
+    // on the deposit limit instead of waiting out the hour.
     const { cancelCheckout } = useStripeCheckout()
     const toast = useToast()
 
@@ -171,19 +171,31 @@ function ManageFundsCard({ data, onChanged }: { data: PoolResponse; onChanged: (
                             {' '}· balance cap {pesosCompact(limits.limits.max_balance)}
                         </p>
                     )}
-                    <PayPalButton
-                        amountCentavos={depositBlocked ? null : depositCentavos}
-                        purpose='deposit'
-                        onApproved={orderId => {
-                            setDepositInput('')
-                            return confirmDeposit({ order_id: orderId })
-                        }}
-                    />
-                    {depositFees && depositCentavos && (
-                        <p className='lending-muted lending-fee-note'>
-                            You’ll be charged about {pesos(depositFees.paypal.total)} ({pesos(depositFees.paypal.fee)}{' '}
-                            PayPal fee), and <b>{pesos(depositCentavos)}</b> goes into the pool.
-                        </p>
+                    {(params.paypal_ready || !params.stripe_ready) && (
+                        <>
+                            {params.paypal_ready && depositFees && (
+                                <p className='lending-muted lending-fee-note'>
+                                    PayPal total <b>{pesos(depositFees.paypal.total)}</b> · estimated fee {pesos(depositFees.paypal.fee)}
+                                </p>
+                            )}
+                            <PayPalButton
+                                amountCentavos={depositBlocked ? null : depositCentavos}
+                                purpose='deposit'
+                                onApproved={orderId => {
+                                    setDepositInput('')
+                                    return confirmDeposit({ order_id: orderId })
+                                }}
+                            />
+                        </>
+                    )}
+                    {/* A second way to pay into the same pool, on Stripe's own
+                        page. Hidden when the engine has no Stripe key. */}
+                    {params.stripe_ready && (
+                        <StripeButton
+                            amountCentavos={depositBlocked || confirming ? null : depositCentavos}
+                            estimate={depositFees?.card ?? null}
+                            purpose='deposit'
+                        />
                     )}
                     {confirming && <p className='lending-muted'>Confirming your deposit…</p>}
                 </div>

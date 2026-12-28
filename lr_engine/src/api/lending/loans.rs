@@ -21,7 +21,8 @@ use crate::api::users::shared::{E, require_verified_user};
 
 /// An `xlm_collateral` row in SELECT order: wallet_address, required_stroops,
 /// principal_centavos, locked_stroops, status, the three pinned price legs with
-/// their timestamp, and the ratio the position was struck at.
+/// their timestamp, the ratio the position was struck at, its lock hash, its
+/// vault, and whether its return is queued.
 type PositionRow = (
     Uuid,
     String,
@@ -36,6 +37,8 @@ type PositionRow = (
     Option<i64>,
     i32,
     Option<String>,
+    String,
+    bool,
 );
 
 #[derive(Serialize)]
@@ -51,6 +54,15 @@ pub struct ScheduleView {
 
 #[derive(Serialize)]
 pub struct CollateralView {
+    /// The vault this position locks into. A resumed lock goes here, not to
+    /// whatever vault newer loans use.
+    pub contract_id: String,
+    /// The loan is over and its XLM is still in the vault, waiting to go home.
+    pub return_due: bool,
+    /// The borrower can sign for that return now. False while `return_due` means
+    /// an administrator has to: the position is in an older vault, or this
+    /// engine has no key to vouch for repayments with.
+    pub can_claim: bool,
     pub lock_tx_hash: Option<String>,
     pub wallet_address: String,
     pub required_stroops: i64,
@@ -184,8 +196,10 @@ async fn build_loan_views(
     let positions: Vec<PositionRow> = sqlx::query_as(
         "SELECT loan_id, wallet_address, required_stroops, principal_centavos, locked_stroops, status,
                 priced_centavos_per_xlm, priced_at, priced_usd_per_xlm_e8, priced_usd_php_centavos,
-                collateral_ratio_bps, lock_tx_hash
-           FROM public.xlm_collateral WHERE loan_id = ANY($1)",
+                collateral_ratio_bps, lock_tx_hash, contract_id,
+                status = 'locked' AND EXISTS (SELECT 1 FROM public.collateral_actions a
+                    WHERE a.collateral_id = c.id AND a.action = 'release' AND a.status = 'queued')
+           FROM public.xlm_collateral c WHERE loan_id = ANY($1)",
     ).bind(&ids).fetch_all(pool).await.map_err(|e| db_err(e,"collateral"))?;
     let fx = if positions.iter().any(|p| p.5 == "locked") {
         pricing::for_display(pool)
@@ -243,6 +257,8 @@ async fn build_loan_views(
                     priced_usd_php_centavos,
                     collateral_ratio_bps,
                     lock_tx_hash,
+                    contract_id,
+                    return_due,
                 )| {
                     // Health = collateral value / outstanding, at the live rate.
                     // Display + liquidation watch; the seize decision itself is an
@@ -259,6 +275,9 @@ async fn build_loan_views(
                     let liquidatable = c_status == "locked"
                         && health_pct.is_some_and(|h| h < rules.params.xlm_liquidation_pct);
                     CollateralView {
+                        can_claim: return_due && super::claim::open_for(&contract_id),
+                        contract_id,
+                        return_due,
                         lock_tx_hash,
                         wallet_address,
                         required_stroops,
@@ -320,6 +339,11 @@ pub async fn list(
            FROM public.loans
           WHERE borrower_id = $1 AND (NOT $2
             OR status IN ('active','pending','reconciling','defaulted')
+            -- However old: its XLM is still waiting to be signed for.
+            OR id IN (SELECT c.loan_id FROM public.xlm_collateral c
+                       JOIN public.collateral_actions a ON a.collateral_id = c.id
+                       WHERE c.user_id = $1 AND c.status = 'locked'
+                         AND a.action = 'release' AND a.status = 'queued')
             OR id IN (SELECT id FROM public.loans WHERE borrower_id=$1
                        ORDER BY created_at DESC, id LIMIT 6)
             OR id IN (SELECT id FROM public.loans WHERE borrower_id=$1 AND disbursed_at IS NOT NULL

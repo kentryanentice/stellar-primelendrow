@@ -195,8 +195,8 @@ async fn open_xlm_position(
             (loan_id, user_id, wallet_address, required_stroops, status,
              priced_centavos_per_xlm, priced_at,
              priced_usd_per_xlm_e8, priced_usd_php_centavos, collateral_ratio_bps,
-             principal_centavos)
-         VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7, $8, $9, $10)
+             principal_centavos, contract_id)
+         VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7, $8, $9, $10, $11)
          RETURNING id",
     )
     .bind(loan_id)
@@ -214,6 +214,9 @@ async fn open_xlm_position(
     // submitting the full principal for a guarantor leg is what made the vault
     // refuse every one of them (034).
     .bind(covered_centavos)
+    // The vault it locks into stays with it for life, whatever vault later
+    // loans use (061).
+    .bind(&contract)
     .fetch_one(&mut **tx)
     .await
     .map_err(|e| db_err(e, "insert collateral"))?;

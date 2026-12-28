@@ -12,6 +12,7 @@ doctest = false
 soroban-sdk = "30"
 
 [dev-dependencies]
+ed25519-dalek = "2"
 soroban-sdk = { version = "30", features = ["testutils"] }
 
 # Standard Soroban release profile: tiny, deterministic wasm with overflow

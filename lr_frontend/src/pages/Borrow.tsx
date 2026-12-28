@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import useLendingPool from '../functions/Lending/useLendingPool'
 import useLoanHistory from '../functions/Lending/useLoanHistory'
 import useLoans from '../functions/Lending/useLoans'
@@ -16,6 +16,8 @@ const BorrowCard = lazy(() => import('../elements/Lending/BorrowCard'))
 const LoanHistoryCard = lazy(() => import('../elements/Lending/LoanHistoryCard'))
 // Only for an open loan with XLM behind it.
 const LoanWalletsCard = lazy(() => import('../elements/Lending/LoanWalletsCard'))
+// Only for a finished loan whose XLM is still in the vault.
+const CollateralReturnCard = lazy(() => import('../elements/Lending/CollateralReturnCard'))
 
 // Stands in only until GET /pool resolves: useBorrowForm needs a PolicyParams
 // shape to initialize (term defaults to its min; validation reads min_loan),
@@ -73,6 +75,14 @@ function Borrow() {
         loans.refresh()
     }
 
+    // Counts XLM returns, to remount the history card: it keeps the custody
+    // records it has read, and the returned loan's has just gained a movement.
+    const [returns, setReturns] = useState(0)
+    const handleReturned = () => {
+        setReturns(n => n + 1)
+        handleChanged()
+    }
+
     // Lifted to the page (not owned inside BorrowCard) so EligibilityCard can
     // read the same live product/quote instead of racing a second debounced
     // quote request of its own.
@@ -127,6 +137,11 @@ function Borrow() {
                     <EligibilityCard data={data} />
                     {loans.loading ? <OpenLoanSkeleton /> : !loans.error && (
                         <>
+                            {loans.loans.filter(l => l.collateral?.return_due).map(loan => (
+                                <Suspense key={loan.id} fallback={null}>
+                                    <CollateralReturnCard loan={loan} onReturned={handleReturned} />
+                                </Suspense>
+                            ))}
                             <OpenLoanCard loan={openLoan} />
                             {openLoan?.collateral && (
                                 <Suspense fallback={null}>
@@ -154,7 +169,7 @@ function Borrow() {
                         <BorrowCard data={data} form={form} openLoan={openLoan} lockEnded={lockEnded} />
                     </Suspense>
                     <Suspense fallback={<LoanHistoryCardSkeleton />}>
-                        <LoanHistoryCard data={data} history={history} onChanged={handleChanged} />
+                        <LoanHistoryCard key={returns} history={history} onChanged={handleChanged} />
                     </Suspense>
                 </div>
             </div>

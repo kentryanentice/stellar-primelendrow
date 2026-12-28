@@ -92,7 +92,7 @@ export default function useLoans(onRepaid?: () => Promise<unknown>) {
             if (!res.ok) throw new Error(await res.text() || 'Unable to apply your payment')
             const data = await res.json() as { message: string; score_rise_at?: number; release_pending?: boolean }
             const review = data.score_rise_at ? ` Score review scheduled for ${formatDate(data.score_rise_at)}.` : ''
-            const release = data.release_pending ? ' XLM release is waiting for vault confirmation.' : ''
+            const release = data.release_pending ? ' Your XLM is ready to be returned.' : ''
             toast.success(data.message + review + release)
         } catch (err) {
             toast.error(err instanceof Error ? err.message : 'Unable to apply your payment')

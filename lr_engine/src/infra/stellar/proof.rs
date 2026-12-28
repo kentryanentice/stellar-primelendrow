@@ -145,32 +145,48 @@ fn matches_evidence(
     }
 }
 
+/// The one vault event that settles `action`: its name and its data. Every event
+/// the vault published in the transaction must be about this loan.
+///
+/// There is exactly one, except when the borrower signs for their own return.
+/// `claim` records the repayment and returns the coins together, so a return may
+/// have its own repayment record ahead of it, and nothing else.
 fn event_for<'a>(
     events: &'a [ContractEvent],
     contract: &ScAddress,
     loan: &ScVal,
+    action: &Action<'_>,
 ) -> Result<(&'a ScVal, &'a ScVal)> {
-    let mut found = events.iter().filter(|e| {
-        e.type_ == ContractEventType::Contract
-            && e.contract_id
-                .as_ref()
-                .is_some_and(|id| &ScAddress::Contract(id.clone()) == contract)
-    });
-    let ContractEventBody::V0(event) = &found.next().ok_or(INVALID)?.body;
-    if found.next().is_some() || event.topics.len() != 2 || &event.topics[1] != loan {
-        return Err(INVALID);
+    let found = events
+        .iter()
+        .filter(|e| {
+            e.type_ == ContractEventType::Contract
+                && e.contract_id
+                    .as_ref()
+                    .is_some_and(|id| &ScAddress::Contract(id.clone()) == contract)
+        })
+        .map(|e| {
+            let ContractEventBody::V0(event) = &e.body;
+            if event.topics.len() != 2 || &event.topics[1] != loan {
+                return Err(INVALID);
+            }
+            Ok((&event.topics[0], &event.data))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    match (action, found.as_slice()) {
+        (_, [event]) => Ok(*event),
+        (Action::Exit { seizure_price: None, .. }, [(name, outcome), returned])
+            if **name == symbol("recorded") && field(outcome, "state")? == &ScVal::U32(1) =>
+        {
+            Ok(*returned)
+        }
+        _ => Err(INVALID),
     }
-    Ok((&event.topics[0], &event.data))
 }
 
 pub async fn verify(hash: &str, contract: &str, loan_id: Uuid, action: Action<'_>) -> Result<()> {
     let network: Network = rpc("getNetwork", None).await?;
-    let expected = match std::env::var("STELLAR_NETWORK").as_deref() {
-        Ok("public") => "Public Global Stellar Network ; September 2015",
-        Ok("testnet") | Err(_) => "Test SDF Network ; September 2015",
-        _ => return Err("Unknown Stellar network configuration"),
-    };
-    if network.passphrase != expected {
+    if network.passphrase != super::network_passphrase()? {
         return Err("Vault RPC network mismatch");
     }
     let receipt: Receipt = rpc("getTransaction", Some(json!({"hash":hash}))).await?;
@@ -198,7 +214,7 @@ pub async fn verify(hash: &str, contract: &str, loan_id: Uuid, action: Action<'_
             .try_into()
             .map_err(|_| INVALID)?,
     );
-    let (name, data) = event_for(events, &contract, &loan)?;
+    let (name, data) = event_for(events, &contract, &loan, &action)?;
     let key = LedgerKeyContractData {
         contract,
         durability: ContractDataDurability::Persistent,
@@ -256,24 +272,63 @@ mod tests {
         ContractId(Hash([b; 32]))
     }
 
+    fn published(by: u8, name: &str, loan: &ScVal, data: ScVal) -> ContractEvent {
+        ContractEvent {
+            ext: ExtensionPoint::V0,
+            contract_id: Some(contract(by)),
+            type_: ContractEventType::Contract,
+            body: ContractEventBody::V0(ContractEventV0 {
+                topics: vec![symbol(name), loan.clone()].try_into().unwrap(),
+                data,
+            }),
+        }
+    }
+    const RETURN: Action<'static> = Action::Exit {
+        to: "",
+        amount: 1,
+        seizure_price: None,
+    };
+
     #[test]
     fn event_requires_exact_vault_loan_and_one_outcome() {
         let vault = ScAddress::Contract(contract(1));
         let loan = ScVal::Bytes(vec![1; 16].try_into().unwrap());
         let other = ScVal::Bytes(vec![2; 16].try_into().unwrap());
-        let events = vec![ContractEvent {
-            ext: ExtensionPoint::V0,
-            contract_id: Some(contract(1)),
-            type_: ContractEventType::Contract,
-            body: ContractEventBody::V0(ContractEventV0 {
-                topics: vec![symbol("locked"), loan.clone()].try_into().unwrap(),
-                data: ScVal::Void,
-            }),
-        }];
-        assert!(event_for(&events, &vault, &loan).is_ok());
-        assert!(event_for(&events, &vault, &other).is_err());
-        assert!(event_for(&events, &ScAddress::Contract(contract(2)), &loan).is_err());
-        assert!(event_for(&[events[0].clone(), events[0].clone()], &vault, &loan).is_err());
+        let events = vec![published(1, "locked", &loan, ScVal::Void)];
+        assert!(event_for(&events, &vault, &loan, &RETURN).is_ok());
+        assert!(event_for(&events, &vault, &other, &RETURN).is_err());
+        assert!(event_for(&events, &ScAddress::Contract(contract(2)), &loan, &RETURN).is_err());
+        assert!(event_for(&[events[0].clone(), events[0].clone()], &vault, &loan, &RETURN).is_err());
+    }
+
+    /// What `claim` publishes: the repayment, the coin contract's own transfer,
+    /// then the return.
+    #[test]
+    fn a_return_may_carry_its_own_repayment_record_and_nothing_else() {
+        let vault = ScAddress::Contract(contract(1));
+        let loan = ScVal::Bytes(vec![1; 16].try_into().unwrap());
+        let other = ScVal::Bytes(vec![2; 16].try_into().unwrap());
+        let recorded = |state, loan| published(1, "recorded", loan, map(vec![("state", ScVal::U32(state))]));
+        let transfer = published(9, "transfer", &loan, ScVal::Void);
+        let released = |loan| published(1, "released", loan, number(7));
+        let read = |events: &[ContractEvent], action: &Action<'_>| {
+            event_for(events, &vault, &loan, action).map(|(name, data)| (name.clone(), data.clone()))
+        };
+
+        let claim = [recorded(1, &loan), transfer.clone(), released(&loan)];
+        assert_eq!(read(&claim, &RETURN), Ok((symbol("released"), number(7))));
+        // A default is not a repayment, the order matters, and neither half may
+        // belong to another loan.
+        assert!(read(&[recorded(2, &loan), released(&loan)], &RETURN).is_err());
+        assert!(read(&[released(&loan), recorded(1, &loan)], &RETURN).is_err());
+        assert!(read(&[recorded(1, &other), released(&loan)], &RETURN).is_err());
+        assert!(read(&[recorded(1, &loan), released(&other)], &RETURN).is_err());
+        assert!(read(&[recorded(1, &loan), released(&loan), released(&loan)], &RETURN).is_err());
+        // Only a return can be two events: the admin's own steps are one each.
+        let mark = Action::Record { defaulted: false, wallet: "", amount: 1 };
+        let seizure = Action::Exit { to: "", amount: 1, seizure_price: Some(1) };
+        assert!(read(&claim, &mark).is_err());
+        assert!(read(&claim, &seizure).is_err());
     }
 
     #[test]

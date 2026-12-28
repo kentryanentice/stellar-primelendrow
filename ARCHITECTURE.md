@@ -67,10 +67,10 @@ lr_engine/       Rust engine — the primary backend
   src/api/         users/ · kyc/ · wallets/ · credit/ · lending/
   src/routes/      the HTTP surface (/api/v1)
   src/infra/       database, storage, mailer client, price oracle, crypto helpers
-  src/migrations/  the SQL schema, 001 … 059 (applied in order)
+  src/migrations/  the SQL schema, 001 … 061 (applied in order)
   scripts/         registry signing, integration checks and operations
 lr_contracts/    Soroban contracts (soroban-sdk 30):
-  collateral_vault    XLM collateral custody (lock / release / seize)
+  collateral_vault    XLM collateral custody (lock / claim / release / seize)
   credit_identity_registry    borrower verification and renewal
   deposit_registry    on-chain deposit records (badged lots)
   loan_registry       on-chain loan records (status lifecycle)
@@ -260,30 +260,40 @@ XLM lock remains recorded until the signed vault return is confirmed.
 
 XLM-collateral loans are secured by an on-chain lock in the `collateral_vault`
 Soroban contract, keyed by the loan's UUID (16 bytes). The security model is
-deliberately asymmetric — **anyone can put funds in, only the engine can take
-them out:**
+deliberately asymmetric — **anyone can put funds in, and nothing leaves without
+the platform's word on how the loan ended:**
 
 - `lock` — the borrower signs from their own wallet; funds move into the vault,
   and the position starts `Active`. The engine verifies the resulting
   transaction against Horizon, the configured Stellar network, the vault event
   and the persistent lock under this loan’s UUID. Confirmed custody is saved
   before the engine attempts to disburse.
+- `claim` — **depositor-only**, and how a repaid borrower gets their XLM back.
+  The wallet that locked signs once, and that one transaction records the
+  repayment and returns the coins. The vault asks for the engine's signed note
+  that this loan owes nothing, and the note names the network, the vault and the
+  loan, so it is good for no other.
 - `mark_repaid` / `mark_defaulted` — **admin-only**; the outcome, recorded
   on-chain as its own transaction, before any money moves.
 - `release` — **admin-only**, and refused unless the loan was recorded repaid.
-  Funds return to the depositor recorded at lock time; the destination cannot
-  be redirected, so even a compromised engine key cannot route a release
-  elsewhere.
+  The backup for a borrower who can't sign, and the only way home from a vault
+  older than `claim`. Funds return to the depositor recorded at lock time; the
+  destination cannot be redirected, so even a compromised admin key cannot
+  route a release elsewhere.
 - `seize` — **admin-only**, and refused unless a default was recorded first;
   the liquidation path, sending funds to the treasury address at a
   contract-checked seizure price.
 
 That state machine is what makes two of the SOW's guarantees contract
-behaviour rather than policy: there is no call sequence that takes coins out of
-an `Active` position, and no seizure that does not leave a public default
-record on the ledger ahead of it. The admin still decides *what* to record —
-the contract makes the record unavoidable and ordered, which is the boundary
-claimed and no more.
+behaviour rather than policy: no coins leave before an outcome is recorded, and
+no seizure is possible that does not leave a public default record on the ledger
+ahead of it. The platform still decides *what* to record — the admin by signing
+it, the engine by signing the note. The contract makes the record unavoidable
+and ordered, which is the boundary claimed and no more.
+
+The vault cannot be upgraded, so a new version is a new deployment.
+`xlm_collateral.contract_id` pins each position to the vault it locks into, and
+its whole life is checked against that one.
 
 One lock per loan (top-ups are refused so a single transaction hash maps to a
 single position), and locks extend their ledger TTL on every touch so an active
@@ -334,8 +344,16 @@ The loan’s interest and payment schedule are pinned at funding. Early
 installments use the same `loan_schedule` amounts. Each provider confirmation
 is claimed once and posted with its receipt. Payments on a reopened default
 settle arrears separately from scheduled installments. A completed loan
-releases deposit backing and schedules a score review. Returning XLM requires
-signed vault actions. The browser can resume confirmation from a stored hash.
+releases deposit backing and schedules a score review.
+
+**Returning the XLM.** The Pay and Borrow pages then ask the borrower to sign
+for their collateral. `POST /collateral/claim` checks that the loan is over and
+owes nothing and hands back the engine's note, the wallet signs the vault's
+`claim`, and `POST /collateral/claim/confirm` settles the queued `mark_repaid`
+and `release` with that one hash, once Horizon and the vault's events prove it.
+The browser can resume from a stored hash. Without one, the engine looks for the
+return in the vault's last week of events. If `COLLATERAL_REPAYMENT_KEY` is not
+set, or the position is in an older vault, an administrator signs instead (§5.9).
 
 ### 5.9 Default handling (migration 030) → [User flow](README.md#how-it-works)
 
@@ -366,13 +384,15 @@ fund contributes zero to held cash and cannot raise lending capacity or
 the withdrawal ceiling.
 
 **Executing the on-chain half.** `collateral_actions` has been a queue of
-admin-only vault movements since 022 and nothing drained it, so before 030 a
-repaid loan's release sat queued forever and a seizure had no path at all. It
-is drained through `/lending/admin/actions` — `prepare` (the engine pins a
+vault movements since 022 and nothing drained it, so before 030 a repaid loan's
+release sat queued forever and a seizure had no path at all. Since 061 a borrower
+signs for their own return (§5.8). A seizure, or a return the borrower doesn't
+sign, is drained through `/lending/admin/actions` — `prepare` (the engine pins a
 freshly agreed seizure quote onto the row and supplies the treasury address
 from its own environment), the operator signs in **their own wallet**, then
-`confirm` verifies the transaction on Horizon and moves the books. The key that
-can take coins out of the vault never reaches the server. `confirm` reads the
+`confirm` verifies the transaction on Horizon and moves the books. The admin key
+never reaches the server. The one key the engine does hold signs repayment notes,
+and those can only send coins to the wallet that locked them. `confirm` reads the
 price and destination back off the row, so the figure a seizure applies to a
 borrower's debt is one the engine agreed and the contract checked, never one an
 administrator typed.
@@ -482,12 +502,14 @@ real people.
 - **Legacy review photos** — stored in a non-public Supabase bucket and served only
   through the `lr-cdn` Worker via **HMAC-signed, expiring URLs**; the bytes are
   never publicly listable.
-- **On-chain custody** — the vault is backend-gated: recording an outcome,
-  `release` and `seize` are admin-only, and the release destination is fixed at
-  lock time, so funds can enter permissionlessly but only leave under engine
-  authority. Even that authority is bounded: a release needs a recorded
-  repayment, a seizure needs a recorded default, and both movements are priced
-  against a public SEP-40 feed within published constants (§5.7). The record
+- **On-chain custody** — funds enter the vault permissionlessly and leave only
+  after the loan's outcome is recorded. A borrower's `claim` needs their own
+  signature and the engine's note that the loan is repaid; `mark_repaid`,
+  `mark_defaulted`, `release` and `seize` are admin-only. Both ways home pay the
+  wallet fixed at lock time, a seizure needs a recorded default, and locks and
+  seizures are priced against a public SEP-40 feed within published constants
+  (§5.7). A leaked note-signing key could let a borrower take their own coins back
+  early; it could not send them anywhere else. The record
   registries are likewise admin-gated — only the engine's account can write,
   anyone may read.
 - **Server-side authority** — every rule (eligibility, limits, money math) is
@@ -518,7 +540,7 @@ for the public preview, full private build and isolated database tests.
   KYC capture on a real phone over LAN.
 - **Engine** — the Rust binary (`lr_engine`) against a **Supabase-hosted
   PostgreSQL** database; the schema is defined by the ordered migrations
-  `001`–`059` in `src/migrations/`.
+  `001`–`061` in `src/migrations/`.
 - **Identity worker** — [On-demand Testnet signing job](lr_engine/scripts/CREDIT_IDENTITY.md#deploy-the-on-demand-signer).
 - **Contracts** — the vault and four registries use `soroban-sdk` 30.
   [Build instructions](lr_contracts/README.md) use Stellar CLI 30.1.0 to

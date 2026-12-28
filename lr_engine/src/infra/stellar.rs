@@ -1,7 +1,7 @@
 //! Horizon-side verification of on-chain collateral movements.
 //!
-//! Whoever signs — the borrower for a `lock`, the vault admin for a release or
-//! a seizure — the engine never trusts the claim that it happened. It
+//! Whoever signs — the borrower for a `lock` or a `claim`, the vault admin for a
+//! release or a seizure — the engine never trusts the claim that it happened. It
 //! re-derives the truth from Horizon: the transaction must exist, have
 //! succeeded, and show the native-XLM transfer it is supposed to have made.
 //! The amount recorded is whatever the chain says moved, never what the client
@@ -49,7 +49,17 @@ fn horizon_base() -> String {
         .unwrap_or_else(|| "https://horizon-testnet.stellar.org".to_string())
 }
 
-/// The vault contract this deployment trusts. `None` = not configured.
+/// The passphrase of the network this deployment works on.
+fn network_passphrase() -> Result<&'static str, &'static str> {
+    match std::env::var("STELLAR_NETWORK").as_deref() {
+        Ok("public") => Ok("Public Global Stellar Network ; September 2015"),
+        Ok("testnet") | Err(_) => Ok("Test SDF Network ; September 2015"),
+        _ => Err("Unknown Stellar network configuration"),
+    }
+}
+
+/// The vault new loans lock into. `None` = not configured. A loan that already
+/// has a position keeps the vault written on it (`xlm_collateral.contract_id`).
 pub fn contract_id() -> Option<String> {
     std::env::var("COLLATERAL_CONTRACT_ID")
         .ok()
@@ -508,6 +518,22 @@ pub async fn vault_events(contract: &str) -> Result<VaultEvents, &'static str> {
     Err("The vault's event history kept paging without reaching the latest ledger")
 }
 
+/// The transaction that returned this loan's collateral, for a borrower whose
+/// browser lost the hash. Only as far back as the RPC keeps events.
+pub async fn released_in(
+    contract: &str,
+    loan_id: uuid::Uuid,
+) -> Result<Option<String>, &'static str> {
+    let loan_hex = loan_id.simple().to_string();
+    let scan = vault_events(contract).await?;
+    Ok(scan
+        .events
+        .into_iter()
+        .rev()
+        .find(|e| e.name == "released" && e.loan_hex == loan_hex)
+        .map(|e| e.tx_hash))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{cursor_ledger, parse_stroops, symbol_value, vault_event};
@@ -565,4 +591,5 @@ mod tests {
     }
 }
 
+pub mod note;
 pub mod proof;

@@ -2,7 +2,7 @@
 // The keys are fixed test seeds, never real wallets, and nothing reaches a
 // network.
 const crypto = require('node:crypto')
-const { Keypair, Networks } = require('@stellar/stellar-sdk')
+const { Keypair, Networks, TransactionBuilder } = require('@stellar/stellar-sdk')
 
 const keys = Object.fromEntries([...'ABCDEFG'].map((name, i) => [name, Keypair.fromRawEd25519Seed(Buffer.alloc(32, 41 + i))]))
 const address = name => keys[name].publicKey()
@@ -19,10 +19,10 @@ const signedBy = (account, message, signature) =>
 // down the next access or signing prompt, the way a member closing it would.
 // `asked` counts access prompts and `prompts` the message signatures asked for.
 // `transactions` keeps every transaction put to the extension with the account
-// asked to sign it.
+// asked to sign it, and they are turned down unless `signs` is set.
 async function simulateWallet(page) {
     const wallet = { provider: 'A', allowed: true, network: Networks.TESTNET,
-        decline: null, asked: 0, prompts: 0, transactions: [] }
+        decline: null, asked: 0, prompts: 0, transactions: [], signs: false }
     await page.exposeFunction('simWallet', ({ type, blob, transactionXdr, accountToSign }) => {
         const key = keys[wallet.provider]
         const rejected = { apiError: { code: -4, message: 'The user rejected this request.' } }
@@ -46,8 +46,11 @@ async function simulateWallet(page) {
         }
         if (type === 'SUBMIT_TRANSACTION') {
             wallet.transactions.push({ xdr: transactionXdr, account: accountToSign })
-            // No check needs a signed transaction, only who was asked for one.
-            return accountToSign === key.publicKey() ? rejected : wrongAccount
+            if (accountToSign !== key.publicKey()) return wrongAccount
+            if (!wallet.signs) return rejected
+            const transaction = TransactionBuilder.fromXDR(transactionXdr, wallet.network)
+            transaction.sign(key)
+            return { signedTransaction: transaction.toXDR(), signerAddress: key.publicKey() }
         }
         return {}
     })
