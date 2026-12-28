@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 test -f src/migrations/055_row_level_security.sql
 test -f src/migrations/058_credit_identity.sql
 test -f src/migrations/059_wallet_identity_links.sql
+test -f src/migrations/062_loan_identity.sql
 test -f ../lr_frontend/src/functions/KYC/KYCFunctions.tsx
 for executable in initdb pg_ctl createdb psql; do
   command -v "$executable" >/dev/null || { echo "Missing PostgreSQL tool $executable" >&2; exit 1; }
@@ -81,6 +82,58 @@ w504_exposed=$(PGDATABASE=plr_migration psql -XAt -c "SELECT (SELECT count(*) FR
 test "$w504_before" = "$w504_after"
 test "$w504_exposed" = 0/0
 echo "wallet-check | W5-04 | 059 applied twice to legacy, active, disconnected and registering links with an unresolved position | ${w504_after%% *} rows unchanged | public/linked $w504_exposed"
+# Week 3, 1.1: apply 062 to a copy that already has loans. Confirmed has a
+# settled loan, an open one and a renewed identity that has since expired.
+# Waiting was never confirmed. The loans of the member approved by hand and of
+# the borrower above have no identity to name. Only the new column may change.
+for migration in src/migrations/060_*.sql src/migrations/061_*.sql; do
+  PGDATABASE=plr_migration psql -X -v ON_ERROR_STOP=1 -q -f "$migration"
+done
+PGDATABASE=plr_migration psql -X -v ON_ERROR_STOP=1 -q <<'SQL'
+INSERT INTO public.users(id,username,email,role,password_hash) VALUES
+  ('5a9e0000-0000-4000-8000-000000000011','l11confirmed','l11confirmed@example.invalid','User','fake'),
+  ('5a9e0000-0000-4000-8000-000000000012','l11waiting','l11waiting@example.invalid','User','fake'),
+  ('5a9e0000-0000-4000-8000-000000000013','l11byhand','l11byhand@example.invalid','User','fake');
+INSERT INTO public.kyc_submissions(user_id,status,id_type,id_number_hash,member_reference,subject_hash,
+    liveness_passed,wallet_proven_at,wallet_address) VALUES
+  ('5a9e0000-0000-4000-8000-000000000011','approved','passport','l11a',sha256('l11a'),'l11a',true,1,'G'||repeat('F',55)),
+  ('5a9e0000-0000-4000-8000-000000000012','registering','passport','l11b',sha256('l11b'),'l11b',true,1,'G'||repeat('H',55));
+INSERT INTO public.kyc_submissions(user_id,status,id_type,first_name_enc,last_name_enc,dob_enc,id_number_enc,id_number_hash)
+  VALUES ('5a9e0000-0000-4000-8000-000000000013','approved','passport','x','x','x','x','l11c');
+INSERT INTO public.identity_registry_jobs(attempt_id,member_hash,contract_id,expected_revision,verified_at,
+    valid_until,expires_at,receipt,receipt_mac,state,tx_hash,ledger)
+SELECT gen_random_uuid(),member_hash,'C'||repeat('A',55),n,1,200,300,'x','x','confirmed',lpad(to_hex(n),64,'0'),n+1
+  FROM public.kyc_submissions, generate_series(0,1) n WHERE id_number_hash='l11a';
+INSERT INTO public.loans(borrower_id,product,principal,rate_bps,term_months,policy_version,status,
+    principal_outstanding,created_at,updated_at)
+SELECT ('5a9e0000-0000-4000-8000-0000000000'||who)::uuid,'deposit_backed',60000,200,3,id,state,owed,1700000000,1700000000
+  FROM public.policy_versions, (VALUES ('11','closed',0),('11','active',40000),('12','closed',0),('13','active',60000)) v(who,state,owed)
+ WHERE active;
+SQL
+l11_snapshot="SELECT count(*)||' rows '||md5(string_agg(x,'|' ORDER BY x)) FROM (
+  SELECT 'l:'||(to_jsonb(l)-'member_hash')::text x FROM public.loans l
+  UNION ALL SELECT 'c:'||c::text FROM public.xlm_collateral c
+  UNION ALL SELECT 'k:'||k::text FROM public.kyc_submissions k
+  UNION ALL SELECT 'j:'||j::text FROM public.identity_registry_jobs j) t"
+l11_named="SELECT string_agg(name||' '||named||'/'||loans,', ' ORDER BY name) FROM (
+  SELECT u.username AS name, count(*) AS loans, count(*) FILTER (WHERE l.member_hash=k.member_hash) AS named
+    FROM public.loans l JOIN public.users u ON u.id=l.borrower_id
+    LEFT JOIN public.kyc_submissions k ON k.user_id=u.id GROUP BY 1) t"
+l11_before=$(PGDATABASE=plr_migration psql -XAt -c "$l11_snapshot")
+for _ in 1 2; do
+  PGDATABASE=plr_migration psql -X -v ON_ERROR_STOP=1 -q -f src/migrations/062_loan_identity.sql
+  test "$(PGDATABASE=plr_migration psql -XAt -c "$l11_snapshot")" = "$l11_before"
+  l11_after=$(PGDATABASE=plr_migration psql -XAt -c "$l11_named")
+  test "$l11_after" = "l11byhand 0/1, l11confirmed 2/2, l11waiting 0/1, w504borrower 0/1"
+done
+# A loan the previous engine takes after 062 has no identity until it is run again.
+PGDATABASE=plr_migration psql -X -v ON_ERROR_STOP=1 -q -c "INSERT INTO public.loans(borrower_id,product,principal,
+    rate_bps,term_months,policy_version,status) SELECT '5a9e0000-0000-4000-8000-000000000011','deposit_backed',60000,200,3,id,'closed'
+  FROM public.policy_versions WHERE active"
+test "$(PGDATABASE=plr_migration psql -XAt -c "$l11_named")" = "l11byhand 0/1, l11confirmed 2/3, l11waiting 0/1, w504borrower 0/1"
+PGDATABASE=plr_migration psql -X -v ON_ERROR_STOP=1 -q -f src/migrations/062_loan_identity.sql
+test "$(PGDATABASE=plr_migration psql -XAt -c "$l11_named")" = "l11byhand 0/1, l11confirmed 3/3, l11waiting 0/1, w504borrower 0/1"
+echo "loan-check | 1.1 | 062 applied twice to existing loans | ${l11_before%% *} rows unchanged | loans naming their identity: $l11_after"
 if [[ -n "${KYC_MODEL_DIR:-}" || -d target/kyc-models ]]; then
   createdb -T "$PGDATABASE" plr_testnet
 fi
@@ -98,6 +151,10 @@ psql -X -v ON_ERROR_STOP=1 -q -c "UPDATE public.wallets SET status='active', dis
   AND user_id=(SELECT user_id FROM public.credit_identities WHERE encode(member_hash,'hex')='$member')"
 wallet_report -v member="$member" > "$scratch/linked.json"
 node scripts/check_wallet_report.mjs "$scratch/links.json" "$scratch/removed.json" "$scratch/linked.json"
+# A loan takes a credit identity only where a registry is configured, and the
+# checks above run without one. This is kyc::regression::test_registry().
+STELLAR_NETWORK=testnet CREDIT_IDENTITY_CONTRACT_ID=CALROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROBL2 \
+  cargo test --locked --bin lr_engine a_loan_keeps_its_borrowers_credit_identity -- --ignored --show-output
 # Model-backed API checks need their own process since KYC initializes once.
 if [[ -n "${KYC_MODEL_DIR:-}" || -d target/kyc-models ]]; then
   (

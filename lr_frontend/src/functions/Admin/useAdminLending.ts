@@ -78,6 +78,9 @@ export type AdminLoan = {
     disbursed_at: number | null
     defaulted_at: number | null
     closed_at: number | null
+    /** The credit identity the loan was taken under. Null when the borrower had
+     *  none, missing on an engine from before it was added (062). */
+    member_hash?: string | null
     schedule: AdminInstallment[]
     collateral: AdminCollateral | null
     recoveries: AdminRecovery[]

@@ -41,7 +41,7 @@ pub(crate) async fn member(pool: &PgPool, role: &str) -> (Uuid, String, HeaderMa
     );
     (id, username, h)
 }
-async fn payment(
+pub(super) async fn payment(
     pool: &PgPool,
     id: Uuid,
     loan: Option<Uuid>,

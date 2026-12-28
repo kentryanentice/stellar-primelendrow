@@ -367,6 +367,12 @@ async function checkVerificationNavigation(browser) {
         if (key === '/auth/session') return ok({ id: 'test', role, username: 'fixture', email: 'test@example.invalid', created_at: 1800000000 })
         if (key === '/kyc/status') return ok({ status: 'verifying', submitted_at: 1800000000, registry: null })
         if (key === '/lending/admin/actions') return ok({ actions: [], contract_id: null })
+        if (key === '/lending/admin/loans') return ok({ items: [publicHash, null].map((member_hash, i) => ({
+            id: `loan-${i}`, borrower: `borrower${i}`, product: 'xlm_collateral', principal: 60000, principal_outstanding: 60000,
+            rate_bps: 200, term_months: 3, status: 'active', arrears: 0, disbursed_at: 1800000000, defaulted_at: null, closed_at: null,
+            member_hash, schedule: [], recoveries: [], movements: [],
+            collateral: { wallet_address: address('A'), required_stroops: 1, locked_stroops: 1, status: 'locked' },
+        })), page: 1, total_pages: 1, total: 2 })
         if (key.startsWith('/lending/admin/')) return ok({ items: [], page: 1, total_pages: 1, total: 0 })
         if (key === '/credit/score') return ok({ score: 50, updated_at: 1800000000 })
         return ok({})
@@ -383,6 +389,14 @@ async function checkVerificationNavigation(browser) {
     await page.goto(origin + '/admin')
     await page.getByTitle('Operations').waitFor()
     await page.getByRole('heading', { name: 'Lending operations' }).waitFor()
+    // A loan's credit identity sits with the wallet its XLM came from.
+    const detail = page.locator('.lending-loan-detail')
+    await page.getByRole('button', { name: /borrower0/ }).click()
+    assert.equal(await detail.locator('a').getAttribute('href'), '/identity/' + publicHash)
+    assert.match(await detail.innerText(), /Credit identity:\s+fffff…ffff\s+Collateral: /)
+    await page.getByRole('button', { name: /borrower1/ }).click()
+    await detail.getByText('No credit identity on this loan').waitFor()
+    assert.equal(await detail.locator('a').count(), 0)
     assert.deepEqual(errors, [])
     await page.close()
 }

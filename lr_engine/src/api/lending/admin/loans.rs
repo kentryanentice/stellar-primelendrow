@@ -118,6 +118,10 @@ pub struct AdminLoan {
     pub disbursed_at: Option<i64>,
     pub defaulted_at: Option<i64>,
     pub closed_at: Option<i64>,
+    /// The credit identity the loan was taken under, in hex (062). With the
+    /// collateral below, this ties the loan and its vault position to one
+    /// identity. None when the borrower had no credit identity.
+    pub member_hash: Option<String>,
     pub schedule: Vec<AdminInstallment>,
     pub collateral: Option<AdminCollateral>,
     pub recoveries: Vec<AdminRecovery>,
@@ -133,7 +137,7 @@ pub struct AdminLoansResponse {
     pub total_pages: i64,
 }
 
-type LoanRow = (Uuid, String, String, i64, i64, i32, i16, String, Option<i64>, Option<i64>, Option<i64>);
+type LoanRow = (Uuid, String, String, i64, i64, i32, i16, String, Option<i64>, Option<i64>, Option<i64>, Option<String>);
 /// loan_id, installment, due_at, principal_due, interest_due, principal_paid, interest_paid, status
 type ScheduleRow = (Uuid, i16, i64, i64, i64, i64, i64, String);
 /// loan_id, step, source, username, amount, stroops, created_at
@@ -263,7 +267,7 @@ pub async fn list(
     let rows: Vec<LoanRow> = sqlx::query_as(&format!(
         "SELECT l.id, u.username, l.product, l.principal, l.principal_outstanding,
                 l.rate_bps, l.term_months, l.status,
-                l.disbursed_at, l.defaulted_at, l.closed_at
+                l.disbursed_at, l.defaulted_at, l.closed_at, encode(l.member_hash, 'hex')
            FROM public.loans l
            JOIN public.users u ON u.id = l.borrower_id
           {where_clause}
@@ -350,7 +354,7 @@ pub async fn list(
 
     let items = rows
         .into_iter()
-        .map(|(id, borrower, product, principal, principal_outstanding, rate_bps, term_months, status, disbursed_at, defaulted_at, closed_at)| {
+        .map(|(id, borrower, product, principal, principal_outstanding, rate_bps, term_months, status, disbursed_at, defaulted_at, closed_at, member_hash)| {
             AdminLoan {
                 schedule: schedule
                     .iter()
@@ -404,7 +408,7 @@ pub async fn list(
                     .map(|r| r.4 - r.7)
                     .sum(),
                 id, borrower, product, principal, principal_outstanding, rate_bps,
-                term_months, status, disbursed_at, defaulted_at, closed_at,
+                term_months, status, disbursed_at, defaulted_at, closed_at, member_hash,
             }
         })
         .collect();

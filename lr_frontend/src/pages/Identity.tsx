@@ -1,7 +1,8 @@
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { ExternalLink, Fingerprint, Wallet as WalletIcon } from 'lucide-react'
 import Theme from '../elements/Theme'
 import { SkeletonBone } from '../elements/Lending/Skeleton'
+import { loanRef } from '../elements/Records/recordLabels'
 import { shortId } from '../functions/Lending/explorer'
 import { formatDateTime } from '../functions/Lending/money'
 import {
@@ -60,19 +61,27 @@ function LoanStatus({ loans }: { loans: PublicWalletLoans | null }) {
     )
 }
 
-/** What happened to each loan's XLM, as links to the transactions on Stellar. */
+/** Each loan, linked to its public record, and what happened to its XLM, as
+ *  links to the transactions on Stellar. */
 function LoanXlm({ loans }: { loans: PublicLoanXlm[] }) {
     return (
         <ul className='records-wallet-xlm'>
             {loans.map((loan, i) => {
+                const status = loan.status === 'paid' ? 'Paid loan' : 'Unpaid loan'
                 const steps = [
                     ['XLM locked', loan.lock_tx_hash],
                     ['XLM returned', loan.return_tx_hash],
                     ['XLM seized', loan.seizure_tx_hash],
                 ].filter((step): step is [string, string] => step[1] !== null)
                 return (
-                    <li key={loan.lock_tx_hash ?? i}>
-                        <span className='lending-muted'>{loan.status === 'paid' ? 'Paid loan' : 'Unpaid loan'}</span>
+                    <li key={loan.loan_id ?? loan.lock_tx_hash ?? i}>
+                        {loan.loan_id ? (
+                            <Link className='lending-inline-link' to={`/records/${loan.loan_id}`}>
+                                <span>{`${status} #${loanRef(loan.loan_id)}`}</span>
+                            </Link>
+                        ) : (
+                            <span className='lending-muted'>{status}</span>
+                        )}
                         {steps.length === 0 && <span className='lending-muted'>No Stellar transaction recorded</span>}
                         {steps.map(([label, hash]) => (
                             <a
@@ -186,8 +195,9 @@ function PublicIdentityCards({ memberHash }: { memberHash: string }) {
                             others that aren’t shown.
                         </p>
                         <p className='lending-muted'>
-                            The XLM links open the transactions on Stellar. A return or seizure appears once it’s
-                            confirmed. Wallet links and loan statuses are PrimeLendRow records, and the identity contract
+                            Each loan listed here was saved with this member reference. Open one to see its amount and
+                            payments. The XLM links open the transactions on Stellar. A return or seizure appears once
+                            it’s confirmed. Wallet links and loans are PrimeLendRow records, and the identity contract
                             records only the verification.
                         </p>
                     </>
@@ -199,10 +209,10 @@ function PublicIdentityCards({ memberHash }: { memberHash: string }) {
 
 /**
  * One credit identity (/identity/:memberHash): its verification and renewals,
- * and the wallets the member made public with their loan status and the
- * transactions that moved each loan's XLM. No account needed, like the loan
- * book, and laid out in the same way. It shows only what the public lookup
- * returns, so it can't say more about a member than that.
+ * and the wallets the member made public with their loan status, a link to each
+ * loan's public record and the transactions that moved its XLM. No account
+ * needed, like the loan book, and laid out in the same way. It shows only what
+ * the public lookup returns, so it can't say more about a member than that.
  */
 function Identity() {
     const { memberHash = '' } = useParams()

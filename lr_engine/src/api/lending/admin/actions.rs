@@ -245,6 +245,9 @@ pub struct ConfirmResponse {
     pub message: &'static str,
 }
 
+/// action, status, collateral_id, loan_id, user_id, quote_php_per_xlm_centavos, contract_id
+type ActionRow = (String, String, Uuid, Uuid, Uuid, Option<i64>, String);
+
 pub async fn confirm(
     Extension(pool): Extension<PgPool>,
     headers: HeaderMap,
@@ -253,7 +256,7 @@ pub async fn confirm(
     let admin_id = require_admin(&pool, &headers).await?;
     let tx_hash = p.tx_hash.trim().to_ascii_lowercase();
 
-    let row: Option<(String, String, Uuid, Uuid, Uuid, Option<i64>, String)> = sqlx::query_as(
+    let row: Option<ActionRow> = sqlx::query_as(
         "SELECT a.action, a.status, a.collateral_id, c.loan_id, c.user_id,
                 a.quote_php_per_xlm_centavos, c.contract_id
            FROM public.collateral_actions a

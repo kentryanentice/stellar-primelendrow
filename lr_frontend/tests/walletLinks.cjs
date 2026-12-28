@@ -450,13 +450,15 @@ async function publicIdentity(browser, width) {
         ['Renewed', await when(1840000000), 'https://stellar.expert/explorer/testnet/tx/' + 'c'.repeat(64)],
     ])
 
-    // Each wallet has its own loans, with a link for each time their XLM moved.
-    // A paid one is still waiting for its return. B was listed under an earlier
-    // wording, C's engine sends counts alone, and the verification has expired.
+    // Each wallet has its own loans, linked to their public records, with a link
+    // for each time their XLM moved. A paid one is still waiting for its return.
+    // B was listed under an earlier wording, C's engine sends counts alone and
+    // E's no loan ID, and the verification has expired.
     Object.assign(engine.wallets[1], { public: true })
     Object.assign(engine.wallets[2], { status: 'active' })
     engine.wallets.push({ ...engine.wallets[2], id: 'wallet-3', address: address('D') })
-    const moved = (status, lock, back, seized) => ({ status, lock_tx_hash: lock && lock.repeat(64),
+    const loanId = digit => digit.repeat(8) + '-aaaa-4aaa-8aaa-' + digit.repeat(12)
+    const moved = (status, lock, back, seized) => ({ ...(lock && { loan_id: loanId(lock) }), status, lock_tx_hash: lock && lock.repeat(64),
         return_tx_hash: back ? back.repeat(64) : null, seizure_tx_hash: seized ? seized.repeat(64) : null })
     Object.assign(engine.loans, {
         [address('A')]: { unpaid: 1, paid: 3, xlm: [
@@ -479,14 +481,15 @@ async function publicIdentity(browser, width) {
         [address('E'), ['1 unpaid loan']],
     ])
     const onStellar = digit => 'https://stellar.expert/explorer/testnet/tx/' + digit.repeat(64)
+    const record = digit => origin + '/records/' + loanId(digit)
     assert.deepEqual(await page.locator('.records-wallet').evaluateAll(all => all.map(row =>
         [...row.querySelectorAll('.records-wallet-xlm li')].map(loan =>
             [...loan.children].map(part => part.href ? [part.textContent, part.href] : part.textContent)))), [
         [
-            ['Paid loan', ['XLM locked', onStellar('1')], ['XLM returned', onStellar('2')]],
-            ['Paid loan', ['XLM locked', onStellar('3')], ['XLM seized', onStellar('4')]],
-            ['Paid loan', ['XLM locked', onStellar('5')]],
-            ['Unpaid loan', ['XLM locked', onStellar('6')]],
+            [['Paid loan #11111111', record('1')], ['XLM locked', onStellar('1')], ['XLM returned', onStellar('2')]],
+            [['Paid loan #33333333', record('3')], ['XLM locked', onStellar('3')], ['XLM seized', onStellar('4')]],
+            [['Paid loan #55555555', record('5')], ['XLM locked', onStellar('5')]],
+            [['Unpaid loan #66666666', record('6')], ['XLM locked', onStellar('6')]],
         ],
         [], [], [],
         [['Unpaid loan', 'No Stellar transaction recorded']],
@@ -497,6 +500,12 @@ async function publicIdentity(browser, width) {
     assert.equal(await pill.textContent(), 'Expired')
     assert.deepEqual((await facts())[0], ['Expired', await when(1900000000)])
     await fits()
+
+    // The loan's own page asks for that loan.
+    const asksForLoan = page.waitForRequest(req => new URL(req.url()).pathname.endsWith('/public/loans/' + loanId('1')))
+    await page.getByRole('link', { name: 'Paid loan #11111111', exact: true }).click()
+    await asksForLoan
+    assert.equal(page.url(), record('1'))
 
     // Made private again, the addresses are gone the next time the page is
     // opened. The verification stays: the contract shows it to anyone too.

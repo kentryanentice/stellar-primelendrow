@@ -10,6 +10,7 @@ import { PAYOUT_LABEL, PRODUCT_LABEL, payoutNeedsAttention, type Loan } from '..
 import useCollateralRecord from '../../functions/Lending/useCollateralRecord'
 import usePayouts from '../../functions/Lending/usePayouts'
 import CollateralRecordCard from './CollateralRecordCard'
+import LoanIdentity from './LoanIdentity'
 import { CollateralRecordSkeleton, LoanRowsSkeleton, PagerSkeleton } from './Skeleton'
 
 const STATUS_CLS: Record<Loan['status'], string> = {
@@ -161,6 +162,7 @@ function LoanHistoryCard({ history, onChanged }: {
                                                     {loan.disbursed_at && <> · disbursed {formatDate(loan.disbursed_at)}</>}
                                                 </p>
                                             )}
+                                            <LoanIdentity hash={loan.member_hash} />
 
                                             {/* The proceeds. Disbursement credits them to the
                                                 member's pool balance; they take the money out
