@@ -491,9 +491,11 @@ async fn testnet_controls(app: &Router, pool: &PgPool, owner: Uuid, oh: &HeaderM
         })
     };
     let records = views().await;
+    let network = crate::infra::stellar::stand_in::Network::start(pool).await;
+    network.says(&first.0, Some("Verified"));
     let apply = json!({"product":"deposit_backed","amount":60000,"term_months":3});
     let (code, _) = send(app, oh, "/loans/apply", Some(apply.clone())).await;
-    assert_ne!(code, 403);
+    assert_eq!((code, network.asked()), (409, 1));
     println!("borrowing while current: /loans/apply -> {code}, past the verification gate (a loan is already open)");
 
     let mut tx = pool.begin().await.unwrap();
@@ -556,12 +558,12 @@ async fn testnet_controls(app: &Router, pool: &PgPool, owner: Uuid, oh: &HeaderM
     let (code, body) = send(app, oh, "/loans/apply", Some(apply)).await;
     let body = String::from_utf8(body).unwrap();
     assert_eq!(code, 403, "{body}");
-    assert!(body.contains("Current credit identity verification required"), "{body}");
+    assert!(body.contains("Your verification has expired. Renew it before borrowing."), "{body}");
     assert_eq!(views().await, records);
     let repayment = crate::api::lending::intents::reserve_repay(pool, owner, "stripe", active_loan).await;
     assert!(repayment.is_ok(), "{:?}", repayment.err());
     println!(
-        "after expiry: /loans/apply -> 403 current verification required | /loans, /loans/history, /loans/payments, /credit/history -> 200, unchanged | repayment checkout reserved"
+        "after expiry: /loans/apply -> 403 verification expired | /loans, /loans/history, /loans/payments, /credit/history -> 200, unchanged | repayment checkout reserved"
     );
     // The reservation may show on the loan views. Compare from here on.
     let records = views().await;

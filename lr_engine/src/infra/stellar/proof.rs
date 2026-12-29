@@ -35,7 +35,7 @@ struct Entry {
     xdr: String,
 }
 
-fn symbol(text: &str) -> ScVal {
+pub(super) fn symbol(text: &str) -> ScVal {
     ScVal::Symbol(
         text.as_bytes()
             .to_vec()
@@ -54,7 +54,7 @@ fn field<'a>(map: &'a ScVal, name: &str) -> Result<&'a ScVal> {
         .map(|f| &f.val)
         .ok_or(INVALID)
 }
-fn number(value: i64) -> ScVal {
+pub(super) fn number(value: i64) -> ScVal {
     ScVal::from(i128::from(value))
 }
 

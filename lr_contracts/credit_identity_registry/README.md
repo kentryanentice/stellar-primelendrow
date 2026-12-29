@@ -126,5 +126,5 @@ and restore archived entries when necessary.
 
 1. The API queues authenticated decisions. The private worker simulates, signs and stores the transaction before sending. A matching confirmation and registry read activate the first wallet in PostgreSQL.
 2. Link each proven wallet to the existing member hash. Preserve the mapping to obligations when a wallet disconnects. Public wallet links make those addresses correlatable.
-3. Migrate the [loan registry](../loan_registry/) from its 16-byte borrower UUIDs to a mapping with the full 32-byte digest. Preserve open loans and unresolved defaults. Check `is_verified` at reservation and again before payout. Check debt and collateral separately.
+3. Migrate the [loan registry](../loan_registry/) from its 16-byte borrower UUIDs to a mapping with the full 32-byte digest. Preserve open loans and unresolved defaults. Check `is_verified` at reservation and again before payout. The engine already asks `status` at both points; the loan registry doesn't yet. Check debt and collateral separately.
 4. Keep the original loan ID as the link to [payments](../payment_registry/) and [collateral](../collateral_vault/). Allow repayment after verification expires. Test that Wallet B cannot open a second loan while Wallet A has outstanding debt.

@@ -334,6 +334,22 @@ pub async fn for_display(pool: &PgPool) -> Result<Priced, E> {
     })
 }
 
+/// A rate agreed this second, so that a check can price an XLM loan without
+/// asking a real feed. It is served for `FRESH_SECS`.
+#[cfg(test)]
+pub(super) async fn agree(centavos_per_xlm: i64) {
+    *cache().write().await = Some(Priced {
+        centavos_per_xlm,
+        as_of: Utc::now().timestamp(),
+        method: "made up for a check".to_string(),
+        usd_php_centavos: Some(5850),
+        usd_per_xlm_e8: Some(39_005_000),
+        sources: Vec::new(),
+        failures: Vec::new(),
+        live: true,
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -418,9 +418,12 @@ Horizon; every movement does now.
 The [Credit Identity Registry](lr_contracts/credit_identity_registry/README.md)
 accepts service-authorized verification results for a stable 32-byte member digest.
 It derives verification status from ledger time and preserves the reference through
-renewals. The engine enqueues authenticated decisions and checks confirmation
-and expiry at application and disbursement. Public wallet mapping and migration
-of the loan registry's 16-byte borrower IDs remain separate deliverables.
+renewals. The engine enqueues authenticated decisions. At application and again
+before disbursement it checks confirmation and expiry in its own records and asks
+the contract for the member's `status`, before any row is locked. Both have to
+agree, and no answer means no loan. Repayment never depends on it. Public wallet
+mapping and migration of the loan registry's 16-byte borrower IDs remain separate
+deliverables.
 
 Beyond the vault's custody role, three Soroban **record registries** mirror the
 engine's ledger tables on-chain, so the life of every deposit, loan, and payment

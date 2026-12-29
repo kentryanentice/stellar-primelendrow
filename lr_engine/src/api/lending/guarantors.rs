@@ -13,6 +13,7 @@ use uuid::Uuid;
 use super::ledger::{EventDraft, commit_event};
 use super::lots;
 use super::shared::{db_err, ledger_err, try_disburse};
+use crate::api::kyc::registry::{self, Refusal};
 use crate::api::users::shared::{E, require_verified_user};
 
 #[derive(Serialize)]
@@ -93,12 +94,49 @@ pub struct RespondResponse {
     pub message: &'static str,
 }
 
+/// It is the borrower who isn't verified, so the guarantor is told about them
+/// and about their own pledge, which goes back with the rest of the request.
+fn borrower_not_verified(refusal: Refusal) -> E {
+    let message = match refusal {
+        Refusal::Unavailable => "We can't check the borrower's verification right now. Your pledge wasn't taken. Please try again.",
+        _ => "The borrower's verification isn't current, so this loan can't be paid out yet. Your pledge wasn't taken. Try again after they renew it.",
+    };
+    // Not a 403: nothing is wrong with the guarantor's own account.
+    let code = match refusal {
+        Refusal::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+        _ => StatusCode::CONFLICT,
+    };
+    (code, message)
+}
+
 pub async fn respond(
     Extension(pool): Extension<PgPool>,
     headers: HeaderMap,
     Json(p): Json<RespondInput>,
 ) -> Result<Json<RespondResponse>, E> {
     let user_id = require_verified_user(&pool, &headers).await?;
+
+    // This pledge may be the one that pays the loan out, so the borrower's
+    // verification is asked for now, before any row is locked. `try_disburse`
+    // only uses the answer if it is. Without an invitation there is nobody to
+    // ask about, and the checks below turn the request away.
+    let mut check = Err(Refusal::Unavailable);
+    if p.accept {
+        let borrower: Option<Uuid> = sqlx::query_scalar(
+            "SELECT l.borrower_id FROM public.loan_guarantors g
+               JOIN public.loans l ON l.id = g.loan_id
+              WHERE g.id = $1 AND g.guarantor_id = $2
+                AND g.status = 'invited' AND l.status = 'pending'",
+        )
+        .bind(p.invite_id)
+        .bind(user_id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|e| db_err(e, "invite borrower"))?;
+        if let Some(borrower) = borrower {
+            check = registry::check_contract(&pool, borrower).await;
+        }
+    }
 
     let mut tx = pool.begin().await.map_err(|e| db_err(e, "begin respond"))?;
 
@@ -321,8 +359,9 @@ pub async fn respond(
     .await
     .map_err(|e| db_err(e, "accepted pledges"))?;
 
+    let check = check.map_err(borrower_not_verified);
     let funded =
-        try_disburse(&mut tx, loan_id, borrower_id, principal, rate_bps, term_months).await?;
+        try_disburse(&mut tx, check, loan_id, borrower_id, principal, rate_bps, term_months).await?;
     let (loan_status_out, message) = if funded {
         ("active".to_string(), "Pledge locked — the loan is now fully backed and has been disbursed")
     } else if accepted >= guarantor_gap {

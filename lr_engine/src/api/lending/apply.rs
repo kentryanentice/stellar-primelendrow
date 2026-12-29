@@ -27,6 +27,7 @@ use super::lots;
 use super::policy;
 use super::pricing;
 use super::shared::{db_err, disburse, has_unsettled_default, ledger_err, validate_centavos, validate_product};
+use crate::api::kyc::registry::{self, Refusal};
 use crate::api::users::shared::{E, require_verified_user};
 use crate::api::wallets::identity;
 use crate::infra::stellar;
@@ -307,6 +308,10 @@ pub async fn apply(
         return Err((StatusCode::UNPROCESSABLE_ENTITY, "Amount is below the minimum loan"));
     }
 
+    // The credit identity contract has to say yes before a loan is written down.
+    // Network I/O, so it is asked before the transaction, like the price below.
+    let check = registry::check_contract(&pool, user_id).await.map_err(Refusal::borrower)?;
+
     // XLM collateral is priced from live feeds, and reading feeds is network
     // I/O: it happens BEFORE the transaction opens, never with row locks held
     // (blueprint §3.3, the same rule the Horizon call in collateral.rs
@@ -341,7 +346,7 @@ pub async fn apply(
         .fetch_one(&mut *tx)
         .await
         .map_err(|e| db_err(e, "lock borrower"))?;
-    crate::api::kyc::registry::require_current(&mut tx, user_id).await?;
+    registry::require_current(&mut tx, user_id).await?;
     // The credit identity this loan is recorded under for life (062), read here
     // and never taken from the request. It is the member's, so it doesn't change
     // with the wallet or with a renewal. Without a registry, members were
@@ -497,6 +502,7 @@ pub async fn apply(
                 "rate_bps": rate, "score": score, "consent": terms, "wallet_id": p.wallet_id,
                 "deposit_cover": p.deposit_cover, "xlm_cover": p.xlm_cover,
                 "member_hash": member_hash.as_ref().map(hex::encode),
+                "identity_check": check.evidence(),
                 "pledges": p.guarantors.iter().map(|g| g.pledge_amount).collect::<Vec<_>>()
             }),
             actor_id: Some(user_id),
@@ -517,7 +523,7 @@ pub async fn apply(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "Not enough withdrawable deposit — you can borrow up to 90% of what you've deposited",
                 ))?;
-            disburse(&mut tx, loan_id, user_id, amount, rate, p.term_months).await?;
+            disburse(&mut tx, &check, loan_id, user_id, amount, rate, p.term_months).await?;
             ApplyResponse {
                 loan_id,
                 status: "active",
@@ -725,6 +731,7 @@ mod tests {
         let pool = PgPool::connect(&std::env::var("PLR_TEST_DATABASE_URL").unwrap()).await.unwrap();
         let registry = identity::registry().unwrap();
         assert_eq!(registry, kyc::test_registry());
+        let network = stellar::stand_in::Network::start(&pool).await;
         let rules = policy::active(&pool).await.unwrap().id;
         // The hash in the request is not the borrower's. Nothing may read it.
         let borrow = async |h: &HeaderMap| {
@@ -757,6 +764,7 @@ mod tests {
         let (user, h, _) = kyc::enroll(&pool, "loan-doc-210", "loan-person-210", 210, 500).await;
         let (other, _, _) = kyc::enroll(&pool, "loan-doc-211", "loan-person-211", 211, 501).await;
         let hash = identity::confirmed_member(&pool, user, &registry).await.unwrap().unwrap();
+        network.says(&hash, Some("Verified"));
         let others = identity::confirmed_member(&pool, other, &registry).await.unwrap().unwrap();
         assert_ne!(hash, others);
         let hex = hex::encode(&hash);
