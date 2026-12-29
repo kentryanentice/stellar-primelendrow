@@ -591,5 +591,8 @@ mod tests {
     }
 }
 
+pub mod identity;
 pub mod note;
 pub mod proof;
+#[cfg(test)]
+pub(crate) mod stand_in;

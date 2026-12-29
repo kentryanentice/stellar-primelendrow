@@ -11,6 +11,7 @@ use super::ledger::{
     EventDraft, LedgerError, Posting, commit_event, free_cash, retained_funds, unwithdrawn_proceeds,
 };
 use super::lots;
+use crate::api::kyc::registry::ContractCheck;
 use crate::api::users::shared::E;
 
 pub fn db_err(e: sqlx::Error, ctx: &'static str) -> E {
@@ -131,8 +132,13 @@ pub async fn backing_complete(
 /// Disburse, but only once every leg is in place. Returns whether it funded,
 /// so the caller can tell the member which of the two they are still waiting
 /// on. Callers must hold the loan row lock.
+///
+/// `check` is what the credit identity contract said about the borrower, asked
+/// before that lock was taken. A refusal only stops the step that would pay
+/// out: a pledge that leaves the loan still waiting on others goes ahead.
 pub async fn try_disburse(
     tx: &mut Transaction<'_, Postgres>,
+    check: Result<ContractCheck, E>,
     loan_id: Uuid,
     borrower_id: Uuid,
     principal: i64,
@@ -142,22 +148,29 @@ pub async fn try_disburse(
     if !backing_complete(tx, loan_id).await? {
         return Ok(false);
     }
-    disburse(tx, loan_id, borrower_id, principal, rate_bps, term_months).await?;
+    disburse(tx, &check?, loan_id, borrower_id, principal, rate_bps, term_months).await?;
     Ok(true)
 }
 
 /// Takes the pool lock, checks real cash, marks funding lots, writes the
 /// disbursement into the books, activates the loan, and pins its schedule —
 /// all inside the caller's transaction. Every product ends its apply path
-/// here; nothing else activates a loan.
+/// here; nothing else activates a loan, and none is activated without the
+/// credit identity contract's yes for its borrower.
 pub async fn disburse(
     tx: &mut Transaction<'_, Postgres>,
+    check: &ContractCheck,
     loan_id: Uuid,
     borrower_id: Uuid,
     principal: i64,
     rate_bps: i32,
     term_months: i16,
 ) -> Result<(), E> {
+    if !check.is_for(borrower_id) {
+        tracing::error!(%loan_id, "payout checked against another member's identity");
+        return Err((StatusCode::INTERNAL_SERVER_ERROR, "Unable to process request"));
+    }
+
     // The pool's serialization point (D10): one disburse/withdraw at a time
     // decides against the same cash number.
     sqlx::query("SELECT id FROM public.pool_control WHERE id = 1 FOR UPDATE")
@@ -233,7 +246,8 @@ pub async fn disburse(
             rail_ref: None,
             payload: serde_json::json!({
                 "principal": principal, "rate_bps": rate_bps, "term_months": term_months,
-                "own_deposit_backing": own_backing, "pool_funded": pool_funded
+                "own_deposit_backing": own_backing, "pool_funded": pool_funded,
+                "identity_check": check.evidence()
             }),
             actor_id: Some(borrower_id),
         },

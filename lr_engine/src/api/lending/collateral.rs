@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use super::ledger::{EventDraft, commit_event};
 use super::shared::{db_err, ledger_err, try_disburse};
+use crate::api::kyc::registry::{self, Refusal};
 use crate::api::users::shared::{E, require_verified_user};
 use crate::infra::stellar::{self, proof};
 
@@ -48,6 +49,18 @@ pub struct ConfirmResponse {
     pub status: &'static str,
     pub locked_stroops: i64,
     pub message: &'static str,
+}
+
+/// The XLM is already recorded as locked when the payout is refused, so the
+/// borrower hears that first. Confirming the same lock again pays the loan out
+/// once the check passes, and cancelling returns the coins.
+fn after_the_lock(refusal: Refusal) -> E {
+    let message = match refusal {
+        Refusal::Unconfirmed => "Your XLM is locked and safe, but your identity isn't confirmed on the contract yet. Confirm this loan again later, or cancel it to get your XLM back.",
+        Refusal::Expired => "Your XLM is locked and safe, but your verification has expired. Renew it, then confirm this loan again.",
+        Refusal::Unavailable => "Your XLM is locked and safe, but we can't check your verification right now. Please confirm this loan again in a few minutes.",
+    };
+    (refusal.borrower().0, message)
 }
 
 pub async fn confirm(
@@ -229,6 +242,13 @@ pub async fn confirm(
             message: "Application closed. Your XLM is safe in the vault and ready to be returned.",
         }));
     }
+    // Asked with no row locked, and only for a loan still to be paid out:
+    // confirming one that already was must not depend on it.
+    let check = if loan_status == "pending" {
+        registry::check_contract(&pool, user_id).await
+    } else {
+        Err(Refusal::Unavailable)
+    };
     let mut tx = pool.begin().await.map_err(|e| db_err(e, "begin funding"))?;
     let current: String =
         sqlx::query_scalar("SELECT status FROM public.loans WHERE id=$1 FOR UPDATE")
@@ -241,6 +261,7 @@ pub async fn confirm(
         "pending" => {
             try_disburse(
                 &mut tx,
+                check.map_err(after_the_lock),
                 p.loan_id,
                 user_id,
                 principal,

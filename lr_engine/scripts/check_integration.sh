@@ -29,6 +29,9 @@ export DATABASE_URL="postgresql://$PGUSER@localhost:$PGPORT/$PGDATABASE?host=$PG
 export PLR_TEST_DATABASE_URL="$DATABASE_URL"
 # The lending regression writes the synthetic member the browser checks replay.
 export PLR_TEST_SNAPSHOT="${PLR_TEST_SNAPSHOT:-$scratch/member.json}"
+# Stellar is played on this machine (infra::stellar::stand_in), so nothing here
+# asks a real network, not even by mistake.
+export SOROBAN_RPC_URL=http://127.0.0.1:54820 HORIZON_URL=http://127.0.0.1:54820
 # Disposable keys keep the regression suite independent of application secrets.
 export KYC_HASH_SECRET=plr-integration-tests-only-disposable-secret
 export KYC_ENC_KEY=0101010101010101010101010101010101010101010101010101010101010101
@@ -152,9 +155,14 @@ psql -X -v ON_ERROR_STOP=1 -q -c "UPDATE public.wallets SET status='active', dis
 wallet_report -v member="$member" > "$scratch/linked.json"
 node scripts/check_wallet_report.mjs "$scratch/links.json" "$scratch/removed.json" "$scratch/linked.json"
 # A loan takes a credit identity only where a registry is configured, and the
-# checks above run without one. This is kyc::regression::test_registry().
-STELLAR_NETWORK=testnet CREDIT_IDENTITY_CONTRACT_ID=CALROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROBL2 \
-  cargo test --locked --bin lr_engine a_loan_keeps_its_borrowers_credit_identity -- --ignored --show-output
+# checks above run without one. This is kyc::regression::test_registry(), and a
+# vault that only has to look like one. Each check plays Stellar itself, so each
+# has its own process.
+for check in a_loan_keeps_its_borrowers_credit_identity a_loan_needs_the_identity_contracts_yes; do
+  STELLAR_NETWORK=testnet CREDIT_IDENTITY_CONTRACT_ID=CALROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROBL2 \
+    COLLATERAL_CONTRACT_ID=CAMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRS73A \
+    cargo test --locked --bin lr_engine "$check" -- --ignored --show-output
+done
 # Model-backed API checks need their own process since KYC initializes once.
 if [[ -n "${KYC_MODEL_DIR:-}" || -d target/kyc-models ]]; then
   (

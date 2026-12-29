@@ -17,11 +17,12 @@ use super::{
 };
 use crate::{
     api::{users::shared::E, wallets},
-    infra::crypto,
+    infra::{crypto, stellar::identity},
 };
+use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::{Postgres, Transaction};
+use sqlx::{PgPool, Postgres, Transaction};
 use std::env;
 use uuid::Uuid;
 
@@ -69,9 +70,108 @@ pub(crate) async fn require_current(
         Ok(())
     } else {
         Err((
-            axum::http::StatusCode::FORBIDDEN,
+            StatusCode::FORBIDDEN,
             "Current credit identity verification required",
         ))
+    }
+}
+
+/// Why a member can't take a loan, or be paid one, right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// There is no confirmed result for this member on the contract.
+    Unconfirmed,
+    Expired,
+    /// Nobody could say, which is never taken as a yes.
+    Unavailable,
+}
+
+impl Refusal {
+    /// What the borrower is told.
+    pub(crate) fn borrower(self) -> E {
+        match self {
+            Self::Unconfirmed => (
+                StatusCode::FORBIDDEN,
+                "Your identity isn't confirmed on the contract yet.",
+            ),
+            Self::Expired => (
+                StatusCode::FORBIDDEN,
+                "Your verification has expired. Renew it before borrowing.",
+            ),
+            Self::Unavailable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "We can't check your verification right now. Please try again.",
+            ),
+        }
+    }
+}
+
+/// The credit identity contract's yes for one member. Only `check_contract`
+/// makes one, so nothing can pay out a loan without having asked.
+pub(crate) struct ContractCheck {
+    user: Uuid,
+    /// Nothing on a deployment without the registry.
+    answer: Option<serde_json::Value>,
+}
+
+impl ContractCheck {
+    pub(crate) fn is_for(&self, user: Uuid) -> bool {
+        self.user == user
+    }
+
+    /// Which contract said yes, when, and at which ledger, for the loan's own
+    /// history. Never published.
+    pub(crate) fn evidence(&self) -> Option<&serde_json::Value> {
+        self.answer.as_ref()
+    }
+}
+
+/// Ask the contract itself whether `user` is verified, before a new loan and
+/// again before its payout. This is in addition to `require_current`, never
+/// instead of it: both have to agree. It talks to the network, so it comes
+/// before the transaction that acts on the answer.
+pub(crate) async fn check_contract(pool: &PgPool, user: Uuid) -> Result<ContractCheck, Refusal> {
+    if env::var_os("CREDIT_IDENTITY_CONTRACT_ID").is_none() {
+        return Ok(ContractCheck { user, answer: None });
+    }
+    let unavailable = |reason: &str| {
+        tracing::error!(%user, reason, "Credit identity contract check failed");
+        Refusal::Unavailable
+    };
+    let contract = contract().map_err(unavailable)?;
+    let known: Option<(Vec<u8>, i64, i64)> = sqlx::query_as(
+        "SELECT c.member_hash, c.expires_at, c.ledger FROM public.credit_identities c
+        JOIN public.kyc_submissions k ON k.id=c.submission_id
+        WHERE c.user_id=$1 AND k.status='approved' AND c.contract_id=$2 AND c.revision>0",
+    )
+    .bind(user)
+    .bind(&contract)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| unavailable(&e.to_string()))?;
+    let (member, expires_at, confirmed_at) = known.ok_or(Refusal::Unconfirmed)?;
+    let now = chrono::Utc::now().timestamp();
+    if expires_at <= now {
+        return Err(Refusal::Expired);
+    }
+    let said = identity::status(&contract, &member).await.map_err(unavailable)?;
+    // A node that hasn't reached the confirmed result yet can't speak for it.
+    if i64::from(said.ledger) < confirmed_at {
+        return Err(unavailable("Node is behind the confirmed result"));
+    }
+    match said.status {
+        identity::Status::Verified => Ok(ContractCheck {
+            user,
+            answer: Some(serde_json::json!({
+                "contract": contract, "status": "verified",
+                "ledger": said.ledger, "checked_at": now
+            })),
+        }),
+        identity::Status::Expired => Err(Refusal::Expired),
+        identity::Status::Unknown => {
+            tracing::error!(%user, "Credit identity contract doesn't know a confirmed member");
+            Err(Refusal::Unconfirmed)
+        }
     }
 }
 
