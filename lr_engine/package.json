@@ -6,7 +6,7 @@
     "node": ">=26 <27"
   },
   "scripts": {
-    "test": "node --test scripts/identity_registry.test.mjs"
+    "test": "node --test scripts/identity_registry.test.mjs scripts/loan_registry.test.mjs"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "16.2.0"

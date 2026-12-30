@@ -28,7 +28,11 @@ const nextInstallment = (loan: Loan): NextInstallment | null => {
  * payment figures — the actual next step for it (resuming the lock) lives in
  * LoanHistoryCard below, not duplicated here.
  */
-function OpenLoanCard({ loan }: { loan: Loan | null }) {
+function OpenLoanCard({ loan, payoutHeld = null }: {
+    loan: Loan | null
+    /** Why a pending loan with nothing left to do hasn't been paid out. */
+    payoutHeld?: string | null
+}) {
     const navigate = useNavigate()
     const [scheduleOpen, setScheduleOpen] = useState(false)
     if (!loan) return null
@@ -54,8 +58,11 @@ function OpenLoanCard({ loan }: { loan: Loan | null }) {
                     <span className='lending-loan-status is-pending'>pending</span>
                 </div>
                 <p className='lending-muted'>
-                    {pesos(loan.principal)} {PRODUCT_LABEL[loan.product]} — awaiting setup, finish this in Your loans below.
+                    {pesos(loan.principal)} {PRODUCT_LABEL[loan.product]} — {loan.reservation?.state === 'waiting'
+                        ? 'being reserved on Stellar. This can take a minute.'
+                        : 'awaiting setup, finish this in Your loans below.'}
                 </p>
+                {payoutHeld && <p className='lending-muted'>Not paid out yet: {payoutHeld}</p>}
             </div>
         )
     }

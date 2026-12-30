@@ -59,6 +59,29 @@ function BorrowCard({ data, form, openLoan, lockEnded }: {
     const walletId = chosenWallet || activeWallets[0]?.id || ''
     const lockWallet = activeWallets.find(w => w.id === pendingLock?.walletId)
 
+    // With a loan registry the coins may only be locked once it has taken the
+    // loan. The apply response says there is one; the loan list says when.
+    const reserving = !!pendingLock?.reservation
+        && !(openLoan?.id === pendingLock.loan_id && openLoan.reservation?.state === 'reserved')
+
+    if (pendingLock && !lockEnded && reserving) {
+        return (
+            <section className='lending-card lending-card-borrow'>
+                <div className='lending-card-head'>
+                    <span className='lending-card-icon is-accent'><ShieldCheck /></span>
+                    <h2>Reserving your loan</h2>
+                </div>
+                <p className='lending-muted' role='status'>
+                    Your loan is being reserved on Stellar. This can take a minute. After that you can lock{' '}
+                    <b>{xlm(pendingLock.required_stroops ?? 0)}</b> from your wallet, here or in “Your loans”.
+                </p>
+                <button type='button' className='lending-btn' onClick={() => setPendingLock(null)}>
+                    Later — it stays pending in “Your loans”
+                </button>
+            </section>
+        )
+    }
+
     // A fresh XLM application: the wizard's last step is the on-chain lock.
     if (pendingLock && !lockEnded) {
         return (

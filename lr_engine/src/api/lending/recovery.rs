@@ -31,6 +31,7 @@ use uuid::Uuid;
 use super::domain;
 use super::ledger::{EventDraft, Posting, commit_event};
 use super::lots;
+use super::registry;
 use super::score;
 use super::shared::{db_err, ledger_err};
 use crate::api::users::shared::E;
@@ -143,6 +144,16 @@ async fn apply(
     Ok(())
 }
 
+/// Tells the loan registry how far recovery got, as one payment for however many
+/// lots it came from.
+async fn report(tx: &mut Transaction<'_, Postgres>, loan_id: Uuid, before: i64, after: i64) -> Result<(), E> {
+    if after < before {
+        let recovered = registry::Action::ReducePrincipal { outstanding: before, amount: before - after };
+        registry::record(tx, loan_id, recovered).await?;
+    }
+    Ok(())
+}
+
 /// Records what an on-chain seizure actually recovered. Called by the confirm
 /// handler once Horizon has been asked, never before: until the coins have
 /// moved there is nothing to record.
@@ -181,6 +192,7 @@ pub async fn record_seizure(
             Some(borrower_id), applied, Some(stroops), actor_id,
         )
         .await?;
+        report(tx, loan_id, outstanding, outstanding - applied).await?;
     }
 
     if surplus > 0 {
@@ -370,6 +382,7 @@ pub async fn advance(
     if status != "defaulted" {
         return Err((StatusCode::CONFLICT, "This loan is not in default"));
     }
+    let outstanding = shortfall;
 
     // Serialize fund decisions across different defaulted loans. Take the same
     // lock as disbursement and withdrawal before locking any deposit lots.
@@ -411,6 +424,7 @@ pub async fn advance(
     .await
     .map_err(|e| db_err(e, "collateral position"))?;
     if locked_position.is_some() && shortfall > 0 {
+        report(tx, loan_id, outstanding, shortfall).await?;
         return Ok(Progress { shortfall, awaiting_seizure: true });
     }
 
@@ -464,6 +478,7 @@ pub async fn advance(
         apply(tx, loan_id, 5, "reserve_fund", "reserve_fund", None, shortfall, None, actor_id).await?;
         shortfall = 0;
     }
+    report(tx, loan_id, outstanding, shortfall).await?;
 
     // Settled. The savers who funded it are made whole by the postings above,
     // so their lots go back to withdrawable — the loan is over either way. So

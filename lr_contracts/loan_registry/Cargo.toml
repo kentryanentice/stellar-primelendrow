@@ -12,6 +12,10 @@ doctest = false
 soroban-sdk = "30"
 
 [dev-dependencies]
+# The tests ask the real contracts, so a change to either one that this
+# registry can't read fails here first.
+collateral-vault = { path = "../collateral_vault" }
+credit-identity-registry = { path = "../credit_identity_registry" }
 soroban-sdk = { version = "30", features = ["testutils"] }
 
 # Standard Soroban release profile: tiny, deterministic wasm with overflow

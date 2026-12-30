@@ -144,6 +144,10 @@ pub fn routes(mail_limiter: RateLimiter, kyc_limiter: RateLimiter) -> Router {
             "/loans/apply",
             post(lending::apply).layer(DefaultBodyLimit::max(LENDING_BODY_LIMIT)),
         )
+        .route(
+            "/loans/progress",
+            post(lending::loan_progress).layer(DefaultBodyLimit::max(LENDING_BODY_LIMIT)),
+        )
         // A borrower can cancel before the first acceptance. Verified XLM
         // remains in custody until its signed return is confirmed.
         .route(

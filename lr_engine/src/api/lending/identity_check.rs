@@ -1,9 +1,9 @@
 //! Week 3, 1.2: a loan is taken, and paid out, only while the credit identity
 //! contract says its borrower is verified. Everything else about a loan goes on
-//! without it.
+//! without it. And a member has one loan at a time, whichever wallet they use.
 //!
-//! Has its own run in scripts/check_integration.sh, with the test registry, a
-//! test vault and a stand-in for Stellar on this machine.
+//! Each check has its own run in scripts/check_integration.sh, with the test
+//! registry, a test vault and a stand-in for Stellar on this machine.
 use super::*;
 use crate::{
     api::{kyc::regression as kyc, wallets::identity},
@@ -19,25 +19,27 @@ use uuid::Uuid;
 
 const RATE: i64 = 2282;
 const YES: Option<&str> = Some("Verified");
+const UNSETTLED: (StatusCode, &str) =
+    (StatusCode::CONFLICT, "You have an outstanding loan — settle it before borrowing again");
 
-struct Member {
-    id: Uuid,
-    h: HeaderMap,
+pub(super) struct Member {
+    pub(super) id: Uuid,
+    pub(super) h: HeaderMap,
     /// Seeds their made-up document, person and wallet.
     seed: u8,
-    hash: Vec<u8>,
+    pub(super) hash: Vec<u8>,
 }
 
-struct World {
-    pool: PgPool,
-    rules: policy::Policy,
-    network: Network,
+pub(super) struct World {
+    pub(super) pool: PgPool,
+    pub(super) rules: policy::Policy,
+    pub(super) network: Network,
 }
 
 /// Everything a refusal must leave alone, and a payout may do only once.
 #[derive(Debug, PartialEq, sqlx::FromRow)]
-struct Books {
-    status: String,
+pub(super) struct Books {
+    pub(super) status: String,
     /// `loan_disbursed` events, proceeds credited and schedule rows.
     payouts: i64,
     proceeds: i64,
@@ -47,14 +49,23 @@ struct Books {
 }
 
 impl Books {
-    fn new(status: &str, paid: bool, locks: i64) -> Self {
+    pub(super) fn new(status: &str, paid: bool, locks: i64) -> Self {
         let paid = i64::from(paid);
         Self { status: status.into(), payouts: paid, proceeds: paid * 60000, schedule: paid * 3, locks }
     }
 }
 
 impl World {
-    fn ext(&self) -> Extension<PgPool> {
+    pub(super) async fn start() -> Self {
+        let pool = PgPool::connect(&std::env::var("PLR_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        assert_eq!(identity::registry().unwrap(), kyc::test_registry());
+        assert!(stellar::contract_id().is_some());
+        let rules = policy::active(&pool).await.unwrap();
+        let network = Network::start(&pool).await;
+        Self { pool, rules, network }
+    }
+
+    pub(super) fn ext(&self) -> Extension<PgPool> {
         Extension(self.pool.clone())
     }
 
@@ -65,7 +76,7 @@ impl World {
     }
 
     /// A member with a confirmed identity the contract vouches for, and ₱2,000.
-    async fn borrower(&self, seed: u8) -> Member {
+    pub(super) async fn borrower(&self, seed: u8) -> Member {
         let (doc, person) = (format!("check-doc-{seed}"), format!("check-person-{seed}"));
         let (id, h, _) = kyc::enroll(&self.pool, &doc, &person, seed, 600 + u32::from(seed)).await;
         self.fund(id).await;
@@ -76,14 +87,14 @@ impl World {
     }
 
     /// Someone who can vouch: their username and session.
-    async fn guarantor(&self) -> (Uuid, String, HeaderMap) {
+    pub(super) async fn guarantor(&self) -> (Uuid, String, HeaderMap) {
         let member = regression::member(&self.pool, "User").await;
         self.fund(member.0).await;
         member
     }
 
     /// The verification runs out, in the database and on the contract.
-    async fn expire(&self, m: &Member) {
+    pub(super) async fn expire(&self, m: &Member) {
         sqlx::query(
             "UPDATE identity_registry_jobs SET verified_at=1,valid_until=2,expires_at=3
               WHERE member_hash=$1 AND state='confirmed'",
@@ -95,7 +106,7 @@ impl World {
         self.network.says(&m.hash, Some("Expired"));
     }
 
-    async fn renew(&self, m: &Member) {
+    pub(super) async fn renew(&self, m: &Member) {
         let (doc, person) = (format!("check-doc-{}", m.seed), format!("check-person-{}", m.seed));
         let (attempt, proof) = kyc::renewal(&self.pool, m.id, &m.h, &doc, &person, m.seed).await;
         assert_eq!(kyc::finish(&self.pool, &m.h, &proof).await, StatusCode::ACCEPTED);
@@ -103,10 +114,45 @@ impl World {
         self.network.says(&m.hash, YES);
     }
 
+    /// The wallet they enrolled with, and a second one linked to the same member.
+    async fn two_wallets(&self, m: &Member) -> [Uuid; 2] {
+        sqlx::query("INSERT INTO wallets(user_id,address,source,status) VALUES($1,$2,'user_added','active')")
+            .bind(m.id)
+            .bind(format!("{}", stellar_strkey::ed25519::PublicKey([m.seed; 32])))
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        let wallets: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM wallets WHERE user_id=$1 AND status='active' ORDER BY source")
+                .bind(m.id)
+                .fetch_all(&self.pool)
+                .await
+                .unwrap();
+        wallets.try_into().unwrap()
+    }
+
+    /// `apply_from` the member's only wallet.
+    pub(super) async fn apply(
+        &self,
+        m: &Member,
+        product: &str,
+        xlm: i64,
+        vouching: &[&str],
+    ) -> Result<apply::ApplyResponse, (StatusCode, &'static str)> {
+        let wallet: Uuid =
+            sqlx::query_scalar("SELECT id FROM wallets WHERE user_id=$1 AND status='active'")
+                .bind(m.id)
+                .fetch_one(&self.pool)
+                .await
+                .unwrap();
+        self.apply_from(wallet, m, product, xlm, vouching).await
+    }
+
     /// ₱600 over three months. `xlm` centavos of it rest on the borrower's
     /// coins, and `vouching` guarantors carry half of it between them.
-    async fn apply(
+    async fn apply_from(
         &self,
+        wallet: Uuid,
         m: &Member,
         product: &str,
         xlm: i64,
@@ -114,12 +160,6 @@ impl World {
     ) -> Result<apply::ApplyResponse, (StatusCode, &'static str)> {
         pricing::agree(RATE).await;
         let params = &self.rules.params;
-        let wallet: Uuid =
-            sqlx::query_scalar("SELECT id FROM wallets WHERE user_id=$1 AND status='active'")
-                .bind(m.id)
-                .fetch_one(&self.pool)
-                .await
-                .unwrap();
         let guaranteed = product == "guarantor";
         let deposit = match product {
             "deposit_backed" => domain::required_deposit_collateral(60000, params.deposit_ltv_pct),
@@ -143,7 +183,7 @@ impl World {
     }
 
     /// The borrower's signed lock for `loan`, on the stand-in's chain.
-    async fn lock(&self, loan: Uuid) -> String {
+    pub(super) async fn lock(&self, loan: Uuid) -> String {
         let (wallet, vault, amount, principal, ratio): (String, String, i64, i64, i32) =
             sqlx::query_as(
                 "SELECT wallet_address,contract_id,required_stroops,principal_centavos,collateral_ratio_bps
@@ -167,7 +207,7 @@ impl World {
         hash
     }
 
-    async fn confirm(
+    pub(super) async fn confirm(
         &self,
         m: &Member,
         loan: Uuid,
@@ -177,7 +217,7 @@ impl World {
         collateral::confirm(self.ext(), m.h.clone(), input).await.map(|r| r.0.status)
     }
 
-    async fn accept(
+    pub(super) async fn accept(
         &self,
         loan: Uuid,
         (id, _, h): &(Uuid, String, HeaderMap),
@@ -194,7 +234,7 @@ impl World {
         guarantors::respond(self.ext(), h.clone(), input).await.map(|r| r.0.loan_status)
     }
 
-    async fn books(&self, loan: Uuid) -> Books {
+    pub(super) async fn books(&self, loan: Uuid) -> Books {
         sqlx::query_as(
             "SELECT l.status,
                 (SELECT count(*) FROM ledger_events WHERE loan_id=l.id AND kind='loan_disbursed') payouts,
@@ -253,12 +293,7 @@ impl World {
 #[tokio::test]
 #[ignore = "requires a disposable PLR_TEST_DATABASE_URL, the test registry and vault, and SOROBAN_RPC_URL on this machine"]
 async fn a_loan_needs_the_identity_contracts_yes() {
-    let pool = PgPool::connect(&std::env::var("PLR_TEST_DATABASE_URL").unwrap()).await.unwrap();
-    assert_eq!(identity::registry().unwrap(), kyc::test_registry());
-    assert!(stellar::contract_id().is_some());
-    let rules = policy::active(&pool).await.unwrap();
-    let network = Network::start(&pool).await;
-    let w = World { pool, rules, network };
+    let w = World::start().await;
     let one = w.guarantor().await;
     let two = w.guarantor().await;
     let names = [one.1.as_str(), two.1.as_str()];
@@ -416,5 +451,133 @@ async fn a_loan_needs_the_identity_contracts_yes() {
     );
     println!(
         "loan-check | 1.2 | expired or unreachable before payout: lock recorded, no money moved, paid once after renewing | cancelling and repaying work after expiry"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PLR_TEST_DATABASE_URL, the test registry and vault, and SOROBAN_RPC_URL on this machine"]
+async fn a_default_blocks_new_loans_until_it_is_settled() {
+    let w = World::start().await;
+    let (_, _, admin) = regression::member(&w.pool, "Admin").await;
+    let (_, name, _) = w.guarantor().await;
+    let m = w.borrower(231).await;
+    let [a, b] = w.two_wallets(&m).await;
+    // A settled default costs 5 points and borrowing needs 50.
+    sqlx::query("UPDATE credit_scores SET score=55 WHERE user_id=$1")
+        .bind(m.id)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+
+    // An XLM loan from A, paid out and partly repaid before it defaults.
+    let loan = w.apply_from(a, &m, "xlm_collateral", 60000, &[]).await.unwrap().loan_id;
+    let hash = w.lock(loan).await;
+    assert_eq!(w.confirm(&m, loan, &hash).await, Ok("active"));
+    let (claim, payment) = regression::payment(&w.pool, m.id, Some(loan)).await;
+    let paid =
+        repay::apply_captured(&w.pool, &w.rules, m.id, loan, &claim, "stripe", &payment).await.unwrap();
+    assert_eq!(paid.principal_outstanding, 40000);
+
+    // Every kind of loan, through either wallet, leaving nothing behind.
+    let vouching = [name.as_str()];
+    let refused = async |status: &str| {
+        assert_eq!(w.books(loan).await.status, status);
+        let before = w.traces(m.id).await;
+        for wallet in [a, b] {
+            for (product, xlm, vouching) in [
+                ("deposit_backed", 0, &[][..]),
+                ("xlm_collateral", 60000, &[]),
+                ("guarantor", 0, &vouching),
+                ("guarantor", 30000, &vouching),
+            ] {
+                let answer = w.apply_from(wallet, &m, product, xlm, vouching).await;
+                assert_eq!(answer.err(), Some(UNSETTLED), "{status}: {product} {xlm}");
+            }
+        }
+        assert_eq!(w.traces(m.id).await, before);
+    };
+    let settle = json!({"loan_id": loan, "reason": "synthetic default"});
+    let input = Json(from_value(settle.clone()).unwrap());
+    let declared = admin::default::declare(w.ext(), admin.clone(), input).await.unwrap().0;
+    // Their own deposit covered it all. It still isn't settled.
+    assert_eq!(declared.shortfall, 0);
+    refused("defaulted").await;
+    let input = Json(from_value(settle.clone()).unwrap());
+    let reopened = admin::reconcile::reopen(w.ext(), admin.clone(), input).await.unwrap().0;
+    assert_eq!(reopened.arrears, 0);
+    refused("reconciling").await;
+
+    // Settling it is what lifts the block.
+    let input = Json(from_value(settle).unwrap());
+    let _ = admin::reconcile::mark_paid(w.ext(), admin, input).await.unwrap();
+    assert_eq!(w.books(loan).await.status, "reconciled");
+    let next = w.apply_from(b, &m, "xlm_collateral", 60000, &[]).await.unwrap().loan_id;
+    assert_eq!(w.books(next).await, Books::new("pending", false, 0));
+    println!(
+        "loan-check | 1.2 | partly repaid loan in default, then being settled | every kind of loan refused through both wallets, nothing saved | allowed once settled"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PLR_TEST_DATABASE_URL, the test registry and vault, and SOROBAN_RPC_URL on this machine"]
+async fn two_applications_at_once_make_one_loan() {
+    let w = World::start().await;
+    for (seed, product, xlm) in [(233, "xlm_collateral", 60000), (234, "deposit_backed", 0)] {
+        let m = w.borrower(seed).await;
+        let [a, b] = w.two_wallets(&m).await;
+        // The member's row is held until both applications are waiting for it,
+        // so they overlap on every run and not just by luck.
+        let mut gate = w.pool.begin().await.unwrap();
+        sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
+            .bind(m.id)
+            .execute(&mut *gate)
+            .await
+            .unwrap();
+        let open = async {
+            for _ in 0..500 {
+                let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_locks WHERE NOT granted")
+                    .fetch_one(&w.pool)
+                    .await
+                    .unwrap();
+                if waiting == 2 {
+                    return gate.commit().await.unwrap();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            panic!("both applications should wait for the member's row");
+        };
+        let (one, two, ()) = tokio::join!(
+            w.apply_from(a, &m, product, xlm, &[]),
+            w.apply_from(b, &m, product, xlm, &[]),
+            open
+        );
+        let (loan, loser, other) = match (one, two) {
+            (Ok(loan), Err(refusal)) => (loan.loan_id, refusal, b),
+            (Err(refusal), Ok(loan)) => (loan.loan_id, refusal, a),
+            (one, two) => panic!("{product}: one loan expected, got {} and {}", one.is_ok(), two.is_ok()),
+        };
+        assert_eq!(loser, UNSETTLED, "{product}");
+
+        // One loan, one backing, and one payout where nothing is left to lock.
+        // Trying again changes nothing.
+        let paid = product == "deposit_backed";
+        let made = w.traces(m.id).await;
+        assert_eq!(w.apply_from(other, &m, product, xlm, &[]).await.err(), Some(UNSETTLED), "{product}");
+        assert_eq!(w.books(loan).await, Books::new(if paid { "active" } else { "pending" }, paid, 0));
+        assert_eq!(w.traces(m.id).await, made);
+        let (loans, positions, held): (i64, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM loans WHERE borrower_id=$1),
+                (SELECT count(*) FROM xlm_collateral WHERE user_id=$1),
+                (SELECT coalesce(sum(amount),0)::bigint FROM deposits WHERE user_id=$1 AND badge='collateral')",
+        )
+        .bind(m.id)
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+        let hold = domain::required_deposit_collateral(60000, w.rules.params.deposit_ltv_pct);
+        assert_eq!((loans, positions, held), if paid { (1, 0, hold) } else { (1, 1, 0) }, "{product}");
+    }
+    println!(
+        "loan-check | 1.2 | two applications at the same moment through two wallets, XLM and deposit | one loan and one backing each | the other refused, and again on a retry"
     );
 }

@@ -129,6 +129,7 @@ export default function useBorrow(onChanged: () => void) {
                 // time (034).
                 principalCentavos: pendingLock.collateral_principal_centavos ?? pendingLock.principal,
                 quote,
+                reserved: !!pendingLock.reservation,
                 csrfToken,
             })
             if ('error' in result) {

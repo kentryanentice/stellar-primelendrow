@@ -33,10 +33,13 @@ pub(crate) mod policy;
 mod pool;
 mod pricing;
 mod proceeds;
+mod progress;
 mod public;
 mod quote;
 mod rails;
 mod recovery;
+// The queue of loan updates for the on-chain loan registry (063).
+pub(crate) mod registry;
 pub(crate) mod repay;
 mod score;
 pub(crate) mod shared;
@@ -56,6 +59,8 @@ pub use admin::loans::list as admin_loans;
 pub use admin::reconcile::{mark_paid as loan_mark_paid, reopen as loan_reopen};
 pub use apply::apply;
 pub use cancel::cancel as loan_cancel;
+// What the page asks while the loan registry is taking a new loan.
+pub use progress::progress as loan_progress;
 // The borrower signing for the return of their own XLM once the loan is settled.
 pub use claim::{confirm as claim_confirm, prepare as claim_prepare};
 pub use collateral::confirm as collateral_confirm;

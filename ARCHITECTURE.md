@@ -67,7 +67,7 @@ lr_engine/       Rust engine — the primary backend
   src/api/         users/ · kyc/ · wallets/ · credit/ · lending/
   src/routes/      the HTTP surface (/api/v1)
   src/infra/       database, storage, mailer client, price oracle, crypto helpers
-  src/migrations/  the SQL schema, 001 … 062 (applied in order)
+  src/migrations/  the SQL schema, 001 … 063 (applied in order)
   scripts/         registry signing, integration checks and operations
 lr_contracts/    Soroban contracts (soroban-sdk 30):
   collateral_vault    XLM collateral custody (lock / claim / release / seize)
@@ -422,8 +422,7 @@ renewals. The engine enqueues authenticated decisions. At application and again
 before disbursement it checks confirmation and expiry in its own records and asks
 the contract for the member's `status`, before any row is locked. Both have to
 agree, and no answer means no loan. Repayment never depends on it. Public wallet
-mapping and migration of the loan registry's 16-byte borrower IDs remain separate
-deliverables.
+mapping remains a separate deliverable.
 
 Beyond the vault's custody role, three Soroban **record registries** mirror the
 engine's ledger tables on-chain, so the life of every deposit, loan, and payment
@@ -432,7 +431,7 @@ is auditable on a ledger nobody can rewrite:
 | Registry | Mirrors | Records |
 |---|---|---|
 | `deposit_registry` | `deposits` | deposit lots and their badge (available / lent / collateral / pledged / withdrawn), with the badge ↔ backing-loan invariant enforced on-chain |
-| `loan_registry` | `loans` | loan terms and status lifecycle, with `rate_bps` and policy version **pinned at birth** and **one open loan per borrower** |
+| `loan_registry` | `loans` | loan terms and status lifecycle, with `rate_bps` and policy version **pinned at birth**. Asks the credit identity registry before a loan is reserved, and allows **one loan per member until it is repaid or its default is settled** |
 | `payment_registry` | `loan_payments` | captured repayments — **append-only** and **deduplicated by PayPal capture id** so a resent callback can't double-log |
 
 They share the vault's trust model: **only the engine's Stellar account can
@@ -442,9 +441,15 @@ registry write is itself a Stellar transaction, so every record carries an
 on-chain proof — and **only financial facts and their proofs are anchored**; no
 personal data, KYC documents, ID numbers, or facial images ever go on-chain.
 
-The registries are deployed as standalone contracts; wiring the engine to write
-to them inside each Postgres transaction (via the `*_REGISTRY_CONTRACT_ID`
-settings) is the remaining integration step.
+The registries are standalone contracts that the engine doesn't write to yet. For
+`loan_registry` the engine has a [queue](lr_engine/scripts/LOAN_REGISTRY.md)
+(migration 063): updates are written down in the transaction that changes the
+loan and sent afterwards by the private signer, so no repayment waits for Stellar.
+A new loan does wait: the contract has to reserve it before its XLM is locked or
+it is paid out. Unfinished loans that are older than the contract are copied in
+through the same queue by a command a person runs (`lr_engine loan-import`), which
+then compares each one before and after. All of this is off until
+`LOAN_REGISTRY_CONTRACT_ID` is set, and until then loans work without it.
 
 ### 5.11 Paying members out — PayPal Payouts (migrations 028, 029)
 
@@ -547,7 +552,7 @@ for the public preview, full private build and isolated database tests.
   KYC capture on a real phone over LAN.
 - **Engine** — the Rust binary (`lr_engine`) against a **Supabase-hosted
   PostgreSQL** database; the schema is defined by the ordered migrations
-  `001`–`062` in `src/migrations/`.
+  `001`–`063` in `src/migrations/`.
 - **Identity worker** — [On-demand Testnet signing job](lr_engine/scripts/CREDIT_IDENTITY.md#deploy-the-on-demand-signer).
 - **Contracts** — the vault and four registries use `soroban-sdk` 30.
   [Build instructions](lr_contracts/README.md) use Stellar CLI 30.1.0 to

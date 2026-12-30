@@ -11,6 +11,7 @@ use super::ledger::{
     EventDraft, LedgerError, Posting, commit_event, free_cash, retained_funds, unwithdrawn_proceeds,
 };
 use super::lots;
+use super::registry;
 use crate::api::kyc::registry::ContractCheck;
 use crate::api::users::shared::E;
 
@@ -129,9 +130,76 @@ pub async fn backing_complete(
     Ok(accepted >= gap)
 }
 
-/// Disburse, but only once every leg is in place. Returns whether it funded,
-/// so the caller can tell the member which of the two they are still waiting
-/// on. Callers must hold the loan row lock.
+/// Closes an application that will never fund and hands back everything frozen
+/// for it. Callers must hold the loan row lock.
+pub async fn close_unfunded(
+    tx: &mut Transaction<'_, Postgres>,
+    loan_id: Uuid,
+    now: i64,
+) -> Result<(), E> {
+    // The guarantors' pledges, and — since the 50% rule — the borrower's own
+    // deposit leg, which froze at apply time. Leaving 'collateral' out here
+    // would strand the borrower's own money behind a dead application.
+    lots::release_loan_lots(tx, loan_id, &["pledged", "collateral"]).await?;
+
+    // Their coin leg, if they had already locked it. A position still
+    // 'pending' never moved anything, so there is nothing to unwind; one that
+    // is 'locked' holds real XLM and has to be released the same way a closed
+    // loan releases it — the contract refuses to release a position with no
+    // outcome recorded against it, so the outcome goes on chain first. Queue
+    // order is by id, which keeps the pair the right way round.
+    let locked_position: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM public.xlm_collateral
+          WHERE loan_id = $1 AND status = 'locked'",
+    )
+    .bind(loan_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| db_err(e, "collateral position"))?;
+    if let Some(cid) = locked_position {
+        sqlx::query(
+            "INSERT INTO public.collateral_actions (collateral_id, action)
+             VALUES ($1, 'mark_repaid'), ($1, 'release')",
+        )
+        .bind(cid)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| db_err(e, "queue release"))?;
+    }
+    sqlx::query("UPDATE public.loans SET status = 'declined', updated_at = $1 WHERE id = $2")
+        .bind(now)
+        .bind(loan_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| db_err(e, "decline loan"))?;
+    sqlx::query(
+        "UPDATE public.loan_guarantors SET status = 'released', updated_at = $1
+          WHERE loan_id = $2 AND status = 'accepted'",
+    )
+    .bind(now)
+    .bind(loan_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(|e| db_err(e, "release co-guarantors"))?;
+    // Co-guarantors who haven't answered yet have nothing left to answer —
+    // closed the same way the borrower's own cancel closes them, or their
+    // Accept button would outlive the application.
+    sqlx::query(
+        "UPDATE public.loan_guarantors SET status = 'cancelled', updated_at = $1
+          WHERE loan_id = $2 AND status = 'invited'",
+    )
+    .bind(now)
+    .bind(loan_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(|e| db_err(e, "close open invitations"))?;
+    Ok(())
+}
+
+/// Disburse, but only once every leg is in place and the loan registry, where
+/// there is one, has taken the loan. Returns whether it funded, so the caller
+/// can tell the member what they are still waiting on. Callers must hold the
+/// loan row lock.
 ///
 /// `check` is what the credit identity contract said about the borrower, asked
 /// before that lock was taken. A refusal only stops the step that would pay
@@ -145,39 +213,15 @@ pub async fn try_disburse(
     rate_bps: i32,
     term_months: i16,
 ) -> Result<bool, E> {
-    if !backing_complete(tx, loan_id).await? {
+    if !backing_complete(tx, loan_id).await? || !registry::reserved(tx, loan_id).await? {
         return Ok(false);
     }
     disburse(tx, &check?, loan_id, borrower_id, principal, rate_bps, term_months).await?;
     Ok(true)
 }
 
-/// Takes the pool lock, checks real cash, marks funding lots, writes the
-/// disbursement into the books, activates the loan, and pins its schedule —
-/// all inside the caller's transaction. Every product ends its apply path
-/// here; nothing else activates a loan, and none is activated without the
-/// credit identity contract's yes for its borrower.
-pub async fn disburse(
-    tx: &mut Transaction<'_, Postgres>,
-    check: &ContractCheck,
-    loan_id: Uuid,
-    borrower_id: Uuid,
-    principal: i64,
-    rate_bps: i32,
-    term_months: i16,
-) -> Result<(), E> {
-    if !check.is_for(borrower_id) {
-        tracing::error!(%loan_id, "payout checked against another member's identity");
-        return Err((StatusCode::INTERNAL_SERVER_ERROR, "Unable to process request"));
-    }
-
-    // The pool's serialization point (D10): one disburse/withdraw at a time
-    // decides against the same cash number.
-    sqlx::query("SELECT id FROM public.pool_control WHERE id = 1 FOR UPDATE")
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(|e| db_err(e, "pool lock"))?;
-
+/// Can the pool lend this much right now?
+pub async fn require_cash(tx: &mut Transaction<'_, Postgres>, principal: i64) -> Result<(), E> {
     // Free cash, not raw cash: withdrawals promised and not yet paid out are
     // gone as far as new lending is concerned; so are other borrowers'
     // proceeds still waiting in their balances — theirs to withdraw at any
@@ -198,6 +242,40 @@ pub async fn disburse(
             "The pool doesn't have enough liquidity right now — try a smaller amount or come back later",
         ));
     }
+    Ok(())
+}
+
+/// Takes the pool lock, checks real cash, marks funding lots, writes the
+/// disbursement into the books, activates the loan, and pins its schedule —
+/// all inside the caller's transaction. Every product ends its apply path
+/// here; nothing else activates a loan, and none is activated without the
+/// credit identity contract's yes for its borrower, or before the loan
+/// registry has taken it.
+pub async fn disburse(
+    tx: &mut Transaction<'_, Postgres>,
+    check: &ContractCheck,
+    loan_id: Uuid,
+    borrower_id: Uuid,
+    principal: i64,
+    rate_bps: i32,
+    term_months: i16,
+) -> Result<(), E> {
+    if !check.is_for(borrower_id) {
+        tracing::error!(%loan_id, "payout checked against another member's identity");
+        return Err((StatusCode::INTERNAL_SERVER_ERROR, "Unable to process request"));
+    }
+    if !registry::reserved(tx, loan_id).await? {
+        tracing::error!(%loan_id, "payout before the loan registry took the loan");
+        return Err((StatusCode::INTERNAL_SERVER_ERROR, "Unable to process request"));
+    }
+
+    // The pool's serialization point (D10): one disburse/withdraw at a time
+    // decides against the same cash number.
+    sqlx::query("SELECT id FROM public.pool_control WHERE id = 1 FOR UPDATE")
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|e| db_err(e, "pool lock"))?;
+    require_cash(tx, principal).await?;
 
     // The depositor-visible side of funding. What the borrower backs with their
     // own locked deposit is their money on the line, not anyone else's: a
@@ -273,6 +351,7 @@ pub async fn disburse(
     .execute(&mut **tx)
     .await
     .map_err(|e| db_err(e, "activate loan"))?;
+    registry::record(tx, loan_id, registry::Action::Activate { disbursed_at: now }).await?;
 
     // A spare guarantor who never answered isn't needed now the loan has
     // funded: their invitation closes rather than offering to freeze a

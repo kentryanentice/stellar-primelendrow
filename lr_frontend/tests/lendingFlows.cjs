@@ -71,6 +71,9 @@ async function check(browser, width) {
     // A finished loan's XLM: whether the borrower may sign for it, whether it
     // is back yet, and what the engine was told about that.
     const giveBack = { canClaim: true, done: false, notes: 0, confirmed: [] }
+    // An engine with a loan registry: the application, if one was made, and what
+    // the engine says when the page asks how it is getting on.
+    const registry = { loan: null, answer: null, asked: 0 }
     const noteSignature = 'ab'.repeat(64)
     const loanId = member['/loans/history'].items[0].id
     const lockKey = `plr:lock:Test SDF Network ; September 2015:${vault}:${loanId}`
@@ -172,6 +175,25 @@ async function check(browser, width) {
                 return respond({ message: 'Your XLM is back in your wallet' })
             }
         }
+        if (mode === 'reserving') {
+            if (key === '/pool') {
+                const pool = structuredClone(member[key])
+                pool.params.collateral_contract = vault
+                return respond(pool)
+            }
+            if (key === '/loans' && !registry.loan) return respond({ loans: [] })
+            if (key === '/loans/history' && !registry.loan) return respond({ ...member[key], items: [], total: 0 })
+            if (key === '/loans' || key === '/loans/history') {
+                return respond(backedByA(key, { schedule: [], ...registry.loan }, { status: 'pending' }))
+            }
+            if (key === '/loans/progress') {
+                registry.asked++
+                assert.deepEqual(req.postDataJSON(), { loan_id: loanId })
+                const { status, reservation } = registry.answer
+                registry.loan = { status, reservation }
+                return respond({ waiting: false, ...registry.answer })
+            }
+        }
         // Stripe switched on. Its page is skipped: the deposit comes straight
         // back cancelled, the repayment comes straight back paid.
         if (mode === 'card') {
@@ -201,7 +223,7 @@ async function check(browser, width) {
             if (requests.length === 2) return route.fulfill({ body: 'truncated' })
             return respond({ message: 'Confirmed', payout: { id: 'synthetic', amount: requests.at(-1).amount } })
         }
-        if (mode === 'wallets') {
+        if (mode === 'wallets' || mode === 'reserving') {
             if (key === '/loans') return respond({ loans: [] })
             if (key === '/wallets') return respond({ member_hash: null, wallets: [...'ABCDEFG'].map(name => linkedWallet(name)) })
             if (key === '/loans/quote') {
@@ -213,7 +235,8 @@ async function check(browser, width) {
             }
             if (key === '/loans/apply') {
                 applications.push(req.postDataJSON())
-                return respond({ ...lockTerms, loan_id: loanId, status: 'pending', rate_bps: 200, principal: 60000,
+                if (mode === 'reserving') registry.loan = { status: 'pending', reservation: { state: 'waiting' } }
+                return respond({ ...registry.loan, ...lockTerms, loan_id: loanId, status: 'pending', rate_bps: 200, principal: 60000,
                     collateral_principal_centavos: 60000, collateral_contract: vault, priced_at: null, price_method: null,
                     collateral_ratio_bps: 12000, cover_required: null, cover_deposit: null, cover_xlm: null,
                     guarantor_gap: null, message: 'Application recorded' })
@@ -561,6 +584,80 @@ async function check(browser, width) {
         assert.equal(await returnCard.getByRole('button').count(), 0)
         await noSidewaysScroll()
     }
+
+    // With a loan registry, the XLM can be locked only once the loan is
+    // reserved. The page finds that out by itself.
+    const signed = wallet.transactions.length
+    const waiting = { status: 'pending', reservation: { state: 'waiting' }, waiting: true }
+    const reserved = { state: 'reserved', tx_hash: 'c'.repeat(64) }
+    const openCard = page.locator('.lending-open-loan')
+    const detail = page.locator('.lending-loan-detail')
+    const applyWithXlm = async () => {
+        Object.assign(registry, { loan: null, answer: waiting, asked: 0 })
+        await visit('/borrow', 'reserving')
+        await walletChoices()
+        await amount.fill('600')
+        await consent.check()
+        await page.getByRole('button', { name: 'Apply for this loan' }).click()
+        await page.getByRole('heading', { name: 'Reserving your loan' }).waitFor()
+    }
+    chain.refuses = null
+    await applyWithXlm()
+    await openCard.getByText(/being reserved on Stellar/).waitFor()
+    await loanRow.click()
+    await detail.getByText(/Nothing is paid out before that/).waitFor()
+    await detail.getByRole('button', { name: 'Cancel this application' }).waitFor()
+    assert.equal(await page.getByRole('button', { name: /^Lock / }).count(), 0)
+    await noSidewaysScroll()
+    registry.answer = { status: 'pending', reservation: reserved }
+    await lock.waitFor()
+    await detail.getByRole('button', { name: /^Lock .+ with Varial$/ }).waitFor()
+    const proof = detail.getByRole('link', { name: 'ccccc…cccc' })
+    assert.equal(await proof.getAttribute('href'), 'https://stellar.expert/explorer/testnet/tx/' + reserved.tx_hash)
+    await noSidewaysScroll()
+    // It's the borrower's turn now, so the page stops asking.
+    const asked = registry.asked
+    await page.waitForTimeout(4500)
+    assert.equal(registry.asked, asked)
+    // Somebody else locked coins under the loan's public id.
+    chain.refuses = 4
+    await lock.click()
+    await page.getByText(/If you didn't lock it, cancel this application and apply again/).first().waitFor()
+    assert.equal(wallet.transactions.length, signed)
+    chain.refuses = null
+
+    // Refused: the page says why, and the form is back for another try.
+    await applyWithXlm()
+    const why = 'That wallet still backs another member’s loan. Apply again with a different wallet.'
+    registry.answer = { status: 'declined', reservation: { state: 'refused', message: why } }
+    await page.getByText(why).first().waitFor()
+    await page.getByRole('button', { name: 'Apply for this loan' }).waitFor()
+    assert.equal(await openCard.count(), 0)
+    await loanRow.click()
+    await detail.getByText(why).waitFor()
+    assert.equal(await detail.getByRole('button').count(), 0)
+
+    // Nothing left to do, but the payout was refused: the page says so and goes
+    // on asking until the loan is paid.
+    const held = { status: 'pending', reservation: reserved, waiting: true, message: 'Your verification has expired.' }
+    Object.assign(registry, { loan: { status: 'pending', reservation: reserved }, answer: held })
+    await visit('/borrow', 'reserving')
+    await openCard.getByText('Not paid out yet: Your verification has expired.').waitFor()
+    registry.answer = { status: 'active', reservation: reserved }
+    await visit('/borrow', 'reserving')
+    await page.getByText('Your loan is reserved on Stellar and paid out').first().waitFor()
+    await openCard.getByText('active', { exact: true }).waitFor()
+    // From before the registry: nothing to wait for, and nothing to lock.
+    const old = 'Cancel it and apply again.'
+    registry.loan = { status: 'pending', reservation: { state: 'missing', message: old } }
+    registry.asked = 0
+    await visit('/borrow', 'reserving')
+    await loanRow.click()
+    await detail.getByText(old).waitFor()
+    await detail.getByRole('button', { name: 'Cancel this application' }).waitFor()
+    assert.equal(await page.getByRole('button', { name: /^Lock / }).count(), 0)
+    assert.equal(registry.asked, 0)
+    await noSidewaysScroll()
     assert.deepEqual(errors, [])
     console.log('Passed at', width, 'px')
     await page.close()

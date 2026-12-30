@@ -2,6 +2,7 @@ import { lazy, Suspense, useState } from 'react'
 import useLendingPool from '../functions/Lending/useLendingPool'
 import useLoanHistory from '../functions/Lending/useLoanHistory'
 import useLoans from '../functions/Lending/useLoans'
+import useReservation from '../functions/Lending/useReservation'
 import useBorrowForm from '../functions/Lending/useBorrowForm'
 import { pesosCompact } from '../functions/Lending/money'
 import EligibilityCard from '../elements/Lending/EligibilityCard'
@@ -90,6 +91,9 @@ function Borrow() {
 
     const openLoan = loans.loans.find(l => ['pending', 'active', 'defaulted', 'reconciling'].includes(l.status)) ?? null
 
+    // Only does anything for a new application on an engine with a loan registry.
+    const payoutHeld = useReservation(openLoan, handleChanged)
+
     // The lock prompt is drawn from the apply response held in memory, which
     // nothing else updates. Once the loan it's for shows up as no longer
     // pending — cancelled from the history card, declined by its guarantors,
@@ -142,7 +146,7 @@ function Borrow() {
                                     <CollateralReturnCard loan={loan} onReturned={handleReturned} />
                                 </Suspense>
                             ))}
-                            <OpenLoanCard loan={openLoan} />
+                            <OpenLoanCard loan={openLoan} payoutHeld={payoutHeld} />
                             {openLoan?.collateral && (
                                 <Suspense fallback={null}>
                                     <LoanWalletsCard loan={openLoan} />

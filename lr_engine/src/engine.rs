@@ -29,9 +29,11 @@ async fn main() {
     dotenv().ok();
 
     let identity_worker = env::args().nth(1).as_deref() == Some("identity-worker");
-    if !identity_worker && env::var_os("CREDIT_IDENTITY_SIGNER_SECRET").is_some() {
-        eprintln!("Supply CREDIT_IDENTITY_SIGNER_SECRET only to identity-worker.");
-        std::process::exit(1);
+    for secret in ["CREDIT_IDENTITY_SIGNER_SECRET", "LOAN_REGISTRY_SIGNER_SECRET"] {
+        if !identity_worker && env::var_os(secret).is_some() {
+            eprintln!("Supply {secret} only to identity-worker.");
+            std::process::exit(1);
+        }
     }
 
     let db_pool = init_db_pool().await;
@@ -66,6 +68,22 @@ async fn main() {
     // exits. Read-only, and nothing below starts — no server, no sweeps.
     if env::args().nth(1).as_deref() == Some("reconcile") {
         std::process::exit(api::lending::drift_report(&db_pool).await);
+    }
+
+    // `lr_engine loan-import` shows which loans would be copied into the loan
+    // registry, and `loan-import compare` how the copies turned out. Both only
+    // read. `loan-import queue <number>` is the one that queues them. Nothing
+    // below starts.
+    if env::args().nth(1).as_deref() == Some("loan-import") {
+        let args: Vec<String> = env::args().skip(2).collect();
+        std::process::exit(api::lending::registry::import(&db_pool, &args).await);
+    }
+
+    // Off unless its contract ID is set. Set wrongly, or before migration 063,
+    // it would fail each loan later instead of this start.
+    if let Err(reason) = api::lending::registry::ready(&db_pool).await {
+        eprintln!("Cannot start engine. {reason}");
+        std::process::exit(1);
     }
 
     let limiter = ConcurrencyLimiter::new(20);
@@ -240,6 +258,8 @@ async fn main() {
     // Starts the signer again for registrations it left behind, and closes the
     // ones it never signed, so no member waits for the next submission.
     api::kyc::registry::spawn_recovery(db_pool.clone());
+    // The same for loan updates. Does nothing while the loan registry is off.
+    api::lending::registry::spawn_recovery(db_pool.clone());
 
     let tunnel_cipher = payload_cipher.clone();
     let api = api_routes::routes(mail_rate_limiter, kyc_rate_limiter)

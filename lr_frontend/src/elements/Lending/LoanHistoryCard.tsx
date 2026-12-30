@@ -11,6 +11,7 @@ import useCollateralRecord from '../../functions/Lending/useCollateralRecord'
 import usePayouts from '../../functions/Lending/usePayouts'
 import CollateralRecordCard from './CollateralRecordCard'
 import LoanIdentity from './LoanIdentity'
+import LoanReservation from './LoanReservation'
 import { CollateralRecordSkeleton, LoanRowsSkeleton, PagerSkeleton } from './Skeleton'
 
 const STATUS_CLS: Record<Loan['status'], string> = {
@@ -88,6 +89,7 @@ function LoanHistoryCard({ history, onChanged }: {
                 quote,
                 verifiedHash: loan.collateral.lock_tx_hash,
                 submittedHash: submitted,
+                reserved: !!loan.reservation,
                 csrfToken,
             })
             if (!('error' in result) || result.failedOnChain) {
@@ -134,8 +136,11 @@ function LoanHistoryCard({ history, onChanged }: {
                             const submitted = loan.collateral?.lock_tx_hash
                                 ?? (open ? openRow.submitted : null)
                                 ?? savedLock(loan.id, loan.collateral?.contract_id ?? '')
+                            // With a loan registry, a first lock waits until it
+                            // has taken the loan. One already sent is never held up.
+                            const mayLock = !loan.reservation || loan.reservation.state === 'reserved'
                             const awaitingLock = !!loan.collateral && (
-                                (loan.status === 'pending' && (loan.collateral.status === 'pending' || !!submitted))
+                                (loan.status === 'pending' && ((loan.collateral.status === 'pending' && mayLock) || !!submitted))
                                 || (['cancelled', 'declined'].includes(loan.status) && !!submitted && !loan.collateral.lock_tx_hash)
                             )
                             return (
@@ -163,6 +168,7 @@ function LoanHistoryCard({ history, onChanged }: {
                                                 </p>
                                             )}
                                             <LoanIdentity hash={loan.member_hash} />
+                                            <LoanReservation reservation={loan.reservation} />
 
                                             {/* The proceeds. Disbursement credits them to the
                                                 member's pool balance; they take the money out

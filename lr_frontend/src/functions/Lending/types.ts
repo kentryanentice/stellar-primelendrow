@@ -391,7 +391,34 @@ export type ApplyResponse = PinnedQuote & {
     cover_deposit: number | null
     cover_xlm: number | null
     guarantor_gap: number | null
+    /** Only from an engine with a loan registry: see `Reservation`. */
+    reservation?: Reservation
     message: string
+}
+
+/**
+ * Where a loan stands with the loan registry contract, which has to take a new
+ * loan before its XLM is locked or it is paid out. Missing altogether where the
+ * engine has no registry, and on a loan the registry never took.
+ */
+export type Reservation = {
+    /** `missing` = an application from before the registry, which can only be
+     *  cancelled and made again. */
+    state: 'waiting' | 'reserved' | 'refused' | 'missing'
+    /** What the borrower should do about it, in the engine's words. */
+    message?: string
+    /** The confirmed reservation on Stellar. */
+    tx_hash?: string
+}
+
+/** POST /loans/progress — a new application, while its borrower waits. */
+export type LoanProgress = {
+    status: Loan['status']
+    reservation?: Reservation
+    /** The next step isn't the borrower's: ask again soon. */
+    waiting: boolean
+    /** Why the loan could be paid out and wasn't. */
+    message?: string
 }
 
 /**
@@ -562,6 +589,8 @@ export type Loan = {
     /** The credit identity the loan was taken under. Null when the borrower had
      *  none, missing on an engine from before it was added (062). */
     member_hash?: string | null
+    /** Only from an engine with a loan registry: see `Reservation`. */
+    reservation?: Reservation
     schedule: ScheduleRow[]
     collateral: (PinnedQuote & {
         wallet_address: string

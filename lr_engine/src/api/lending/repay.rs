@@ -25,6 +25,7 @@ use super::rails::{self, Captured, PaymentRef};
 // itself arrives here on the borrower's own rail — so this is the one place
 // the borrower side reaches into `admin`, and only for the split and arrears.
 use super::admin::reconcile;
+use super::registry;
 use super::shared::{db_err, ledger_err};
 use crate::api::users::shared::{E, require_verified_user};
 
@@ -577,6 +578,8 @@ pub(crate) async fn apply_captured(
             let locked = lots::locked_funding(&mut tx, loan_id).await?;
             let release = domain::funding_to_release(locked, principal_total, outstanding_before);
             lots::release_funding_pro_rata(&mut tx, loan_id, release).await?;
+            let paid = registry::Action::ReducePrincipal { outstanding: outstanding_before, amount: principal_total };
+            registry::record(&mut tx, loan_id, paid).await?;
         }
     }
 
@@ -598,6 +601,7 @@ pub(crate) async fn apply_captured(
             .execute(&mut *tx)
             .await
             .map_err(|e| db_err(e, "close loan"))?;
+        registry::record(&mut tx, loan_id, registry::Action::Close { closed_at: now }).await?;
 
         // Collateral goes home, whatever shape it took.
         lots::release_loan_lots(&mut tx, loan_id, &["collateral", "pledged"]).await?;
@@ -717,7 +721,13 @@ pub(crate) async fn apply_captured(
     // working down, and the one an admin needs at zero before they can accept
     // the settlement.
     let arrears_after = if settling {
-        reconcile::arrears(&mut tx, loan_id).await?
+        let left = reconcile::arrears(&mut tx, loan_id).await?;
+        // `applies` was everything owed before this payment, checked above.
+        if left < applies {
+            let paid = registry::Action::Settle { unsettled: applies, amount: applies - left };
+            registry::record(&mut tx, loan_id, paid).await?;
+        }
+        left
     } else {
         0
     };
