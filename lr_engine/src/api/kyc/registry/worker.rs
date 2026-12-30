@@ -73,9 +73,17 @@ enum Reply {
     Confirmed { tx_hash: String, ledger: u32 },
 }
 
-async fn invoke(job: &Job, decision: &Decision, mut process: Command) -> Result<Reply, E> {
+async fn invoke(job: &Job, decision: &Decision, process: Command) -> Result<Reply, E> {
     let input =
         json!({"invocation":decision.invocation,"envelope":job.envelope,"tx_hash":job.tx_hash});
+    call_signer(&input, process).await
+}
+
+/// Hand one job to a signing process and read its reply. Also used for loans.
+pub(crate) async fn call_signer<T: serde::de::DeserializeOwned>(
+    input: &serde_json::Value,
+    mut process: Command,
+) -> Result<T, E> {
     process
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -94,6 +102,18 @@ async fn invoke(job: &Job, decision: &Decision, mut process: Command) -> Result<
         return Err(UNAVAILABLE);
     }
     serde_json::from_slice(&output.stdout).map_err(|_| UNAVAILABLE)
+}
+
+/// The Testnet hash of a signed envelope, worked out here and not taken from
+/// the signing process.
+pub(crate) fn envelope_hash(envelope: &str) -> Result<String, E> {
+    let limits = Limits {
+        depth: 64,
+        len: 256 * 1024,
+    };
+    let tx = TransactionEnvelope::from_xdr_base64(envelope, limits).map_err(|_| INVALID)?;
+    let network = Sha256::digest(b"Test SDF Network ; September 2015").into();
+    tx.hash(network).map(hex::encode).map_err(|_| INVALID)
 }
 
 #[derive(Debug, PartialEq)]
@@ -160,16 +180,7 @@ async fn step(pool: &PgPool, pinned: &str, process: Command) -> Result<Work, E> 
     };
     match reply {
         Reply::Prepared { tx_hash, envelope } => {
-            let tx = TransactionEnvelope::from_xdr_base64(
-                &envelope,
-                Limits {
-                    depth: 64,
-                    len: 256 * 1024,
-                },
-            )
-            .map_err(|_| INVALID)?;
-            let network = Sha256::digest(b"Test SDF Network ; September 2015").into();
-            if hex::encode(tx.hash(network).map_err(|_| INVALID)?) != tx_hash {
+            if envelope_hash(&envelope)? != tx_hash {
                 return Err(INVALID);
             }
             // No network write before durable storage of the signed envelope.
@@ -307,6 +318,14 @@ async fn drain(pool: &PgPool, pinned: &str) -> Result<(), &'static str> {
     }
 }
 
+// Loans wait in a queue of their own, signed by an account of their own. A
+// problem in one queue is reported but doesn't keep the other waiting.
+async fn drain_all(pool: &PgPool, pinned: &str) -> Result<(), &'static str> {
+    let identities = drain(pool, pinned).await;
+    let loans = crate::api::lending::registry::drain(pool).await;
+    identities.and(loans)
+}
+
 pub(crate) async fn run(pool: PgPool) -> Result<(), &'static str> {
     let pinned = contract()?;
     if crypto::kyc_index(b"").is_none()
@@ -318,7 +337,7 @@ pub(crate) async fn run(pool: PgPool) -> Result<(), &'static str> {
     // The deployed job never listens on a port and exits on an empty queue.
     if env::args().nth(2).as_deref() != Some("--listen") {
         tracing::info!("Processing pending Testnet credit identities");
-        return drain(&pool, &pinned).await;
+        return drain_all(&pool, &pinned).await;
     }
     if env::var_os("CLOUD_RUN_JOB").is_some() || env::var_os("K_SERVICE").is_some() {
         return Err("--listen is only for local development");
@@ -333,7 +352,7 @@ pub(crate) async fn run(pool: PgPool) -> Result<(), &'static str> {
         .await
         .map_err(|_| "Cannot listen for registrations")?;
     loop {
-        drain(&pool, &pinned).await?;
+        drain_all(&pool, &pinned).await?;
         listener
             .try_recv()
             .await

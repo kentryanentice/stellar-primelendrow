@@ -58,6 +58,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::api::lending::ledger::{EventDraft, commit_event};
+use crate::api::lending::registry;
 use crate::api::lending::shared::{db_err, ledger_err};
 use crate::api::users::shared::{E, require_admin};
 
@@ -257,6 +258,7 @@ pub async fn reopen(
     // `loan_recoveries`, not in months. Rewriting the schedule would also erase
     // a true fact about this loan — those installments *were* defaulted.
     let owed = arrears(&mut tx, p.loan_id).await?;
+    registry::record(&mut tx, p.loan_id, registry::Action::Reopen { unsettled: owed }).await?;
 
     // No postings: reopening moves no money. Everything that moves is posted by
     // `settle`, against a payment the provider actually confirmed.
@@ -524,6 +526,7 @@ pub async fn mark_paid(
     .execute(&mut *tx)
     .await
     .map_err(|e| db_err(e, "reconcile loan"))?;
+    registry::record(&mut tx, p.loan_id, registry::Action::Reconcile { closed_at: now }).await?;
 
     // Any deposit still frozen against this loan comes home. `lent` is in the
     // list because a reopened loan may still have savers' lots funding it —

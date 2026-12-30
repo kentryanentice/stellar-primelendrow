@@ -6,6 +6,7 @@ test -f src/migrations/055_row_level_security.sql
 test -f src/migrations/058_credit_identity.sql
 test -f src/migrations/059_wallet_identity_links.sql
 test -f src/migrations/062_loan_identity.sql
+test -f src/migrations/063_loan_registry_jobs.sql
 test -f ../lr_frontend/src/functions/KYC/KYCFunctions.tsx
 for executable in initdb pg_ctl createdb psql; do
   command -v "$executable" >/dev/null || { echo "Missing PostgreSQL tool $executable" >&2; exit 1; }
@@ -25,6 +26,7 @@ export PGHOST="$scratch" PGPORT=54819 PGUSER=plr_test PGDATABASE=plr_integration
 export SQLX_OFFLINE=true PAYPAL_ENV=sandbox
 unset CREDIT_IDENTITY_CONTRACT_ID CREDIT_IDENTITY_SIGNER_SECRET KYC_TESTNET_ENROLLMENT
 unset CREDIT_IDENTITY_JOB K_SERVICE CLOUD_RUN_JOB
+unset LOAN_REGISTRY_CONTRACT_ID LOAN_REGISTRY_SIGNER_SECRET
 export DATABASE_URL="postgresql://$PGUSER@localhost:$PGPORT/$PGDATABASE?host=$PGHOST"
 export PLR_TEST_DATABASE_URL="$DATABASE_URL"
 # The lending regression writes the synthetic member the browser checks replay.
@@ -42,6 +44,8 @@ for migration in src/migrations/[0-9][0-9][0-9]_*.sql; do
   psql -X -v ON_ERROR_STOP=1 -q -f "$migration"
 done
 psql -X -v ON_ERROR_STOP=1 -q -c 'CREATE EXTENSION pg_stat_statements'
+# Copying old loans counts every loan there is, so that check gets an empty copy.
+createdb -T "$PGDATABASE" plr_import
 # W5-04: apply 059 twice to a copy holding legacy, active, disconnected and
 # registering links and an unresolved XLM position. No existing row may
 # change, and nothing may be published or linked to an unconfirmed member.
@@ -137,10 +141,31 @@ test "$(PGDATABASE=plr_migration psql -XAt -c "$l11_named")" = "l11byhand 0/1, l
 PGDATABASE=plr_migration psql -X -v ON_ERROR_STOP=1 -q -f src/migrations/062_loan_identity.sql
 test "$(PGDATABASE=plr_migration psql -XAt -c "$l11_named")" = "l11byhand 0/1, l11confirmed 3/3, l11waiting 0/1, w504borrower 0/1"
 echo "loan-check | 1.1 | 062 applied twice to existing loans | ${l11_before%% *} rows unchanged | loans naming their identity: $l11_after"
+# 063 adds the queue for the loan registry and touches nothing that exists. It
+# starts empty: loans older than the contract are never queued by a migration.
+r63_snapshot="SELECT count(*)||' rows '||md5(string_agg(x,'|' ORDER BY x)) FROM (
+  SELECT 'l:'||l::text x FROM public.loans l
+  UNION ALL SELECT 'c:'||c::text FROM public.xlm_collateral c
+  UNION ALL SELECT 'k:'||k::text FROM public.kyc_submissions k
+  UNION ALL SELECT 'j:'||j::text FROM public.identity_registry_jobs j) t"
+r63_before=$(PGDATABASE=plr_migration psql -XAt -c "$r63_snapshot")
+# The old loans can already be listed before it, by the command as it is really
+# run, and from a folder with no .env to pick up.
+cargo build --locked --bin lr_engine
+engine="$PWD/target/debug/lr_engine"
+r63_listed=$(cd "$scratch" && DATABASE_URL="postgresql://$PGUSER@localhost:$PGPORT/plr_migration?host=$PGHOST" "$engine" loan-import)
+grep -qx 'To copy: 0' <<<"$r63_listed"
+grep -qx "Can't be copied: 3" <<<"$r63_listed"
+for _ in 1 2; do
+  PGDATABASE=plr_migration psql -X -v ON_ERROR_STOP=1 -q -f src/migrations/063_loan_registry_jobs.sql
+  test "$(PGDATABASE=plr_migration psql -XAt -c "$r63_snapshot")" = "$r63_before"
+  test "$(PGDATABASE=plr_migration psql -XAt -c 'SELECT count(*) FROM public.loan_registry_jobs')" = 0
+done
+echo "loan-check | registry | 063 applied twice to existing loans | ${r63_before%% *} rows unchanged | nothing queued"
 if [[ -n "${KYC_MODEL_DIR:-}" || -d target/kyc-models ]]; then
   createdb -T "$PGDATABASE" plr_testnet
 fi
-node --test scripts/identity_registry.test.mjs
+node --test scripts/identity_registry.test.mjs scripts/loan_registry.test.mjs
 cargo test --locked --bin lr_engine regression -- --include-ignored --test-threads=1 --show-output
 # The wallet report, on the members those checks leave behind: everyone's
 # counts, then the member whose open loan is backed by a wallet they removed,
@@ -158,9 +183,24 @@ node scripts/check_wallet_report.mjs "$scratch/links.json" "$scratch/removed.jso
 # checks above run without one. This is kyc::regression::test_registry(), and a
 # vault that only has to look like one. Each check plays Stellar itself, so each
 # has its own process.
-for check in a_loan_keeps_its_borrowers_credit_identity a_loan_needs_the_identity_contracts_yes; do
+for check in a_loan_keeps_its_borrowers_credit_identity a_loan_needs_the_identity_contracts_yes \
+  a_default_blocks_new_loans_until_it_is_settled two_applications_at_once_make_one_loan; do
   STELLAR_NETWORK=testnet CREDIT_IDENTITY_CONTRACT_ID=CALROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROBL2 \
     COLLATERAL_CONTRACT_ID=CAMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRS73A \
+    cargo test --locked --bin lr_engine "$check" -- --ignored --show-output
+done
+# The same with a loan registry as well. Everything above runs without one, as
+# the engine does until LOAN_REGISTRY_CONTRACT_ID is set.
+for check in a_new_loan_waits_for_the_loan_registry a_refused_or_cancelled_loan_gives_everything_back \
+  the_loan_registry_hears_every_step_of_a_loan old_loans_are_copied_as_they_stand_and_compared; do
+  database="$DATABASE_URL"
+  if [[ "$check" == old_loans_* ]]; then
+    database="postgresql://$PGUSER@localhost:$PGPORT/plr_import?host=$PGHOST"
+  fi
+  STELLAR_NETWORK=testnet CREDIT_IDENTITY_CONTRACT_ID=CALROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROBL2 \
+    COLLATERAL_CONTRACT_ID=CAMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRS73A \
+    LOAN_REGISTRY_CONTRACT_ID=CA6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DYPB4HQ6DZXB7 \
+    DATABASE_URL="$database" PLR_TEST_DATABASE_URL="$database" \
     cargo test --locked --bin lr_engine "$check" -- --ignored --show-output
 done
 # Model-backed API checks need their own process since KYC initializes once.

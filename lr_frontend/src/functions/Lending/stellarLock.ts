@@ -210,12 +210,20 @@ export async function lockAndConfirmCollateral(opts: {
     csrfToken: string | null
     verifiedHash?: string | null
     submittedHash?: string | null
+    /** The loan is on the loan registry, so its id is public before the lock. */
+    reserved?: boolean
 }): Promise<{ message: string } | { error: string; failedOnChain?: boolean }> {
     // A resume button must still confirm its original hash if another tab
     // clears storage between rendering the button and pressing it.
     const saved = opts.verifiedHash ?? opts.submittedHash ?? savedLock(opts.loanId, opts.contractId)
     const lock = saved ? { txHash: saved } : await lockCollateralOnChain(opts)
-    if ('error' in lock) return lock
+    if ('error' in lock) {
+        // Anyone can lock coins under a public loan id. The vault takes only
+        // the first lock, so this loan can't go on and a new one can.
+        return opts.reserved && lock.error === CONTRACT_REFUSALS[4]
+            ? { error: `${lock.error}. If you didn't lock it, cancel this application and apply again` }
+            : lock
+    }
     const clearSubmission = () => {
         if (savedLock(opts.loanId, opts.contractId) === lock.txHash) {
             localStorage.removeItem(pendingKey(opts.loanId, opts.contractId))

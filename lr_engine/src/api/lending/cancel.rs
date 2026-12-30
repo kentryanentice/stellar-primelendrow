@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 use super::ledger::{EventDraft, commit_event};
 use super::lots;
+use super::registry;
 use super::shared::{db_err, ledger_err};
 use crate::api::users::shared::{E, require_verified_user};
 
@@ -152,6 +153,7 @@ pub async fn cancel(
     .execute(&mut *tx)
     .await
     .map_err(|e| db_err(e, "cancel loan"))?;
+    registry::record(&mut tx, p.loan_id, registry::Action::Cancel).await?;
 
     // No postings. A pending loan never posted anything to undo — `disburse`
     // is what raises `loans_receivable`, and it never ran. The event is the

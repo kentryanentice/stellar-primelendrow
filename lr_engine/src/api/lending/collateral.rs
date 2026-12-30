@@ -18,6 +18,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::ledger::{EventDraft, commit_event};
+use super::registry as loan_registry;
 use super::shared::{db_err, ledger_err, try_disburse};
 use crate::api::kyc::registry::{self, Refusal};
 use crate::api::users::shared::{E, require_verified_user};
@@ -277,6 +278,7 @@ pub async fn confirm(
             ));
         }
     };
+    let reserved = funded || loan_registry::reserved(&mut tx, p.loan_id).await?;
     tx.commit().await.map_err(|e| db_err(e, "commit funding"))?;
     tracing::info!(%user_id, loan_id = %p.loan_id, locked_stroops, funded, "collateral confirmed");
 
@@ -286,6 +288,8 @@ pub async fn confirm(
         locked_stroops,
         message: if funded {
             "Collateral verified on-chain — your loan has been disbursed"
+        } else if !reserved {
+            "Collateral verified on-chain — your loan can be paid out once it's reserved on Stellar"
         } else {
             "Collateral verified on-chain — your loan disburses once your guarantors have accepted"
         },

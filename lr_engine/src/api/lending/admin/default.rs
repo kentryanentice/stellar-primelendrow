@@ -30,6 +30,7 @@ use uuid::Uuid;
 
 use crate::api::lending::ledger::{EventDraft, commit_event};
 use crate::api::lending::recovery;
+use crate::api::lending::registry;
 use crate::api::lending::score;
 use crate::api::lending::shared::{db_err, ledger_err};
 use crate::api::users::shared::{E, require_admin};
@@ -110,6 +111,7 @@ pub async fn declare(
     .execute(&mut *tx)
     .await
     .map_err(|e| db_err(e, "mark loan defaulted"))?;
+    registry::record(&mut tx, p.loan_id, registry::Action::MarkDefaulted { defaulted_at: now }).await?;
 
     // Everything still owed goes with it. A 'paid' row stays paid — the
     // borrower did pay it, and a default doesn't rewrite that.

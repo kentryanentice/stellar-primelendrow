@@ -1,7 +1,8 @@
 //! Stellar's side of a loan, played on this machine for the checks that
 //! scripts/check_integration.sh runs. It answers what the engine asks the
-//! network about a credit identity and about a collateral lock, over the same
-//! HTTP the engine really uses. Nothing here reaches a real network.
+//! network about a credit identity, a collateral lock and a loan on the
+//! registry, over the same HTTP the engine really uses. Nothing here reaches a
+//! real network.
 use super::proof::{Position, number, symbol};
 use axum::{
     Json, Router,
@@ -35,6 +36,9 @@ struct Chain {
     /// Database transactions seen open while the contract was being asked.
     held: i64,
     locks: HashMap<String, Lock>,
+    /// The loan registry's records, by loan ID, and its own settings.
+    loans: HashMap<Vec<u8>, ScVal>,
+    settings: Option<ScVal>,
 }
 
 struct Lock {
@@ -89,6 +93,27 @@ impl Network {
 
     pub(crate) fn held(&self) -> i64 {
         self.chain.lock().unwrap().held
+    }
+
+    /// What the loan registry has under this ID.
+    pub(crate) fn keeps(&self, loan: Uuid, record: Option<ScVal>) {
+        let mut chain = self.chain.lock().unwrap();
+        match record {
+            Some(record) => chain.loans.insert(loan.as_bytes().to_vec(), record),
+            None => chain.loans.remove(loan.as_bytes().as_slice()),
+        };
+    }
+
+    /// The loan registry's settings: whom it asks about members, whether it
+    /// takes new loans, and how many were copied in.
+    pub(crate) fn settings(&self, identities: &str, open: bool, imported: u32) {
+        let identities = ScVal::Address(identities.parse().unwrap());
+        self.chain.lock().unwrap().settings = Some(map(vec![
+            ("admin", identities.clone()),
+            ("identity_registry", identities),
+            ("imported", ScVal::U32(imported)),
+            ("open", ScVal::Bool(open)),
+        ]));
     }
 
     /// The borrower's signed lock, as `hash`, in `vault`.
@@ -172,8 +197,8 @@ impl Network {
         self.chain.lock().unwrap().locks.insert(hash.to_owned(), lock);
     }
 
-    /// The contract's `status`, for whoever the engine's own envelope names.
-    async fn status(&self, envelope: &str) -> Option<Value> {
+    /// What the contract named in the engine's own envelope answers.
+    async fn read(&self, envelope: &str) -> Option<Value> {
         let limits = || Limits { depth: 100, len: 64 * 1024 };
         let TransactionEnvelope::Tx(sent) =
             TransactionEnvelope::from_xdr_base64(envelope, limits()).unwrap()
@@ -186,12 +211,12 @@ impl Network {
         let HostFunction::InvokeContract(call) = &call.host_function else {
             panic!("expected a contract call");
         };
-        let registry = std::env::var("CREDIT_IDENTITY_CONTRACT_ID").unwrap();
-        assert_eq!(call.contract_address.to_string(), registry);
-        assert_eq!(call.function_name.0.as_slice(), b"status");
-        let [ScVal::Bytes(member)] = call.args.as_slice() else {
-            panic!("expected one member");
+        let function = call.function_name.0.to_utf8_string().unwrap();
+        let registry = match function.as_str() {
+            "status" => "CREDIT_IDENTITY_CONTRACT_ID",
+            _ => "LOAN_REGISTRY_CONTRACT_ID",
         };
+        assert_eq!(call.contract_address.to_string(), std::env::var(registry).unwrap());
         let open: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM pg_stat_activity
               WHERE datname = current_database() AND state LIKE 'idle in transaction%'",
@@ -200,16 +225,31 @@ impl Network {
         .await
         .unwrap();
         let mut chain = self.chain.lock().unwrap();
-        chain.asked += 1;
         chain.held += open;
-        let status = chain.said.get(member.as_slice()).copied().unwrap_or(Some("Unknown"))?;
-        let answer = ScVal::Vec(Some(vec![symbol(status)].try_into().unwrap()));
+        let answer = match (function.as_str(), call.args.as_slice()) {
+            ("status", [ScVal::Bytes(member)]) => {
+                chain.asked += 1;
+                let said = chain.said.get(member.as_slice()).copied().unwrap_or(Some("Unknown"));
+                variant(said?, vec![])
+            }
+            ("get_loan", [ScVal::Bytes(loan)]) => {
+                chain.loans.get(loan.as_slice()).cloned().unwrap_or(ScVal::Void)
+            }
+            ("get_config", []) => chain.settings.clone()?,
+            (other, _) => panic!("no check here asks a contract for {other}"),
+        };
         Some(json!({"latestLedger": chain.ledger,
             "results": [{"auth": [], "xdr": answer.to_xdr_base64(limits()).unwrap()}]}))
     }
 }
 
-fn map(values: Vec<(&str, ScVal)>) -> ScVal {
+/// A contract's enum: its name, then what it holds.
+pub(crate) fn variant(name: &str, mut values: Vec<ScVal>) -> ScVal {
+    values.insert(0, symbol(name));
+    ScVal::Vec(Some(values.try_into().unwrap()))
+}
+
+pub(crate) fn map(values: Vec<(&str, ScVal)>) -> ScVal {
     let fields: Vec<_> =
         values.into_iter().map(|(key, val)| ScMapEntry { key: symbol(key), val }).collect();
     ScVal::Map(Some(fields.try_into().unwrap()))
@@ -221,7 +261,7 @@ async fn rpc(
 ) -> Result<Json<Value>, StatusCode> {
     let result = match ask["method"].as_str().unwrap() {
         "simulateTransaction" => network
-            .status(ask["params"]["transaction"].as_str().unwrap())
+            .read(ask["params"]["transaction"].as_str().unwrap())
             .await
             .ok_or(StatusCode::SERVICE_UNAVAILABLE)?,
         "getNetwork" => json!({"passphrase": super::network_passphrase().unwrap()}),

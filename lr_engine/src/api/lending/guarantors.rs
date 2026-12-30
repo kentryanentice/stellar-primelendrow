@@ -12,7 +12,8 @@ use uuid::Uuid;
 
 use super::ledger::{EventDraft, commit_event};
 use super::lots;
-use super::shared::{db_err, ledger_err, try_disburse};
+use super::registry as loan_registry;
+use super::shared::{close_unfunded, db_err, ledger_err, try_disburse};
 use crate::api::kyc::registry::{self, Refusal};
 use crate::api::users::shared::{E, require_verified_user};
 
@@ -218,65 +219,8 @@ pub async fn respond(
 
         let mut loan_status_out = "pending".to_string();
         if withdrawing || remaining < guarantor_gap {
-            // Everything frozen for a loan that will never fund goes home:
-            // the co-guarantors' pledges, and — since the 50% rule — the
-            // borrower's own deposit leg, which froze at apply time. Leaving
-            // 'collateral' out here would strand the borrower's own money
-            // behind a dead application.
-            lots::release_loan_lots(&mut tx, loan_id, &["pledged", "collateral"]).await?;
-
-            // Their coin leg, if they had already locked it. A position still
-            // 'pending' never moved anything, so there is nothing to unwind;
-            // one that is 'locked' holds real XLM and has to be released the
-            // same way a closed loan releases it — the contract refuses to
-            // release a position with no outcome recorded against it, so the
-            // outcome goes on chain first. Queue order is by id, which keeps
-            // the pair the right way round.
-            let locked_position: Option<Uuid> = sqlx::query_scalar(
-                "SELECT id FROM public.xlm_collateral
-                  WHERE loan_id = $1 AND status = 'locked'",
-            )
-            .bind(loan_id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|e| db_err(e, "collateral position"))?;
-            if let Some(cid) = locked_position {
-                sqlx::query(
-                    "INSERT INTO public.collateral_actions (collateral_id, action)
-                     VALUES ($1, 'mark_repaid'), ($1, 'release')",
-                )
-                .bind(cid)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| db_err(e, "queue release"))?;
-            }
-            sqlx::query("UPDATE public.loans SET status = 'declined', updated_at = $1 WHERE id = $2")
-                .bind(now)
-                .bind(loan_id)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| db_err(e, "decline loan"))?;
-            sqlx::query(
-                "UPDATE public.loan_guarantors SET status = 'released', updated_at = $1
-                  WHERE loan_id = $2 AND status = 'accepted'",
-            )
-            .bind(now)
-            .bind(loan_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| db_err(e, "release co-guarantors"))?;
-            // Co-guarantors who haven't answered yet have nothing left to
-            // answer — closed the same way the borrower's own cancel closes
-            // them, or their Accept button would outlive the application.
-            sqlx::query(
-                "UPDATE public.loan_guarantors SET status = 'cancelled', updated_at = $1
-                  WHERE loan_id = $2 AND status = 'invited'",
-            )
-            .bind(now)
-            .bind(loan_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| db_err(e, "close open invitations"))?;
+            close_unfunded(&mut tx, loan_id, now).await?;
+            loan_registry::record(&mut tx, loan_id, loan_registry::Action::Decline).await?;
             loan_status_out = "declined".to_string();
         }
 
@@ -364,6 +308,8 @@ pub async fn respond(
         try_disburse(&mut tx, check, loan_id, borrower_id, principal, rate_bps, term_months).await?;
     let (loan_status_out, message) = if funded {
         ("active".to_string(), "Pledge locked — the loan is now fully backed and has been disbursed")
+    } else if accepted >= guarantor_gap && !loan_registry::reserved(&mut tx, loan_id).await? {
+        ("pending".to_string(), "Pledge locked — the loan can be paid out once it's reserved on Stellar")
     } else if accepted >= guarantor_gap {
         // Pledges are all in; the borrower's own coins are the missing leg.
         ("pending".to_string(), "Pledge locked — waiting on the borrower to lock their XLM")

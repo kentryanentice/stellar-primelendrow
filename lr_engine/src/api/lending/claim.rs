@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::registry;
 use super::shared::db_err;
 use crate::api::users::shared::{E, require_verified_user};
 use crate::infra::stellar::{self, note, proof};
@@ -104,6 +105,7 @@ pub async fn prepare(
     if !open_for(&position.contract_id) {
         return Err((StatusCode::CONFLICT, "An administrator returns the XLM on this loan"));
     }
+    registry::coins_may_leave(&pool, p.loan_id).await?;
     let signature = note::sign(&position.contract_id, p.loan_id)
         .map_err(|m| (StatusCode::SERVICE_UNAVAILABLE, m))?;
     tracing::info!(%user_id, loan_id = %p.loan_id, "repayment note signed");

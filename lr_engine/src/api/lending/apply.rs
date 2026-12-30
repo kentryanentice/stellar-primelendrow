@@ -26,7 +26,10 @@ use super::ledger::{EventDraft, commit_event};
 use super::lots;
 use super::policy;
 use super::pricing;
-use super::shared::{db_err, disburse, has_unsettled_default, ledger_err, validate_centavos, validate_product};
+use super::registry::{self as loan_registry, Reservation};
+use super::shared::{
+    db_err, disburse, has_unsettled_default, ledger_err, require_cash, validate_centavos, validate_product,
+};
 use crate::api::kyc::registry::{self, Refusal};
 use crate::api::users::shared::{E, require_verified_user};
 use crate::api::wallets::identity;
@@ -116,6 +119,10 @@ pub struct ApplyResponse {
     pub cover_deposit: Option<i64>,
     pub cover_xlm: Option<i64>,
     pub guarantor_gap: Option<i64>,
+    /// The loan has to be reserved on the loan registry before anything is
+    /// locked or paid. Left out where there is no registry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reservation: Option<Reservation>,
     pub message: &'static str,
 }
 
@@ -512,10 +519,13 @@ pub async fn apply(
     .await
     .map_err(|e| ledger_err(e, "loan_applied"))?;
 
-    let response = match product {
+    let has_registry = loan_registry::active()?.is_some();
+    let mut response = match product {
         "deposit_backed" => {
             // Freeze >= amount/LTV of the borrower's own deposit as collateral,
-            // then fund immediately — the pool risks (almost) nothing.
+            // then fund immediately — the pool risks (almost) nothing. With a
+            // loan registry the payout waits for it (`progress`), and an
+            // amount the pool can't lend is still refused right here.
             let required = domain::required_deposit_collateral(amount, params.deposit_ltv_pct);
             lots::freeze_user_lots(&mut tx, user_id, required, "collateral", loan_id)
                 .await
@@ -523,10 +533,14 @@ pub async fn apply(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "Not enough withdrawable deposit — you can borrow up to 90% of what you've deposited",
                 ))?;
-            disburse(&mut tx, &check, loan_id, user_id, amount, rate, p.term_months).await?;
+            if has_registry {
+                require_cash(&mut tx, amount).await?;
+            } else {
+                disburse(&mut tx, &check, loan_id, user_id, amount, rate, p.term_months).await?;
+            }
             ApplyResponse {
                 loan_id,
-                status: "active",
+                status: if has_registry { "pending" } else { "active" },
                 rate_bps: rate,
                 principal: amount,
                 required_stroops: None,
@@ -542,6 +556,7 @@ pub async fn apply(
                 cover_deposit: None,
                 cover_xlm: None,
                 guarantor_gap: None,
+                reservation: None,
                 message: "Loan approved and disbursed — your backing deposit is locked until it's repaid",
             }
         }
@@ -571,6 +586,7 @@ pub async fn apply(
                 cover_deposit: None,
                 cover_xlm: None,
                 guarantor_gap: None,
+                reservation: None,
                 message: "Lock the required XLM from your wallet, then confirm — the loan disburses once the chain shows it",
             }
         }
@@ -697,6 +713,7 @@ pub async fn apply(
                 cover_deposit: Some(cover.deposit),
                 cover_xlm: Some(cover.xlm),
                 guarantor_gap: Some(cover.guarantor_gap),
+                reservation: None,
                 message: if xlm_leg.is_some() {
                     "Invitations sent — lock your XLM, and the loan disburses once that and your guarantors' pledges are both in"
                 } else {
@@ -707,8 +724,24 @@ pub async fn apply(
         _ => unreachable!("validate_product whitelists"),
     };
 
+    // The registry is told exactly what was just saved, in the same transaction:
+    // there is no loan it doesn't hear about, and none it hears about twice.
+    let reserving = loan_registry::reserve(&mut tx, loan_id).await?;
+    if reserving {
+        response.reservation = Some(Reservation::WAITING);
+        response.message = match (product, response.required_stroops) {
+            ("deposit_backed", _) => "Application received — we're reserving your loan on Stellar, and it's paid out right after",
+            ("guarantor", None) => "Invitations sent — your loan is being reserved on Stellar, and is paid out once your guarantors accept",
+            ("guarantor", Some(_)) => "Invitations sent — we're reserving your loan on Stellar, and then you can lock your XLM",
+            _ => "Application received — we're reserving your loan on Stellar, and then you can lock your XLM",
+        };
+    }
+
     tx.commit().await.map_err(|e| db_err(e, "commit apply"))?;
     tracing::info!(%user_id, %loan_id, product, amount, "loan application recorded");
+    if reserving {
+        loan_registry::wake(&pool).await;
+    }
     Ok(Json(response))
 }
 

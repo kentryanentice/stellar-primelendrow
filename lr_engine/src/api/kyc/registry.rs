@@ -5,11 +5,10 @@ mod dispatch;
 mod worker;
 #[cfg(test)]
 pub(super) use dispatch::resume;
-pub(crate) use dispatch::spawn_recovery;
-pub(super) use dispatch::{handoff, launch};
-pub(crate) use worker::run;
+pub(crate) use dispatch::{handoff, launch, spawn_recovery};
+pub(crate) use worker::{Work, call_signer, envelope_hash, run};
 #[cfg(test)]
-pub(super) use worker::{Job, Work, confirm, simulated_step, unresolved_step};
+pub(super) use worker::{Job, confirm, simulated_step, unresolved_step};
 
 use super::{
     evidence::Mode,
@@ -279,6 +278,20 @@ fn session_hash(attempt: Uuid) -> String {
 
 fn receipt_mac(receipt: &str) -> Option<String> {
     crypto::kyc_index(format!("PrimeLendRow/verification-receipt/v1\0{receipt}").as_bytes())
+}
+
+/// Whether this process seals with the secret the last confirmed identity was
+/// sealed with. Something sealed with another one is never signed. True when
+/// there is nothing to compare with.
+pub(crate) async fn same_secret(pool: &PgPool) -> Result<bool, &'static str> {
+    let last: Option<(String, String)> = sqlx::query_as(
+        "SELECT receipt, receipt_mac FROM public.identity_registry_jobs
+          WHERE state='confirmed' ORDER BY ledger DESC LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| "Cannot check KYC_HASH_SECRET")?;
+    Ok(last.is_none_or(|(receipt, mac)| receipt_mac(&receipt) == Some(mac)))
 }
 
 #[derive(sqlx::FromRow)]

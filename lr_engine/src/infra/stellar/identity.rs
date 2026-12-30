@@ -1,20 +1,10 @@
 //! Ask the credit identity contract where a member's verification stands.
 //!
-//! The network runs the contract's own `status` in a simulation: nothing is
-//! signed, sent or paid for, and the contract judges the expiry by the ledger's
+//! It is only read (`read`), and the contract judges the expiry by the ledger's
 //! clock, not by this server's.
-use super::rpc;
-use serde::Deserialize;
-use serde_json::json;
-use std::time::Duration;
-use stellar_xdr::{
-    HostFunction, InvokeContractArgs, InvokeHostFunctionOp, Limits, Memo, MuxedAccount, Operation,
-    OperationBody, Preconditions, ReadXdr, ScSymbol, ScVal, SequenceNumber, Transaction,
-    TransactionEnvelope, TransactionExt, TransactionV1Envelope, Uint256, VecM, WriteXdr,
-};
+use super::read;
+use stellar_xdr::ScVal;
 
-/// Long enough for a slow node, short enough that a borrower isn't left waiting.
-const PATIENCE: Duration = Duration::from_secs(8);
 const INVALID: &str = "Credit identity contract gave no usable answer";
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -31,74 +21,16 @@ pub struct Answer {
     pub ledger: u32,
 }
 
-/// A record the network archived is still answered for, and correctly: nothing
-/// can change it while it is archived. Restoring it only matters to a
-/// transaction that is really sent, so that part of the reply isn't read.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Simulation {
-    latest_ledger: u32,
-    error: Option<String>,
-    results: Option<Vec<Returned>>,
-}
-
-#[derive(Deserialize)]
-struct Returned {
-    xdr: String,
-}
-
-fn limits() -> Limits {
-    Limits { depth: 100, len: 64 * 1024 }
-}
-
-/// `status(member)` as an unsigned transaction. A simulation needs a source
-/// account but never looks at it, so it is the all-zero one nobody holds.
 fn question(contract: &str, member: &[u8]) -> Result<String> {
-    let member = <[u8; 32]>::try_from(member).map_err(|_| INVALID)?;
-    let call = InvokeContractArgs {
-        contract_address: contract.parse().map_err(|_| INVALID)?,
-        function_name: ScSymbol("status".try_into().map_err(|_| INVALID)?),
-        args: vec![ScVal::Bytes(member.to_vec().try_into().map_err(|_| INVALID)?)]
-            .try_into()
-            .map_err(|_| INVALID)?,
-    };
-    let operation = Operation {
-        source_account: None,
-        body: OperationBody::InvokeHostFunction(InvokeHostFunctionOp {
-            host_function: HostFunction::InvokeContract(call),
-            auth: VecM::default(),
-        }),
-    };
-    TransactionEnvelope::Tx(TransactionV1Envelope {
-        tx: Transaction {
-            source_account: MuxedAccount::Ed25519(Uint256([0; 32])),
-            fee: 100,
-            seq_num: SequenceNumber(1),
-            cond: Preconditions::None,
-            memo: Memo::None,
-            operations: vec![operation].try_into().map_err(|_| INVALID)?,
-            ext: TransactionExt::V0,
-        },
-        signatures: VecM::default(),
-    })
-    .to_xdr_base64(limits())
-    .map_err(|_| INVALID)
+    let member = <&[u8; 32]>::try_from(member).map_err(|_| INVALID)?;
+    read::question(contract, "status", &[member])
 }
 
 /// The contract returns its `Status` as a list holding the variant's name.
 /// Anything else is not an answer, and never counts as verified.
-fn answer(reply: Simulation) -> Result<Answer> {
-    if let Some(error) = reply.error {
-        tracing::error!("credit identity contract: {error}");
-        return Err(INVALID);
-    }
-    let results = reply.results.unwrap_or_default();
-    let [returned] = results.as_slice() else {
-        return Err(INVALID);
-    };
-    let ScVal::Vec(Some(variant)) =
-        ScVal::from_xdr_base64(&returned.xdr, limits()).map_err(|_| INVALID)?
-    else {
+fn answer(reply: read::Simulation) -> Result<Answer> {
+    let (value, ledger) = read::returned(reply)?;
+    let ScVal::Vec(Some(variant)) = value else {
         return Err(INVALID);
     };
     let [ScVal::Symbol(name)] = variant.as_slice() else {
@@ -110,22 +42,23 @@ fn answer(reply: Simulation) -> Result<Answer> {
         b"Unknown" => Status::Unknown,
         _ => return Err(INVALID),
     };
-    Ok(Answer { status, ledger: reply.latest_ledger })
+    Ok(Answer { status, ledger })
 }
 
 /// What `contract` says about `member` right now. Network I/O: never call this
 /// with a database transaction open.
 pub async fn status(contract: &str, member: &[u8]) -> Result<Answer> {
-    let params = json!({ "transaction": question(contract, member)? });
-    let reply = tokio::time::timeout(PATIENCE, rpc("simulateTransaction", Some(params)))
-        .await
-        .map_err(|_| "Credit identity contract took too long to answer")??;
-    answer(reply)
+    answer(read::simulate(question(contract, member)?).await?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use read::limits;
+    use serde_json::json;
+    use stellar_xdr::{
+        HostFunction, Operation, OperationBody, ReadXdr, ScSymbol, TransactionEnvelope, WriteXdr,
+    };
 
     const REGISTRY: &str = "CALROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROFYXC4LROBL2";
 

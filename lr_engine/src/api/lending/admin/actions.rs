@@ -39,6 +39,7 @@ use crate::api::lending::claim;
 use crate::api::lending::domain;
 use crate::api::lending::pricing;
 use crate::api::lending::recovery;
+use crate::api::lending::registry;
 use crate::api::lending::shared::db_err;
 use crate::api::users::shared::{E, require_admin};
 use crate::infra::stellar;
@@ -171,6 +172,9 @@ pub async fn prepare(
     validate_queue(&pool, collateral_id, p.action_id, &action).await?;
     if status != "queued" {
         return Err((StatusCode::CONFLICT, "That movement has already been executed"));
+    }
+    if matches!(action.as_str(), "release" | "seize") {
+        registry::coins_may_leave(&pool, loan_id).await?;
     }
 
     if action != "seize" {

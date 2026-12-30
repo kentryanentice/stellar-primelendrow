@@ -2,14 +2,15 @@
 import * as sdk from '@stellar/stellar-sdk'
 import { pathToFileURL } from 'node:url'
 import { readFileSync } from 'node:fs'
-const network = sdk.Networks.TESTNET
-const xdr = v => v.toXDR('base64')
-const hash = tx => tx.hash().toString('hex')
-const bytes = hex => {
+// The helpers exported here are shared with loan_registry.mjs.
+export const network = sdk.Networks.TESTNET
+export const xdr = v => v.toXDR('base64')
+export const hash = tx => tx.hash().toString('hex')
+export const bytes = hex => {
     if (!/^[a-f0-9]{64}$/.test(hex)) throw Error('invalid digest')
     return sdk.xdr.ScVal.scvBytes(Buffer.from(hex, 'hex'))
 }
-const u64 = n => sdk.nativeToScVal(BigInt(n), { type: 'u64' })
+export const u64 = n => sdk.nativeToScVal(BigInt(n), { type: 'u64' })
 
 export function invocation(v) {
     const result = sdk.xdr.ScVal.scvMap(['expires_at', 'session_hash', 'valid_until', 'verified_at'].map(field =>
@@ -24,7 +25,7 @@ export function invocation(v) {
         : contract.call('renew_identity', member, sdk.xdr.ScVal.scvU32(v.expected_revision), result)
 }
 
-async function read(rpc, account, operation, minLedger = 0) {
+export async function read(rpc, account, operation, minLedger = 0) {
     const tx = new sdk.TransactionBuilder(new sdk.Account(account.accountId(), account.sequenceNumber()),
         { networkPassphrase: network, fee: sdk.BASE_FEE }).addOperation(operation).setTimeout(60).build()
     const response = await rpc.simulateTransaction(tx)
@@ -33,7 +34,7 @@ async function read(rpc, account, operation, minLedger = 0) {
     return sdk.scValToNative(response.result.retval)
 }
 
-function checkTransaction(tx, op, v, key) {
+export function checkTransaction(tx, op, v, key, maxFee = 10000000n) {
     const [actual] = tx.operations
     const fn = op.body().invokeHostFunctionOp().hostFunction()
     const root = actual.auth?.[0]?.rootInvocation()
@@ -41,7 +42,7 @@ function checkTransaction(tx, op, v, key) {
         || actual.type !== 'invokeHostFunction' || xdr(actual.func) !== xdr(fn)
         || actual.auth?.length !== 1 || actual.auth[0].credentials().switch().name !== 'sorobanCredentialsSourceAccount'
         || root.subInvocations().length || xdr(root.function().contractFn()) !== xdr(fn.invokeContract())
-        || Number(tx.timeBounds?.maxTime) !== v.valid_until || BigInt(tx.fee) > 10000000n) {
+        || Number(tx.timeBounds?.maxTime) !== v.valid_until || BigInt(tx.fee) > maxFee) {
         throw Error('unexpected signed transaction')
     }
 }
