@@ -32,7 +32,7 @@ use crate::{
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Postgres, Transaction};
-use std::{env, time::Duration};
+use std::{collections::HashMap, env, time::Duration};
 use uuid::Uuid;
 
 const UNAVAILABLE: E = (
@@ -242,6 +242,37 @@ async fn enqueue(
     .await
     .map_err(|e| db_err(e, "queue loan registry update"))?;
     Ok(true)
+}
+
+/// Where a loan can be looked up on Stellar.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Recorded {
+    pub contract_id: String,
+    /// What put the loan on the contract: its reservation, or its copy if it is
+    /// older than the contract.
+    pub tx_hash: String,
+}
+
+/// Those of these loans that the contract has. Empty while the registry is off.
+/// The transaction names the borrower's credit identity, so this is for the
+/// borrower and Operations, never for the public loan pages.
+pub(crate) async fn recorded(pool: &PgPool, loans: &[Uuid]) -> Result<HashMap<Uuid, Recorded>, E> {
+    let Some(contract) = active()? else {
+        return Ok(HashMap::new());
+    };
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT loan_id, tx_hash FROM public.loan_registry_jobs
+          WHERE loan_id=ANY($1) AND contract_id=$2 AND step=0 AND state='confirmed'",
+    )
+    .bind(loans)
+    .bind(&contract)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| db_err(e, "recorded loans"))?;
+    Ok(rows
+        .into_iter()
+        .map(|(loan, tx_hash)| (loan, Recorded { contract_id: contract.clone(), tx_hash }))
+        .collect())
 }
 
 /// Whether an update `j` could be sent now. It waits for the earlier updates of

@@ -188,6 +188,7 @@ async fn nothing_is_queued_or_signed_while_the_registry_is_off() {
     assert!(reserved(&mut tx, loan).await.unwrap());
     tx.rollback().await.unwrap();
     assert!(reservations(&q.pool, &[loan]).await.unwrap().is_empty());
+    assert!(recorded(&q.pool, &[loan]).await.unwrap().is_empty());
     assert_eq!(coins_may_leave(&q.pool, loan).await, Ok(()));
     assert_eq!(ready(&q.pool).await, Ok(None));
     assert_eq!(drain(&q.pool).await, Ok(()));

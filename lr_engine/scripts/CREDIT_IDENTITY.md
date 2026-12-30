@@ -62,7 +62,7 @@ CREDIT_IDENTITY_SIGNER_SECRET="$(../lr_contracts/target/stellar-cli/bin/stellar 
   ./target/debug/lr_engine identity-worker --listen
 ```
 
-For local development, leave `CREDIT_IDENTITY_JOB` unset. The listener drains pending work at startup, then waits for PostgreSQL notifications without polling. Use a direct or session-pooled connection for the listener. With transaction pooling, omit `--listen` and run the command once after submission. It exits when the queue is empty.
+For local development, leave `CREDIT_IDENTITY_JOB` unset to use this worker. To use the hosted signer instead, set it to the Cloud Run job's name and don't start a worker here: the local API then starts that job with the account signed in to `gcloud`. Only do that when the local API uses the same database as the job. The listener drains pending work at startup, then waits for PostgreSQL notifications without polling. Use a direct or session-pooled connection for the listener. With transaction pooling, omit `--listen` and run the command once after submission. It exits when the queue is empty.
 
 Keep the vault key and registry signer seed out of the web service and all `VITE_*` settings. The worker verifies that the signing account matches `get_admin`.
 
@@ -184,7 +184,7 @@ Run this against the intended database with libpq connection settings after migr
 | `STELLAR_NETWORK=testnet` | Both | Only Testnet issuance is supported. |
 | `CREDIT_IDENTITY_CONTRACT_ID` | Both | Deployed Testnet C-address from the contract deployment guide. |
 | `KYC_TESTNET_ENROLLMENT` | Both | Opt in only for the dedicated self-hosted Testnet setup. |
-| `CREDIT_IDENTITY_JOB` | Cloud Run API | Full resource name of the private signer job. Leave unset for local PostgreSQL notifications. |
+| `CREDIT_IDENTITY_JOB` | Cloud Run API | Full resource name of the private signer job. Leave unset for local PostgreSQL notifications, or set it locally to start the hosted signer through `gcloud`. |
 | `KYC_VERIFICATION_TTL_SECONDS` | API | Positive verification lifetime. Choose it explicitly. Document expiry can shorten it. |
 | Existing KYC models, encryption key and face threshold | API | See the automated KYC guide. Outside the isolated demo use signed evidence or an authenticated verification service. |
 | `CREDIT_IDENTITY_SIGNER_SECRET` | Worker only | Secret seed for the dedicated service account. Inject it through the worker secret manager. Keep it out of the web environment, browser build and repository. |

@@ -3,7 +3,8 @@
 use super::*;
 use reqwest::Client;
 use sqlx::PgPool;
-use std::time::Duration;
+use std::{process::Stdio, time::Duration};
+use tokio::process::Command;
 
 const TOKEN: &str =
     "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
@@ -75,14 +76,18 @@ struct Operation {
     error: Option<serde_json::Value>,
 }
 
-async fn start(token_uri: &str, run_origin: &str, job: &str) -> Result<(), E> {
-    let client = Client::builder()
+fn client() -> Result<Client, E> {
+    Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(5))
         .build()
-        .map_err(|_| UNAVAILABLE)?;
-    let metadata = client
+        .map_err(|_| UNAVAILABLE)
+}
+
+/// On Cloud Run, the token of the API's own service account.
+async fn metadata_token(token_uri: &str) -> Result<String, E> {
+    let metadata = client()?
         .get(token_uri)
         .header("Metadata-Flavor", "Google")
         .send()
@@ -92,12 +97,33 @@ async fn start(token_uri: &str, run_origin: &str, job: &str) -> Result<(), E> {
         return Err(UNAVAILABLE);
     }
     let token = metadata.json::<Token>().await.map_err(|_| UNAVAILABLE)?;
-    if token.access_token.is_empty() {
+    Ok(token.access_token)
+}
+
+/// Anywhere else, the token of whoever is signed in to gcloud. That is how a
+/// developer's own computer starts the hosted signer.
+async fn gcloud_token(mut gcloud: Command) -> Result<String, E> {
+    let output = gcloud
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(|_| UNAVAILABLE)?;
+    if !output.status.success() {
         return Err(UNAVAILABLE);
     }
-    let response = client
+    let token = String::from_utf8(output.stdout).map_err(|_| UNAVAILABLE)?;
+    Ok(token.trim().to_owned())
+}
+
+async fn start(token: &str, run_origin: &str, job: &str) -> Result<(), E> {
+    if token.is_empty() {
+        return Err(UNAVAILABLE);
+    }
+    let response = client()?
         .post(format!("{run_origin}/v2/{job}:run"))
-        .bearer_auth(token.access_token)
+        .bearer_auth(token)
         .json(&serde_json::json!({}))
         .send()
         .await
@@ -118,12 +144,19 @@ async fn start(token_uri: &str, run_origin: &str, job: &str) -> Result<(), E> {
 
 pub(crate) async fn launch() -> Result<(), E> {
     let Some(job) = configured().map_err(|_| UNAVAILABLE)? else {
-        return Ok(()); // Local execution uses the transactional notification.
+        return Ok(()); // A local signer hears the transactional notification.
     };
-    if !matches!(
-        tokio::time::timeout(Duration::from_secs(7), start(TOKEN, RUN, &job)).await,
-        Ok(Ok(()))
-    ) {
+    let started = async {
+        let token = if env::var_os("K_SERVICE").is_some() {
+            metadata_token(TOKEN).await?
+        } else {
+            let mut gcloud = Command::new("gcloud");
+            gcloud.args(["auth", "print-access-token"]);
+            gcloud_token(gcloud).await?
+        };
+        start(&token, RUN, &job).await
+    };
+    if !matches!(tokio::time::timeout(Duration::from_secs(7), started).await, Ok(Ok(()))) {
         tracing::warn!("Registry job launch unavailable");
         return Err(UNAVAILABLE);
     }
@@ -237,13 +270,25 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let token = format!("{base}/token");
+        let token = metadata_token(&format!("{base}/token")).await.unwrap();
         let job = "projects/p/locations/r/jobs/identity";
         start(&token, &base, job).await.unwrap();
         for bad in ["missing", "failed", "redirect"] {
             assert_eq!(start(&token, &base, bad).await, Err(UNAVAILABLE));
         }
-        assert_eq!(start(&base, &base, job).await, Err(UNAVAILABLE));
+        assert_eq!(start("", &base, job).await, Err(UNAVAILABLE));
+        assert_eq!(metadata_token(&base).await, Err(UNAVAILABLE));
+
+        // A developer's computer: the same launch with the token gcloud prints.
+        let gcloud = |script: &str| {
+            let mut shell = Command::new("sh");
+            shell.args(["-c", script]);
+            gcloud_token(shell)
+        };
+        let own = gcloud("echo fake-access-token; echo ignored >&2").await.unwrap();
+        start(&own, &base, job).await.unwrap();
+        assert_eq!(gcloud("echo fake-access-token; exit 1").await, Err(UNAVAILABLE));
+        assert_eq!(gcloud_token(Command::new("no-such-gcloud")).await, Err(UNAVAILABLE));
         server.abort();
     }
 
