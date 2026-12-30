@@ -16,6 +16,7 @@ The engine keeps a queue of what the [loan registry contract](../../lr_contracts
 - **A pending application from before the switch:** it was never reserved, so it can't be paid out. Its borrower is asked to cancel it and apply again.
 - **XLM going home or being seized:** waits until the contract has recorded the payout, because it only does that while the vault holds the coins.
 - **The member's next loan:** its reservation is sent after the updates of their last one.
+- **Where to see it:** once the contract has a loan, also one that was copied in, the borrower's own loan list and Operations show **Recorded on Stellar** with links to that transaction and to the contract. The public loan pages don't, because the transaction names the borrower's credit identity.
 
 ## How an update is sent
 

@@ -6,6 +6,7 @@ import type { VaultAction } from '../../functions/Lending/stellarAdmin'
 import { formatDate, pesos, rate, xlm } from '../../functions/Lending/money'
 import { shortId, txLink } from '../../functions/Lending/explorer'
 import LoanIdentity from '../Lending/LoanIdentity'
+import LoanRecorded from '../Lending/LoanRecorded'
 
 const FILTERS: { key: LoanFilter; label: string }[] = [
     { key: 'open', label: 'Open' },
@@ -243,6 +244,7 @@ function LoansPanel({ lending }: { lending: ReturnType<typeof useAdminLending> }
                                     {open && (
                                         <div className='lending-loan-detail'>
                                             <LoanIdentity hash={loan.member_hash} />
+                                            <LoanRecorded recorded={loan.recorded} />
                                             {loan.collateral && (
                                                 <p className='lending-muted'>
                                                     Collateral: {xlm(loan.collateral.locked_stroops || loan.collateral.required_stroops)}

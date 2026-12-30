@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useSession } from '../../providers/useSession'
 import { useToast } from '../../providers/useToast'
 import { submitVaultMovement, type SeizureQuote, type VaultAction } from '../Lending/stellarAdmin'
+import type { RecordedLoan } from '../Lending/types'
 import { apiFetch } from '../apiFetch'
 
 const API = import.meta.env.VITE_API_URL ?? ''
@@ -81,6 +82,7 @@ export type AdminLoan = {
     /** The credit identity the loan was taken under. Null when the borrower had
      *  none, missing on an engine from before it was added (062). */
     member_hash?: string | null
+    recorded?: RecordedLoan
     schedule: AdminInstallment[]
     collateral: AdminCollateral | null
     recoveries: AdminRecovery[]

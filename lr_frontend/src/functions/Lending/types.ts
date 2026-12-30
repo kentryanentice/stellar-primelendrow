@@ -407,8 +407,14 @@ export type Reservation = {
     state: 'waiting' | 'reserved' | 'refused' | 'missing'
     /** What the borrower should do about it, in the engine's words. */
     message?: string
-    /** The confirmed reservation on Stellar. */
-    tx_hash?: string
+}
+
+/** Where a loan can be looked up on Stellar, once the loan registry has it. */
+export type RecordedLoan = {
+    contract_id: string
+    /** What put it there: its reservation, or its copy if it is older than the
+     *  registry. */
+    tx_hash: string
 }
 
 /** POST /loans/progress — a new application, while its borrower waits. */
@@ -591,6 +597,7 @@ export type Loan = {
     member_hash?: string | null
     /** Only from an engine with a loan registry: see `Reservation`. */
     reservation?: Reservation
+    recorded?: RecordedLoan
     schedule: ScheduleRow[]
     collateral: (PinnedQuote & {
         wallet_address: string

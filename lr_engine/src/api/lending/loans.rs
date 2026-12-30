@@ -16,7 +16,7 @@ use uuid::Uuid;
 use super::domain;
 use super::policy::{self, Policy};
 use super::pricing;
-use super::registry::{self, Reservation};
+use super::registry::{self, Recorded, Reservation};
 use super::shared::db_err;
 use crate::api::users::shared::{E, require_verified_user};
 
@@ -131,6 +131,10 @@ pub struct LoanView {
     /// there is no registry, and for a loan it never took.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reservation: Option<Reservation>,
+    /// Where to see the loan on Stellar, once that registry has it. Also for a
+    /// loan that is older than the registry and was copied into it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recorded: Option<Recorded>,
     pub schedule: Vec<ScheduleView>,
     pub collateral: Option<CollateralView>,
     pub guarantors: Vec<GuarantorView>,
@@ -158,7 +162,7 @@ type LoanRow = (
 );
 
 /// Four bounded round trips for all the related data, shared by both list shapes,
-/// and a fifth where there is a loan registry.
+/// and two more where there is a loan registry.
 async fn build_loan_views(
     pool: &PgPool,
     rules: &Policy,
@@ -239,6 +243,7 @@ async fn build_loan_views(
     ).bind(&ids).fetch_all(pool).await.map_err(|e| db_err(e,"loan arrears"))?;
     let arrears: HashMap<_, _> = balances.into_iter().collect();
     let mut reservations = registry::reservations(pool, &ids).await?;
+    let mut recorded = registry::recorded(pool, &ids).await?;
     Ok(rows
         .into_iter()
         .map(|row| {
@@ -324,6 +329,7 @@ async fn build_loan_views(
                 created_at,
                 member_hash,
                 reservation: reservations.remove(&id),
+                recorded: recorded.remove(&id),
                 schedule: by_loan.remove(&id).unwrap_or_default(),
                 collateral,
                 guarantors: guarantors.remove(&id).unwrap_or_default(),

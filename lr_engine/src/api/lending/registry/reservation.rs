@@ -7,7 +7,6 @@ use crate::api::lending::{
     ledger::{EventDraft, commit_event},
     shared::{close_unfunded, ledger_err},
 };
-use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -27,14 +26,10 @@ pub struct Reservation {
     pub state: Stage,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<&'static str>,
-    /// The confirmed reservation on Stellar.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tx_hash: Option<String>,
 }
 
 impl Reservation {
-    pub(crate) const WAITING: Self =
-        Self { state: Stage::Waiting, message: None, tx_hash: None };
+    pub(crate) const WAITING: Self = Self { state: Stage::Waiting, message: None };
 }
 
 /// The contract's `Error` numbers a new loan can be refused with.
@@ -97,7 +92,8 @@ pub(crate) async fn reserved(tx: &mut Transaction<'_, Postgres>, loan: Uuid) -> 
 
 /// What to show about the reservation of each of these loans. Empty while the
 /// registry is off. A finished loan the contract never took isn't in it, and
-/// neither is one that was copied in, because it was never reserved.
+/// neither is one that was copied in, because it was never reserved. `recorded`
+/// has the link to Stellar for both kinds.
 pub(crate) async fn reservations(
     pool: &PgPool,
     loans: &[Uuid],
@@ -105,9 +101,8 @@ pub(crate) async fn reservations(
     let Some(contract) = active()? else {
         return Ok(HashMap::new());
     };
-    type Row = (Uuid, bool, Option<String>, Option<i32>, Option<String>);
-    let rows: Vec<Row> = sqlx::query_as(
-        "SELECT l.id, l.status='pending', j.state, j.refusal, j.tx_hash
+    let rows: Vec<(Uuid, bool, Option<String>, Option<i32>)> = sqlx::query_as(
+        "SELECT l.id, l.status='pending', j.state, j.refusal
            FROM public.loans l LEFT JOIN public.loan_registry_jobs j
              ON j.loan_id=l.id AND j.contract_id=$2 AND j.action='reserve'
           WHERE l.id=ANY($1)",
@@ -117,18 +112,17 @@ pub(crate) async fn reservations(
     .fetch_all(pool)
     .await
     .map_err(|e| db_err(e, "loan reservations"))?;
-    let view = |state, message, tx_hash| Some(Reservation { state, message, tx_hash });
+    let view = |state, message| Some(Reservation { state, message });
     Ok(rows
         .into_iter()
-        .filter_map(|(loan, pending, state, code, tx_hash)| {
+        .filter_map(|(loan, pending, state, code)| {
             let reservation = match state.as_deref() {
-                Some("confirmed") => view(Stage::Reserved, None, tx_hash),
-                Some("refused") => view(Stage::Refused, Some(refusal(code.unwrap_or(0))), None),
+                Some("confirmed") => view(Stage::Reserved, None),
+                Some("refused") => view(Stage::Refused, Some(refusal(code.unwrap_or(0)))),
                 Some(_) if pending => Some(Reservation::WAITING),
                 None if pending => view(
                     Stage::Missing,
                     Some("This application was made before loans were recorded on Stellar, so it can't be paid out. Cancel it and apply again."),
-                    None,
                 ),
                 _ => None,
             };

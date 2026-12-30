@@ -371,6 +371,7 @@ async function checkVerificationNavigation(browser) {
             id: `loan-${i}`, borrower: `borrower${i}`, product: 'xlm_collateral', principal: 60000, principal_outstanding: 60000,
             rate_bps: 200, term_months: 3, status: 'active', arrears: 0, disbursed_at: 1800000000, defaulted_at: null, closed_at: null,
             member_hash, schedule: [], recoveries: [], movements: [],
+            ...(member_hash && { recorded: { contract_id: 'C' + 'A'.repeat(55), tx_hash: 'e'.repeat(64) } }),
             collateral: { wallet_address: address('A'), required_stroops: 1, locked_stroops: 1, status: 'locked' },
         })), page: 1, total_pages: 1, total: 2 })
         if (key.startsWith('/lending/admin/')) return ok({ items: [], page: 1, total_pages: 1, total: 0 })
@@ -389,11 +390,15 @@ async function checkVerificationNavigation(browser) {
     await page.goto(origin + '/admin')
     await page.getByTitle('Operations').waitFor()
     await page.getByRole('heading', { name: 'Lending operations' }).waitFor()
-    // A loan's credit identity sits with the wallet its XLM came from.
+    // A loan's credit identity sits with the wallet its XLM came from, and with
+    // the loan's own record on Stellar once it has one.
     const detail = page.locator('.lending-loan-detail')
     await page.getByRole('button', { name: /borrower0/ }).click()
-    assert.equal(await detail.locator('a').getAttribute('href'), '/identity/' + publicHash)
-    assert.match(await detail.innerText(), /Credit identity:\s+fffff…ffff\s+Collateral: /)
+    const explorer = 'https://stellar.expert/explorer/testnet/'
+    assert.deepEqual(await detail.locator('a').evaluateAll(all => all.map(a => a.getAttribute('href'))),
+        ['/identity/' + publicHash, explorer + 'tx/' + 'e'.repeat(64), explorer + 'contract/C' + 'A'.repeat(55)])
+    assert.match(await detail.innerText(),
+        /Credit identity:\s+fffff…ffff\s+Recorded on Stellar:\s+eeeee…eeee\s+·\s+View contract\s+Collateral: /)
     await page.getByRole('button', { name: /borrower1/ }).click()
     await detail.getByText('No credit identity on this loan').waitFor()
     assert.equal(await detail.locator('a').count(), 0)

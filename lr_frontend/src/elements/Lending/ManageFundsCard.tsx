@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { AlertTriangle, Lock } from 'lucide-react'
 import useMyFunds from '../../functions/Lending/useMyFunds'
 import usePayouts from '../../functions/Lending/usePayouts'
@@ -60,7 +61,16 @@ function ManageFundsCard({ data, onChanged }: { data: PoolResponse; onChanged: (
         void confirmDeposit({ session_id: result.sessionId })
     }, [cancelCheckout, confirmDeposit, toast])
 
-    const [tab, setTab] = useState<Tab>('deposit')
+    // A link to withdraw (LoanHistoryCard) opens that tab and brings it into
+    // view: the pool's figures sit above this card, further down on a phone.
+    const { state } = useLocation()
+    const toWithdraw = (state as { tab?: Tab } | null)?.tab === 'withdraw'
+    const tabs = useRef<HTMLDivElement>(null)
+    useEffect(() => {
+        if (toWithdraw) tabs.current?.scrollIntoView({ block: 'center' })
+    }, [toWithdraw])
+
+    const [tab, setTab] = useState<Tab>(toWithdraw ? 'withdraw' : 'deposit')
     const [depositInput, setDepositInput] = useState('')
     const [withdrawInput, setWithdrawInput] = useState('')
 
@@ -131,7 +141,7 @@ function ManageFundsCard({ data, onChanged }: { data: PoolResponse; onChanged: (
                 </p>
             )}
 
-            <div className='lending-tab-group'>
+            <div className='lending-tab-group' ref={tabs}>
                 <button type='button' className={`lending-tab${tab === 'deposit' ? ' is-active' : ''}`} onClick={() => setTab('deposit')}>
                     Deposit
                 </button>

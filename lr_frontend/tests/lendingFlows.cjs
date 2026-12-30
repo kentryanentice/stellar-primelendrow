@@ -74,6 +74,7 @@ async function check(browser, width) {
     // An engine with a loan registry: the application, if one was made, and what
     // the engine says when the page asks how it is getting on.
     const registry = { loan: null, answer: null, asked: 0 }
+    const recorded = { contract_id: StrKey.encodeContract(Buffer.alloc(32, 8)), tx_hash: 'c'.repeat(64) }
     const noteSignature = 'ab'.repeat(64)
     const loanId = member['/loans/history'].items[0].id
     const lockKey = `plr:lock:Test SDF Network ; September 2015:${vault}:${loanId}`
@@ -190,7 +191,7 @@ async function check(browser, width) {
                 registry.asked++
                 assert.deepEqual(req.postDataJSON(), { loan_id: loanId })
                 const { status, reservation } = registry.answer
-                registry.loan = { status, reservation }
+                registry.loan = { status, reservation, recorded: reservation.state === 'reserved' ? recorded : undefined }
                 return respond({ waiting: false, ...registry.answer })
             }
         }
@@ -589,9 +590,20 @@ async function check(browser, width) {
     // reserved. The page finds that out by itself.
     const signed = wallet.transactions.length
     const waiting = { status: 'pending', reservation: { state: 'waiting' }, waiting: true }
-    const reserved = { state: 'reserved', tx_hash: 'c'.repeat(64) }
+    const reserved = { state: 'reserved' }
     const openCard = page.locator('.lending-open-loan')
     const detail = page.locator('.lending-loan-detail')
+    const onStellar = detail.getByText(/Recorded on Stellar/)
+    const seeOnStellar = async () => {
+        await onStellar.waitFor()
+        const links = await onStellar.getByRole('link').evaluateAll(all => all.map(a => [a.innerText, a.href]))
+        const explorer = 'https://stellar.expert/explorer/testnet/'
+        assert.deepEqual(links, [
+            ['ccccc…cccc', explorer + 'tx/' + recorded.tx_hash],
+            ['View contract', explorer + 'contract/' + recorded.contract_id],
+        ])
+        await noSidewaysScroll()
+    }
     const applyWithXlm = async () => {
         Object.assign(registry, { loan: null, answer: waiting, asked: 0 })
         await visit('/borrow', 'reserving')
@@ -608,13 +620,12 @@ async function check(browser, width) {
     await detail.getByText(/Nothing is paid out before that/).waitFor()
     await detail.getByRole('button', { name: 'Cancel this application' }).waitFor()
     assert.equal(await page.getByRole('button', { name: /^Lock / }).count(), 0)
+    assert.equal(await onStellar.count(), 0)
     await noSidewaysScroll()
     registry.answer = { status: 'pending', reservation: reserved }
     await lock.waitFor()
     await detail.getByRole('button', { name: /^Lock .+ with Varial$/ }).waitFor()
-    const proof = detail.getByRole('link', { name: 'ccccc…cccc' })
-    assert.equal(await proof.getAttribute('href'), 'https://stellar.expert/explorer/testnet/tx/' + reserved.tx_hash)
-    await noSidewaysScroll()
+    await seeOnStellar()
     // It's the borrower's turn now, so the page stops asking.
     const asked = registry.asked
     await page.waitForTimeout(4500)
@@ -657,7 +668,32 @@ async function check(browser, width) {
     await detail.getByRole('button', { name: 'Cancel this application' }).waitFor()
     assert.equal(await page.getByRole('button', { name: /^Lock / }).count(), 0)
     assert.equal(registry.asked, 0)
+    assert.equal(await onStellar.count(), 0)
     await noSidewaysScroll()
+    // Copied in when the registry was set up: never reserved, and still on it.
+    registry.loan = { status: 'active', recorded }
+    await visit('/borrow', 'reserving')
+    await loanRow.click()
+    await seeOnStellar()
+    assert.doesNotMatch(await detail.innerText(), /reserved/i)
+    // The loan's money is one click from the form that pays it out, and so is
+    // the balance on the dashboard. Deposit still opens Deposit.
+    const withdrawAmount = page.getByLabel('Withdraw amount')
+    const opensWithdraw = async from => {
+        await from.click()
+        await withdrawAmount.waitFor()
+        assert.ok(await withdrawAmount.evaluate(input => {
+            const { top, bottom } = input.getBoundingClientRect()
+            return top >= 0 && bottom <= innerHeight
+        }))
+    }
+    await opensWithdraw(detail.getByRole('link', { name: 'Withdraw it on the Lend page' }))
+    await visit('/dashboard')
+    await opensWithdraw(page.getByRole('button', { name: 'Withdraw', exact: true }))
+    await visit('/dashboard')
+    await page.getByRole('button', { name: 'Deposit', exact: true }).click()
+    await page.getByLabel('Deposit amount').waitFor()
+    assert.equal(await withdrawAmount.count(), 0)
     assert.deepEqual(errors, [])
     console.log('Passed at', width, 'px')
     await page.close()

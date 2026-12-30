@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { ClipboardList, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, AlertTriangle, CreditCard } from 'lucide-react'
 import type useLoanHistory from '../../functions/Lending/useLoanHistory'
 import { useSession } from '../../providers/useSession'
@@ -11,6 +11,7 @@ import useCollateralRecord from '../../functions/Lending/useCollateralRecord'
 import usePayouts from '../../functions/Lending/usePayouts'
 import CollateralRecordCard from './CollateralRecordCard'
 import LoanIdentity from './LoanIdentity'
+import LoanRecorded from './LoanRecorded'
 import LoanReservation from './LoanReservation'
 import { CollateralRecordSkeleton, LoanRowsSkeleton, PagerSkeleton } from './Skeleton'
 
@@ -169,6 +170,7 @@ function LoanHistoryCard({ history, onChanged }: {
                                             )}
                                             <LoanIdentity hash={loan.member_hash} />
                                             <LoanReservation reservation={loan.reservation} />
+                                            <LoanRecorded recorded={loan.recorded} />
 
                                             {/* The proceeds. Disbursement credits them to the
                                                 member's pool balance; they take the money out
@@ -179,11 +181,10 @@ function LoanHistoryCard({ history, onChanged }: {
                                                 if (!payout) {
                                                     return (
                                                         <p className='lending-muted'>
-                                                            The {pesos(loan.principal)} was added to your pool balance —{' '}
-                                                            <button type='button' className='lending-inline-link' onClick={() => navigate('/lending')}>
-                                                                withdraw it from the Lend page
-                                                            </button>
-                                                            .
+                                                            The {pesos(loan.principal)} was added to your pool balance.{' '}
+                                                            <Link to='/lending' state={{ tab: 'withdraw' }} className='lending-text-link'>
+                                                                Withdraw it on the Lend page
+                                                            </Link>.
                                                         </p>
                                                     )
                                                 }

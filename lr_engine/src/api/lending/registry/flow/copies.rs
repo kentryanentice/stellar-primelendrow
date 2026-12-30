@@ -332,12 +332,24 @@ async fn old_loans_are_copied_as_they_stand_and_compared() {
     settings(false, 1);
     let (report, status) = w.command("compare").await;
     assert!(status == 2 && report.contains("NOT FINISHED. Loans with updates still to be sent: 3."));
-    w.sign(None).await;
-    for loan in [repaying, defaulted, settling] {
-        assert!(w.told(loan).await.iter().all(|update| update.ends_with(" confirmed")));
+    let copied = [(&a, repaying), (&b, defaulted), (&c, settling)];
+    for (m, loan) in copied {
+        assert_eq!(w.recorded(&admin, m, loan).await, Value::Null);
     }
-    // It was never reserved, so its borrower isn't told it was.
-    assert!(w.shown(&a, repaying).await.get("reservation").is_none());
+    w.sign(None).await;
+    // It was never reserved, so its borrower isn't told it was, but they can
+    // look it up on Stellar like any other.
+    for (m, loan) in copied {
+        assert!(w.told(loan).await.iter().all(|update| update.ends_with(" confirmed")));
+        assert!(w.shown(m, loan).await.get("reservation").is_none());
+        assert_eq!(w.recorded(&admin, m, loan).await, w.link(loan).await);
+    }
+    // One sent to an earlier contract isn't on this one.
+    for (id, here) in [(kyc::test_registry(), false), (contract().unwrap().unwrap(), true)] {
+        let moved = format!("UPDATE loan_registry_jobs SET contract_id='{id}' WHERE loan_id=$1");
+        w.sql(&moved, defaulted).await;
+        assert_eq!(w.recorded(&admin, &b, defaulted).await.is_object(), here);
+    }
 
     // The same in all three places.
     settings(false, 3);
@@ -430,6 +442,7 @@ async fn old_loans_are_copied_as_they_stand_and_compared() {
     );
     assert_eq!(w.books(undated).await, running);
     assert!(w.shown(&f, undated).await.get("reservation").is_none());
+    assert_eq!(w.recorded(&admin, &f, undated).await, Value::Null);
     let (report, status) = w.command("compare").await;
     assert!(status == 1 && report.contains(&format!("{undated}: the contract refused it with error 9\n")));
     assert!(!pays(46000, 6000).await);

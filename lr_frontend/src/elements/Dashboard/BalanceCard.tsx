@@ -26,7 +26,7 @@ function BalanceCard({ data }: { data: PoolResponse }) {
             </div>
             <div className='dash-actions'>
                 <button type='button' className='lending-btn-primary' onClick={() => navigate('/lending')}>Deposit</button>
-                <button type='button' className='lending-btn' onClick={() => navigate('/lending')}>Withdraw</button>
+                <button type='button' className='lending-btn' onClick={() => navigate('/lending', { state: { tab: 'withdraw' } })}>Withdraw</button>
             </div>
         </section>
     )

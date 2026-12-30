@@ -2208,6 +2208,23 @@ select.lending-input option {
     }
 }
 
+/* A link made of ordinary words inside a sentence: it reads and wraps like the
+   text around it. `.lending-inline-link` above is for ids. */
+.lending-text-link {
+    font-weight: 600;
+    color: var(--lending-link);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-decoration-color: color-mix(in srgb, var(--lending-link) 55%, transparent);
+    text-underline-offset: 3px;
+
+    &:hover,
+    &:focus-visible {
+        color: var(--lending-link-hover);
+        text-decoration-color: currentColor;
+    }
+}
+
 /* Queued = the engine has recorded the intent, the chain hasn't seen it yet.
    Deliberately not styled as a success. */
 .lending-move-status {

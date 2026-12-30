@@ -10,9 +10,9 @@ use crate::api::lending::{
     identity_check::{Books, Member, World},
     loans,
     progress::{ProgressResponse, pay_reserved},
-    recovery, regression as lending, repay,
+    public, recovery, regression as lending, repay,
 };
-use axum::{Json, http::HeaderMap};
+use axum::{Json, extract::Path, http::HeaderMap};
 use identity::Work;
 use serde_json::{Value, from_value, json};
 use worker::step_with;
@@ -168,6 +168,40 @@ impl World {
         let found = list.items.iter().find(|l| l.id == loan).unwrap();
         serde_json::to_value(found).unwrap()
     }
+
+    /// The link to Stellar in its borrower's list, or null. Operations has the
+    /// same one, and the public page has none.
+    async fn recorded(&self, admin: &HeaderMap, m: &Member, loan: Uuid) -> Value {
+        let link = self.shown(m, loan).await["recorded"].take();
+        let mut page = 1;
+        let listed = loop {
+            let input = Json(from_value(json!({"page": page})).unwrap());
+            let list = admin::loans::list(self.ext(), admin.clone(), input).await.unwrap().0;
+            if let Some(found) = list.items.iter().find(|l| l.id == loan) {
+                break serde_json::to_value(found).unwrap()["recorded"].take();
+            }
+            assert!(page < list.total_pages);
+            page += 1;
+        };
+        assert_eq!(listed, link);
+        let shared = public::detail(self.ext(), Path(loan)).await.unwrap().0;
+        let shared = serde_json::to_string(&shared).unwrap();
+        assert!(!shared.contains(link["tx_hash"].as_str().unwrap_or("recorded")));
+        link
+    }
+
+    /// The same, as it should be once the contract has the loan.
+    async fn link(&self, loan: Uuid) -> Value {
+        let (contract_id, tx_hash): (String, String) = sqlx::query_as(
+            "SELECT contract_id, tx_hash FROM loan_registry_jobs WHERE loan_id=$1 AND step=0 AND state='confirmed'",
+        )
+        .bind(loan)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        assert_eq!((Some(&contract_id), tx_hash.len()), (contract().unwrap().as_ref(), 64));
+        json!({"contract_id": contract_id, "tx_hash": tx_hash})
+    }
 }
 
 #[tokio::test]
@@ -198,6 +232,7 @@ async fn a_new_loan_waits_for_the_loan_registry() {
     assert_eq!(w.sign_one(None).await, Work::Advanced);
     w.sweep().await;
     assert_eq!((w.stage(&a, loan).await, w.books(loan).await), (WAITING, pending(0)));
+    assert_eq!(w.recorded(&admin, &a, loan).await, Value::Null);
     assert_eq!(w.sign_one(None).await, Work::Advanced);
     let answer = w.ask(&a, loan).await;
     assert_eq!((answer.status.as_str(), answer.waiting, answer.message), ("active", false, None));
@@ -206,9 +241,8 @@ async fn a_new_loan_waits_for_the_loan_registry() {
     w.sweep().await;
     assert_eq!(w.books(loan).await, paid(0));
     assert_eq!(w.told(loan).await, ["reserve confirmed", "activate queued"]);
-    let shown = w.shown(&a, loan).await;
-    assert_eq!(shown["reservation"]["state"], "reserved");
-    assert_eq!(shown["reservation"]["tx_hash"].as_str().unwrap().len(), 64);
+    assert_eq!(w.shown(&a, loan).await["reservation"], json!({"state": "reserved"}));
+    assert_eq!(w.recorded(&admin, &a, loan).await, w.link(loan).await);
 
     // XLM, in the usual order: reserved, locked, paid by the confirmation.
     let b = w.borrower(191).await;

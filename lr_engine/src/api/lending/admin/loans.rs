@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::api::lending::registry::{self, Recorded};
 use crate::api::lending::shared::db_err;
 use crate::api::users::shared::{E, require_admin};
 
@@ -122,6 +123,9 @@ pub struct AdminLoan {
     /// collateral below, this ties the loan and its vault position to one
     /// identity. None when the borrower had no credit identity.
     pub member_hash: Option<String>,
+    /// Where to see the loan on Stellar, once the loan registry has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recorded: Option<Recorded>,
     pub schedule: Vec<AdminInstallment>,
     pub collateral: Option<AdminCollateral>,
     pub recoveries: Vec<AdminRecovery>,
@@ -352,6 +356,8 @@ pub async fn list(
     .await
     .map_err(|e| db_err(e, "admin recoveries"))?;
 
+    let mut recorded = registry::recorded(&pool, &ids).await?;
+
     let items = rows
         .into_iter()
         .map(|(id, borrower, product, principal, principal_outstanding, rate_bps, term_months, status, disbursed_at, defaulted_at, closed_at, member_hash)| {
@@ -407,6 +413,7 @@ pub async fn list(
                     })
                     .map(|r| r.4 - r.7)
                     .sum(),
+                recorded: recorded.remove(&id),
                 id, borrower, product, principal, principal_outstanding, rate_bps,
                 term_months, status, disbursed_at, defaulted_at, closed_at, member_hash,
             }
