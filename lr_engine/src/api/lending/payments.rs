@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::shared::db_err;
+use super::{registry, shared::db_err};
 use crate::api::users::shared::{E, require_verified_user};
 
 /// One repayment in SELECT order: id, loan_id, product, amount_received,
@@ -47,6 +47,9 @@ pub struct PaymentView {
     /// The payment-provider fee the borrower paid on top of `amount_received`
     /// (043). 0 on repayments made before fees were passed on.
     pub fee_paid: i64,
+    /// Left out unless the loan registry has the payment or is about to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recorded: Option<registry::RecordedPayment>,
 }
 
 #[derive(Serialize)]
@@ -117,10 +120,13 @@ pub async fn list(
     .await
     .map_err(|e| db_err(e, "payments page"))?;
 
+    let ids: Vec<i64> = rows.iter().map(|row| row.0).collect();
+    let mut recorded = registry::recorded_payments(&pool, &ids).await?;
     let items = rows
         .into_iter()
         .map(|(id, loan_id, product, amount_received, interest_paid, principal_paid, excess, paid_at, fee_paid)| PaymentView {
             arrears_paid: amount_received - interest_paid - principal_paid - excess,
+            recorded: recorded.remove(&id),
             id, loan_id, product, amount_received, interest_paid, principal_paid, excess, paid_at, fee_paid,
         })
         .collect();

@@ -291,6 +291,8 @@ async fn old_loans_are_copied_as_they_stand_and_compared() {
         w.told(repaying).await,
         ["import_loan queued", "reduce_principal 20000 of 40000 queued"]
     );
+    // The payment from before the copy is part of its balance, not an update.
+    assert_eq!(w.payments(&a, repaying).await, [Value::Null, unsent()]);
     let copy = w.sent(repaying).await;
     // A second time there is nothing left to queue.
     assert_eq!(w.command("queue 3").await.1, 1);
@@ -344,6 +346,7 @@ async fn old_loans_are_copied_as_they_stand_and_compared() {
         assert!(w.shown(m, loan).await.get("reservation").is_none());
         assert_eq!(w.recorded(&admin, m, loan).await, w.link(loan).await);
     }
+    assert_eq!(w.payments(&a, repaying).await[1..], w.sent_as(repaying, &[1]).await);
     // One sent to an earlier contract isn't on this one.
     for (id, here) in [(kyc::test_registry(), false), (contract().unwrap().unwrap(), true)] {
         let moved = format!("UPDATE loan_registry_jobs SET contract_id='{id}' WHERE loan_id=$1");

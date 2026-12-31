@@ -1,12 +1,29 @@
-import type { Reservation } from '../../functions/Lending/types'
+import type { Loan } from '../../functions/Lending/types'
+import LoanSteps from './LoanSteps'
 
-/** What an application is waiting for, or why the loan registry refused it.
- *  Nothing once it is reserved: `LoanRecorded` links to it from then on. */
-function LoanReservation({ reservation }: { reservation?: Reservation }) {
+/** How far an application is, or why the loan registry refused it. Nothing once
+ *  it is paid out or over: `LoanRecorded` links to it from then on. */
+function LoanReservation({ loan, submitted }: {
+    loan: Loan
+    /** A lock transaction that was sent and may not be confirmed yet. */
+    submitted: string | null
+}) {
+    const { reservation, collateral, guarantors } = loan
     if (!reservation) return null
-    if (reservation.message) return <p className='lending-muted'>{reservation.message}</p>
-    if (reservation.state !== 'waiting') return null
-    return <p className='lending-muted'>Being reserved on Stellar. Nothing is paid out before that’s confirmed.</p>
+    const applying = loan.status === 'pending' && (reservation.state === 'waiting' || reservation.state === 'reserved')
+    if (!applying && !(loan.status === 'declined' && reservation.state === 'refused')) {
+        return reservation.message ? <p className='lending-muted'>{reservation.message}</p> : null
+    }
+    return (
+        <LoanSteps
+            reservation={reservation}
+            lock={!collateral ? undefined : collateral.status === 'locked' ? 'done' : submitted ? 'sent' : 'open'}
+            guarantors={guarantors.length === 0 ? undefined : guarantors.every(g => g.status === 'accepted') ? 'done' : 'open'}
+            since={loan.created_at}
+            // Once a guarantor has accepted, only they can close it.
+            cancel={guarantors.some(g => g.status === 'accepted') ? 'You can keep waiting.' : 'You can keep waiting or cancel.'}
+        />
+    )
 }
 
 export default LoanReservation

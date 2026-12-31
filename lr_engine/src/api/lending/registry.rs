@@ -275,6 +275,58 @@ pub(crate) async fn recorded(pool: &PgPool, loans: &[Uuid]) -> Result<HashMap<Uu
         .collect())
 }
 
+/// Where a repayment can be looked up on Stellar.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RecordedPayment {
+    pub contract_id: String,
+    /// `None` until the update is confirmed.
+    pub tx_hash: Option<String>,
+}
+
+/// Those of these repayments (`loan_payments.id`) that the contract has or will
+/// be told about. Empty while the registry is off, and nothing for a payment
+/// from before its loan was on the contract, or behind an update the contract
+/// refused. For the borrower only, like `recorded`.
+///
+/// The queue doesn't name the payment, but the balance before it does: a loan
+/// has each balance once.
+pub(crate) async fn recorded_payments(
+    pool: &PgPool,
+    payments: &[i64],
+) -> Result<HashMap<i64, RecordedPayment>, E> {
+    let Some(contract) = active()? else {
+        return Ok(HashMap::new());
+    };
+    let rows: Vec<(i64, Option<String>)> = sqlx::query_as(
+        "SELECT p.id, CASE WHEN j.state='confirmed' THEN j.tx_hash END
+           FROM public.loan_payments p
+           JOIN public.loans l ON l.id=p.loan_id
+           JOIN public.loan_registry_jobs j ON j.loan_id=p.loan_id AND j.contract_id=$2
+          CROSS JOIN LATERAL (SELECT j.call::jsonb #> '{action,args}' AS args) c
+          WHERE p.id=ANY($1)
+            AND ((j.action='reduce_principal' AND p.principal_paid>0
+                  AND (c.args->>'amount')::bigint=p.principal_paid
+                  AND (c.args->>'outstanding')::bigint=l.principal-(
+                      SELECT coalesce(sum(e.principal_paid),0) FROM public.loan_payments e
+                       WHERE e.loan_id=p.loan_id AND e.id<p.id))
+              OR (j.action='settle' AND p.principal_paid=0 AND p.interest_paid=0
+                  AND (c.args->>'unsettled')::bigint=p.amount_received))
+            AND (j.state='confirmed' OR (j.state IN ('queued','prepared') AND NOT EXISTS (
+                SELECT 1 FROM public.loan_registry_jobs r
+                 WHERE r.loan_id=j.loan_id AND r.contract_id=j.contract_id
+                   AND r.step<j.step AND r.state='refused')))",
+    )
+    .bind(payments)
+    .bind(&contract)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| db_err(e, "recorded payments"))?;
+    Ok(rows
+        .into_iter()
+        .map(|(payment, tx_hash)| (payment, RecordedPayment { contract_id: contract.clone(), tx_hash }))
+        .collect())
+}
+
 /// Whether an update `j` could be sent now. It waits for the earlier updates of
 /// its own loan. A reservation also waits for the member's earlier loans, or
 /// the contract would refuse it only because their last update hasn't landed.

@@ -4,6 +4,7 @@ import type { Payment } from './types'
 import { apiFetch } from '../apiFetch'
 
 const API = import.meta.env.VITE_API_URL ?? ''
+const WAITING_MS = 15_000
 
 export type PaymentTotals = { amount_received: number; arrears_paid?: number; interest_paid: number; principal_paid: number; fee_paid: number }
 
@@ -97,6 +98,26 @@ export default function usePayments() {
         })()
         return () => controller.abort()
     }, [fetchPage, showPage])
+
+    // A payment reaches Stellar a minute or two after it's made. Look again
+    // until it has, so its link shows up without a reload.
+    const waiting = payments.some(payment => payment.recorded && !payment.recorded.tx_hash)
+    useEffect(() => {
+        if (!waiting) return
+        const controller = new AbortController()
+        const timer = window.setInterval(async () => {
+            try {
+                const data = await fetchPage(page, controller.signal)
+                if (!controller.signal.aborted) showPage(data)
+            } catch {
+                // Asked again next time. The rows on screen are still right.
+            }
+        }, WAITING_MS)
+        return () => {
+            controller.abort()
+            window.clearInterval(timer)
+        }
+    }, [waiting, page, fetchPage, showPage])
 
     const refresh = useCallback(() => load(page, true), [load, page])
     const goToPage = useCallback((target: number) => load(target), [load])

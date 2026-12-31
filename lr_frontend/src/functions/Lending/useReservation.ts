@@ -27,8 +27,8 @@ export default function useReservation(loan: Loan | null, onChanged: () => void)
     const state = loan?.status === 'pending' ? loan.reservation?.state : undefined
     // What a reply is compared with and handed to, without asking again
     // whenever one of them changes.
-    const latest = useRef({ onChanged, toast, state })
-    useEffect(() => { latest.current = { onChanged, toast, state } })
+    const latest = useRef({ onChanged, toast, state, loan })
+    useEffect(() => { latest.current = { onChanged, toast, state, loan } })
     const loanId = loan && (state === 'waiting' || state === 'reserved') ? loan.id : null
 
     useEffect(() => {
@@ -58,9 +58,17 @@ export default function useReservation(loan: Loan | null, onChanged: () => void)
             if (next) {
                 setHeld(next.message ? { loanId, reason: next.message } : null)
                 if (next.status === 'active') {
-                    latest.current.toast.success('Your loan is reserved on Stellar and paid out')
+                    latest.current.toast.success('Your loan is registered on Stellar and paid out')
                 } else if (next.reservation?.state === 'refused' && next.reservation.message) {
                     latest.current.toast.error(next.reservation.message)
+                } else if (next.reservation?.state === 'reserved' && latest.current.state === 'waiting' && !next.message) {
+                    // It has just been taken, and what's missing isn't the engine's.
+                    const { collateral, guarantors } = latest.current.loan ?? {}
+                    if (collateral?.status === 'pending' && !collateral.lock_tx_hash) {
+                        latest.current.toast.success('Your loan is ready. You can lock your XLM now.')
+                    } else if (guarantors?.length) {
+                        latest.current.toast.success('Your loan is registered. It’s paid out once your guarantors accept.')
+                    }
                 }
                 // The page shows something else than the engine just said.
                 if (next.status !== 'pending' || next.reservation?.state !== latest.current.state) {
