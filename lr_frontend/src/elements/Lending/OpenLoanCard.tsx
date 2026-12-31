@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ChevronDown, ChevronUp } from 'lucide-react'
+import { ChevronDown, ChevronUp, Loader2 } from 'lucide-react'
 import { formatDate, pesos, rate } from '../../functions/Lending/money'
 import { PRODUCT_LABEL, type Loan } from '../../functions/Lending/types'
 
@@ -58,8 +58,9 @@ function OpenLoanCard({ loan, payoutHeld = null }: {
                     <span className='lending-loan-status is-pending'>pending</span>
                 </div>
                 <p className='lending-muted'>
+                    {loan.reservation?.state === 'waiting' && <Loader2 className='settings-wallet-spin' aria-hidden='true' />}
                     {pesos(loan.principal)} {PRODUCT_LABEL[loan.product]} — {loan.reservation?.state === 'waiting'
-                        ? 'being reserved on Stellar. This can take a minute.'
+                        ? 'being registered on Stellar. This usually takes a minute or two.'
                         : 'awaiting setup, finish this in Your loans below.'}
                 </p>
                 {payoutHeld && <p className='lending-muted'>Not paid out yet: {payoutHeld}</p>}

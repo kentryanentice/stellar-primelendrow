@@ -8,7 +8,7 @@ use super::*;
 use crate::api::lending::{
     admin, cancel, guarantors,
     identity_check::{Books, Member, World},
-    loans,
+    loans, payments,
     progress::{ProgressResponse, pay_reserved},
     public, recovery, regression as lending, repay,
 };
@@ -202,6 +202,47 @@ impl World {
         assert_eq!((Some(&contract_id), tx_hash.len()), (contract().unwrap().as_ref(), 64));
         json!({"contract_id": contract_id, "tx_hash": tx_hash})
     }
+
+    /// The links to Stellar in the borrower's payment history, oldest payment
+    /// first, with null for one that has none. The public page has none at all.
+    async fn payments(&self, m: &Member, loan: Uuid) -> Vec<Value> {
+        let page = Json(from_value(json!({"page": 1})).unwrap());
+        let list = payments::list(self.ext(), m.h.clone(), page).await.unwrap().0;
+        let links: Vec<Value> = list
+            .items
+            .iter()
+            .rev()
+            .filter(|p| p.loan_id == loan)
+            .map(|p| serde_json::to_value(p).unwrap()["recorded"].take())
+            .collect();
+        let shared = public::detail(self.ext(), Path(loan)).await.unwrap().0;
+        let shared = serde_json::to_string(&shared).unwrap();
+        for hash in links.iter().filter_map(|link| link["tx_hash"].as_str()) {
+            assert!(!shared.contains(hash));
+        }
+        links
+    }
+
+    /// The same, as it should be once the contract has the updates at `steps`.
+    async fn sent_as(&self, loan: Uuid, steps: &[i32]) -> Vec<Value> {
+        let hashes: Vec<String> = sqlx::query_scalar(
+            "SELECT tx_hash FROM loan_registry_jobs WHERE loan_id=$1 AND step=ANY($2) AND state='confirmed'
+              ORDER BY step",
+        )
+        .bind(loan)
+        .bind(steps)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap();
+        assert_eq!(hashes.len(), steps.len());
+        let contract_id = contract().unwrap().unwrap();
+        hashes.iter().map(|hash| json!({"contract_id": contract_id, "tx_hash": hash})).collect()
+    }
+}
+
+/// A payment the contract hasn't been told about yet.
+fn unsent() -> Value {
+    json!({"contract_id": contract().unwrap().unwrap(), "tx_hash": null})
 }
 
 #[tokio::test]
@@ -484,6 +525,7 @@ async fn the_loan_registry_hears_every_step_of_a_loan() {
             "close queued",
         ]
     );
+    assert_eq!(w.payments(&a, repaid).await, [unsent(), unsent(), unsent()]);
 
     // What the contract is told is what the engine saved.
     let calls: Vec<String> =
@@ -518,6 +560,8 @@ async fn the_loan_registry_hears_every_step_of_a_loan() {
     let next = w.apply(&a, "deposit_backed", 0, &[]).await.unwrap().loan_id;
     w.sign(None).await;
     assert!(w.told(repaid).await.iter().all(|update| update.ends_with(" confirmed")));
+    // Three equal payments, each with its own transaction.
+    assert_eq!(w.payments(&a, repaid).await, w.sent_as(repaid, &[2, 3, 4]).await);
     assert_eq!(w.ask(&a, next).await.status, "active");
 
     // An update the contract refuses stays for a person to look at. It doesn't
@@ -527,6 +571,8 @@ async fn the_loan_registry_hears_every_step_of_a_loan() {
     w.sign(Some(21)).await;
     assert_eq!((w.pay(&a, next).await, w.pay(&a, next).await), (20000, 0));
     assert_eq!(w.told(next).await[1], "activate refused");
+    // Nothing behind it will be sent, so no payment is shown as waiting.
+    assert_eq!(w.payments(&a, next).await, [Value::Null, Value::Null, Value::Null]);
     assert_eq!(w.books(next).await.status, "closed");
     let third = w.apply(&a, "deposit_backed", 0, &[]).await.unwrap().loan_id;
     w.sign(Some(7)).await;
@@ -575,6 +621,8 @@ async fn the_loan_registry_hears_every_step_of_a_loan() {
             "reconcile confirmed",
         ]
     );
+    // What recovery took in between wasn't a payment of theirs.
+    assert_eq!(w.payments(&b, loan).await, w.sent_as(loan, &[2, 8]).await);
     println!(
         "loan-check | registry | repaid with Stellar down, and a default covered by the borrower, their XLM and a guarantor, then settled | every balance told in order | payments never waited"
     );

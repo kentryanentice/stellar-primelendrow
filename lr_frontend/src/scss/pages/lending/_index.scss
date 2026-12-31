@@ -1850,6 +1850,53 @@ select.lending-input option {
     padding-top: 12px;
 }
 
+/* how far a new application is (LoanSteps) */
+.lending-steps {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    li {
+        display: grid;
+        grid-template-columns: 16px minmax(0, 1fr);
+        column-gap: 10px;
+        font-size: 13.5px;
+        line-height: 1.4;
+        color: var(--plr-muted);
+    }
+
+    li > svg {
+        width: 16px;
+        height: 16px;
+        margin-top: 1.5px;
+    }
+
+    p {
+        grid-column: 2;
+        margin: 2px 0 0;
+        font-size: 12.5px;
+        font-weight: 400;
+        line-height: 1.5;
+        color: var(--plr-muted);
+    }
+
+    .is-done { color: var(--plr-text-2); > svg { color: var(--plr-ok); } }
+
+    .is-busy,
+    .is-now { font-weight: 600; color: var(--plr-text); > svg { color: var(--plr-accent); } }
+
+    .is-refused { font-weight: 600; color: var(--plr-bad); p { color: var(--plr-text-2); } }
+}
+
+// The words next to it already say it's still going.
+@media (prefers-reduced-motion: reduce) {
+    .lending-steps .settings-wallet-spin,
+    .lending-open-loan .settings-wallet-spin { animation: none; }
+}
+
 .lending-liquidation {
     color: var(--plr-bad);
 
@@ -1939,7 +1986,9 @@ select.lending-input option {
     gap: 1px;
 
     b { font-size: 13.5px; color: var(--plr-text); font-variant-numeric: tabular-nums; }
-    span { font-size: 11.5px; color: var(--plr-faint); }
+    > span { font-size: 11.5px; color: var(--plr-faint); }
+    /* only as wide as its text, so the space beside it isn't a link */
+    .lending-tx-ref { align-self: flex-start; }
 }
 
 .lending-payment-row-split {

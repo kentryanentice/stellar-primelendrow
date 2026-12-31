@@ -5,6 +5,7 @@ import { truncateAddress } from '../../functions/Wallet/wallet'
 import { pesos, rate, since, xlm, xlmRate } from '../../functions/Lending/money'
 import { PRODUCT_LABEL, type Loan, type PoolResponse, type Product } from '../../functions/Lending/types'
 import type { BorrowFormState } from '../../functions/Lending/useBorrowForm'
+import LoanSteps from './LoanSteps'
 
 const AMOUNT_SHARES = [
     { pct: 25, label: '25%' },
@@ -22,10 +23,12 @@ const AMOUNT_SHARES = [
  * regardless. Purely a rendering of `form` (useBorrowForm, owned by the
  * Borrow page) — the sibling "Your eligibility" card reads the same state.
  */
-function BorrowCard({ data, form, openLoan, lockEnded }: {
+function BorrowCard({ data, form, openLoan, lockLoan, lockEnded }: {
     data: PoolResponse
     form: BorrowFormState
     openLoan: Loan | null
+    /** The loan behind `pendingLock`, once the loan list has it. */
+    lockLoan: Loan | null
     /** The loan behind `pendingLock` is no longer waiting on its coins (see Borrow). */
     lockEnded: boolean
 }) {
@@ -61,22 +64,20 @@ function BorrowCard({ data, form, openLoan, lockEnded }: {
 
     // With a loan registry the coins may only be locked once it has taken the
     // loan. The apply response says there is one; the loan list says when.
-    const reserving = !!pendingLock?.reservation
-        && !(openLoan?.id === pendingLock.loan_id && openLoan.reservation?.state === 'reserved')
+    const reservation = pendingLock?.reservation && (lockLoan?.reservation ?? pendingLock.reservation)
+    const registering = !!reservation && reservation.state !== 'reserved'
 
-    if (pendingLock && !lockEnded && reserving) {
+    // Refused: the reason stays until it has been read, then the form is back.
+    if (pendingLock && lockLoan?.status === 'declined' && reservation?.state === 'refused') {
         return (
             <section className='lending-card lending-card-borrow'>
                 <div className='lending-card-head'>
                     <span className='lending-card-icon is-accent'><ShieldCheck /></span>
-                    <h2>Reserving your loan</h2>
+                    <h2>Your loan wasn’t accepted</h2>
                 </div>
-                <p className='lending-muted' role='status'>
-                    Your loan is being reserved on Stellar. This can take a minute. After that you can lock{' '}
-                    <b>{xlm(pendingLock.required_stroops ?? 0)}</b> from your wallet, here or in “Your loans”.
-                </p>
+                <LoanSteps reservation={reservation} />
                 <button type='button' className='lending-btn' onClick={() => setPendingLock(null)}>
-                    Later — it stays pending in “Your loans”
+                    Back to the form
                 </button>
             </section>
         )
@@ -84,25 +85,36 @@ function BorrowCard({ data, form, openLoan, lockEnded }: {
 
     // A fresh XLM application: the wizard's last step is the on-chain lock.
     if (pendingLock && !lockEnded) {
+        const accepted = !!lockLoan?.guarantors.length && lockLoan.guarantors.every(g => g.status === 'accepted')
         return (
             <section className='lending-card lending-card-borrow'>
                 <div className='lending-card-head'>
                     <span className='lending-card-icon is-accent'><ShieldCheck /></span>
-                    <h2>Lock your collateral</h2>
+                    <h2>{registering ? 'Registering your loan' : 'Lock your collateral'}</h2>
                 </div>
-                <p className='lending-muted'>
-                    Your loan is approved pending collateral. Lock{' '}
-                    <b>{xlm(pendingLock.required_stroops ?? 0)}</b> from your wallet into the vault contract —
-                    the engine verifies the transaction on the network
-                    {/* A guarantor loan is waiting on two legs, not one: say
-                        so rather than promising a disbursement this step
-                        alone will not trigger. */}
-                    {pendingLock.guarantor_gap !== null
-                        ? ', and disburses once your guarantors have accepted their share too'
-                        : ', then disburses'}. Only the platform can release or seize the vault; your coins come
-                    back automatically when the loan is repaid.
-                </p>
-                {pendingLock.guarantor_gap !== null && pendingLock.cover_xlm !== null && (
+                {reservation && (
+                    <LoanSteps
+                        reservation={reservation}
+                        lock='open'
+                        guarantors={pendingLock.guarantor_gap === null ? undefined : accepted ? 'done' : 'open'}
+                        cancel='You can keep waiting, or cancel it in “Your loans”.'
+                    />
+                )}
+                {!registering && (
+                    <p className='lending-muted'>
+                        Your loan is approved pending collateral. Lock{' '}
+                        <b>{xlm(pendingLock.required_stroops ?? 0)}</b> from your wallet into the vault contract —
+                        the engine verifies the transaction on the network
+                        {/* A guarantor loan is waiting on two legs, not one: say
+                            so rather than promising a disbursement this step
+                            alone will not trigger. */}
+                        {pendingLock.guarantor_gap !== null
+                            ? ', and disburses once your guarantors have accepted their share too'
+                            : ', then disburses'}. Only the platform can release or seize the vault; your coins come
+                        back automatically when the loan is repaid.
+                    </p>
+                )}
+                {!registering && pendingLock.guarantor_gap !== null && pendingLock.cover_xlm !== null && (
                     <p className='lending-muted'>
                         These coins carry <b>{pesos(pendingLock.cover_xlm)}</b> of your own share, locked at{' '}
                         {params.policy.xlm_min_collateral_pct}% — your guarantors cover the remaining{' '}
@@ -112,7 +124,7 @@ function BorrowCard({ data, form, openLoan, lockEnded }: {
                 {/* The rate this requirement was struck at is pinned to the
                     loan, so it is worth naming here: a later price move will
                     not change the amount being asked for. */}
-                {pendingLock.priced_centavos_per_xlm !== null && (
+                {!registering && pendingLock.priced_centavos_per_xlm !== null && (
                     <p className='lending-muted'>
                         Priced at <b>{xlmRate(pendingLock.priced_centavos_per_xlm)}</b>
                         {pendingLock.price_method ? ` — ${pendingLock.price_method}` : ''}
@@ -126,10 +138,10 @@ function BorrowCard({ data, form, openLoan, lockEnded }: {
                 <button
                     type='button'
                     className='lending-btn-primary'
-                    disabled={locking || !lockWallet}
+                    disabled={registering || locking || !lockWallet}
                     onClick={() => lockWallet && lockAndConfirm(lockWallet.address)}
                 >
-                    {locking ? 'Locking on-chain…' : 'Lock with Varial'}
+                    {locking ? 'Locking on-chain…' : `Lock ${xlm(pendingLock.required_stroops ?? 0)} with Varial`}
                 </button>
                 <button
                     type='button'
@@ -155,9 +167,11 @@ function BorrowCard({ data, form, openLoan, lockEnded }: {
     }))
 
     const blocked = !!openLoan || (quote && !quote.eligible)
-    const blockedReason = blocked
-        ? (openLoan ? `Your existing loan is ${openLoan.status}. Resolve it before applying again.` : productQuote?.reason ?? 'Your account is currently ineligible for a new loan.')
-        : null
+    const blockedReason = !blocked ? null
+        : !openLoan ? productQuote?.reason ?? 'Your account is currently ineligible for a new loan.'
+        : openLoan.status === 'pending' && openLoan.reservation?.state === 'waiting'
+            ? 'Your last application is being registered on Stellar. Follow it in “Your loans” below.'
+        : `Your existing loan is ${openLoan.status}. Resolve it before applying again.`
 
     return (
         <section className='lending-card lending-card-borrow'>

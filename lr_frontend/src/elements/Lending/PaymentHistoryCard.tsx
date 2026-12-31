@@ -1,11 +1,33 @@
 import { useState } from 'react'
-import { Receipt as ReceiptIcon, Check, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Receipt as ReceiptIcon, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react'
 import type usePayments from '../../functions/Lending/usePayments'
+import type { Payment } from '../../functions/Lending/types'
+import { contractLink, shortId, txLink } from '../../functions/Lending/explorer'
 import { formatDate, pesos } from '../../functions/Lending/money'
 import { paymentFeeNote } from '../../functions/Lending/fees'
 import { paymentReceipt } from '../../functions/Lending/receipt'
 import Receipt from './Receipt'
 import { PaymentRowsSkeleton, PagerSkeleton } from './Skeleton'
+
+/** The payment's own transaction on the loan registry. Nothing for a payment
+ *  the registry was never told about. */
+function OnStellar({ payment }: { payment: Payment }) {
+    if (!payment.recorded) return null
+    const hash = payment.recorded.tx_hash
+    if (!hash) return <span>Waiting for Stellar</span>
+    return (
+        <a
+            className='lending-tx-ref'
+            href={txLink(hash)}
+            target='_blank'
+            rel='noopener noreferrer'
+            aria-label={`Payment on ${formatDate(payment.paid_at)} on Stellar, ${shortId(hash)}`}
+        >
+            <span>{shortId(hash)}</span>
+            <ExternalLink aria-hidden='true' />
+        </a>
+    )
+}
 
 /**
  * The caller's payments, one page at a time (POST /loans/payments) — each
@@ -17,6 +39,7 @@ function PaymentHistoryCard({ payments }: { payments: ReturnType<typeof usePayme
     const { payments: items, page, total, totalPages, loading, error, goToPage } = payments
     /** The one payment whose receipt is open. */
     const [openId, setOpenId] = useState<number | null>(null)
+    const contract = items.find(pmt => pmt.recorded)?.recorded?.contract_id
 
     return (
         <section className='lending-card lending-card-payment-history'>
@@ -38,6 +61,15 @@ function PaymentHistoryCard({ payments }: { payments: ReturnType<typeof usePayme
                 <p className='lending-muted'>No payments yet — once you repay, every payment shows up here.</p>
             ) : (
                 <>
+                    {contract && (
+                        <p className='lending-muted'>
+                            Recorded on Stellar:{' '}
+                            <a className='lending-inline-link' href={contractLink(contract)} target='_blank' rel='noopener noreferrer'>
+                                <span>View contract</span>
+                                <ExternalLink aria-hidden='true' />
+                            </a>
+                        </p>
+                    )}
                     <ul className='lending-payment-history'>
                         {items.map(pmt => {
                             const open = openId === pmt.id
@@ -47,6 +79,7 @@ function PaymentHistoryCard({ payments }: { payments: ReturnType<typeof usePayme
                                     <span className='lending-payment-row-info'>
                                         <b>{pesos(pmt.amount_received)}</b>
                                         <span>{formatDate(pmt.paid_at)}</span>
+                                        <OnStellar payment={pmt} />
                                     </span>
                                     <span className='lending-payment-row-split'>
                                         {pmt.arrears_paid ? <span>{pesos(pmt.arrears_paid)} arrears settled</span> : (

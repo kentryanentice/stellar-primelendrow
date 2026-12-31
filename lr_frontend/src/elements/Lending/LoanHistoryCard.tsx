@@ -35,15 +35,24 @@ const STATUS_CLS: Record<Loan['status'], string> = {
  * paying an installment happens on the Pay page (the "Pay" button below
  * just routes there).
  */
-function LoanHistoryCard({ history, onChanged }: {
+function LoanHistoryCard({ history, lockShown, onChanged }: {
     history: ReturnType<typeof useLoanHistory>
+    /** The card above is already showing the new application's steps. */
+    lockShown: boolean
     onChanged: () => void
 }) {
     const { loans, page, total, totalPages, loading, error, refresh, goToPage, cancelLoan, cancellingId } = history
     const { csrfToken } = useSession()
     const toast = useToast()
     const navigate = useNavigate()
-    const [openRow, setOpenRow] = useState<{ id: string; submitted: string | null } | null>(null)
+    /** Undefined until a row was opened or closed. */
+    const [openRow, setOpenRow] = useState<{ id: string; submitted: string | null } | null>()
+    // An application on its way to being paid out opens by itself, so its steps
+    // are still there after a reload. Only once: after that it's the member's.
+    const applying = loans.find(l => l.status === 'pending' && ['waiting', 'reserved'].includes(l.reservation?.state ?? ''))
+    if (openRow === undefined && applying && !lockShown) {
+        setOpenRow({ id: applying.id, submitted: null })
+    }
     const [lockingId, setLockingId] = useState<string | null>(null)
     /** The application whose cancellation is being confirmed. Cancelling gives
      *  the borrower's deposit back but ends the application for good, so it
@@ -140,6 +149,8 @@ function LoanHistoryCard({ history, onChanged }: {
                             // With a loan registry, a first lock waits until it
                             // has taken the loan. One already sent is never held up.
                             const mayLock = !loan.reservation || loan.reservation.state === 'reserved'
+                            const lockSoon = loan.status === 'pending' && loan.collateral?.status === 'pending'
+                                && loan.reservation?.state === 'waiting' && !submitted
                             const awaitingLock = !!loan.collateral && (
                                 (loan.status === 'pending' && ((loan.collateral.status === 'pending' && mayLock) || !!submitted))
                                 || (['cancelled', 'declined'].includes(loan.status) && !!submitted && !loan.collateral.lock_tx_hash)
@@ -169,7 +180,7 @@ function LoanHistoryCard({ history, onChanged }: {
                                                 </p>
                                             )}
                                             <LoanIdentity hash={loan.member_hash} />
-                                            <LoanReservation reservation={loan.reservation} />
+                                            <LoanReservation loan={loan} submitted={submitted} />
                                             <LoanRecorded recorded={loan.recorded} />
 
                                             {/* The proceeds. Disbursement credits them to the
@@ -226,11 +237,11 @@ function LoanHistoryCard({ history, onChanged }: {
                                                 </p>
                                             )}
 
-                                            {awaitingLock && (
+                                            {(awaitingLock || lockSoon) && (
                                                 <button
                                                     type='button'
                                                     className='lending-btn-primary'
-                                                    disabled={lockingId === loan.id}
+                                                    disabled={lockSoon || lockingId === loan.id}
                                                     onClick={() => resumeLock(loan, submitted)}
                                                 >
                                                     {lockingId === loan.id ? 'Checking…' : submitted ? 'Resume confirmation' : `Lock ${xlm(loan.collateral?.required_stroops ?? 0)} with Varial`}

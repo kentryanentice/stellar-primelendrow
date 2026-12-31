@@ -638,6 +638,9 @@ export type Payment = {
     paid_at: number
     /** The payment-provider fee paid on top of `amount_received`. */
     fee_paid: number
+    /** Where to look the payment up on Stellar. Only from an engine with a loan
+     *  registry that has the loan. No `tx_hash` until it's confirmed. */
+    recorded?: { contract_id: string; tx_hash: string | null }
 }
 
 export type Invite = {
