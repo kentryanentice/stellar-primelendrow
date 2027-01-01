@@ -5,8 +5,8 @@ import { BetweenHorizontalStart, BetweenHorizontalEnd, LayoutGrid, Landmark, Cli
 import { useSession } from '../providers/useSession'
 import { useToast } from '../providers/useToast'
 import { useCreditScore, CREDIT_SCORE_MAX } from '../functions/useCreditScore'
+import Logo from './Logo'
 
-const LOGO = '/pictures/primelendrow.webp'
 /** How long the pending-status card glows after a locked nav item is clicked. */
 const STATUS_PULSE_MS = 900
 
@@ -174,7 +174,7 @@ function Sidebar({ collapsed, onToggleCollapsed }: SidebarProps) {
             </button>
 
             <div className='sidebar-brand'>
-                <img src={LOGO} alt='' />
+                <Logo size={26} />
                 {!collapsed && <span>Prime<b>LendRow</b></span>}
             </div>
 

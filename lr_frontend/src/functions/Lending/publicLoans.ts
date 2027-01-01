@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { apiFetch } from '../apiFetch'
-import type { InterestParts, Product } from './types'
+import type { InterestParts, Payment, Product } from './types'
 
 const API = import.meta.env.VITE_API_URL ?? ''
 
@@ -99,6 +99,7 @@ export type PublicPayment = {
     interest_paid: number
     fee_paid: number
     split: PublicSplit | null
+    recorded?: Payment['recorded']
 }
 
 export type PublicRecovery = {
@@ -142,6 +143,7 @@ export type PublicScoreEvent = {
 
 export type PublicLoanDetail = {
     loan: PublicLoan
+    loan_registry_contract_id?: string
     policy_version: number
     borrower_cover: number
     pool_funded: number | null

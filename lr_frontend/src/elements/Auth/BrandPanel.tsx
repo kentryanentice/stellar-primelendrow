@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
+import Logo from '../Logo'
 import { ShieldIcon, StarIcon } from './icons'
 
-const LOGO = '/pictures/primelendrow.webp'
 const PROFILE = '/pictures/profile.png'
 
 interface BrandPanelProps {
@@ -16,11 +16,12 @@ export default function BrandPanel({ busy }: BrandPanelProps) {
                     <Link
                         to='/'
                         className={`auth-brand-mark${busy ? ' is-disabled' : ''}`}
+                        aria-label='PrimeLendRow home'
                         aria-disabled={busy}
                         tabIndex={busy ? -1 : undefined}
                         onClick={e => { if (busy) e.preventDefault() }}
                     >
-                        <img src={LOGO} alt='PrimeLendRow' />
+                        <Logo size={32} />
                     </Link>
                     <span>Prime<span className='auth-brand-accent'>LendRow</span></span>
                 </div>

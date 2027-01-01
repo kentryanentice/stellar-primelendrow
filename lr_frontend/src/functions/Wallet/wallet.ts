@@ -110,7 +110,7 @@ async function getWalletConnectModule(): Promise<WalletConnectModule | null> {
                 name: 'PrimeLendRow',
                 description: 'PrimeLendRow identity verification',
                 url: window.location.origin,
-                icons: ['https://primelendrow.com/pictures/primelendrow.webp'],
+                icons: ['https://primelendrow.com/pictures/logos/blue.png'],
             },
         })
     }

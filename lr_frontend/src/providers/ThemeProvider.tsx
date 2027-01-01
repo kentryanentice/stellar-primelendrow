@@ -4,6 +4,8 @@ import { ThemeContext, isTheme } from './useTheme'
 import type { Theme } from './useTheme'
 
 const STORAGE_KEY = 'theme'
+/** The browser tab's logo, in the same colour as `--plr-logo`. */
+const TAB_ICON: Record<Theme, string> = { blue: 'blue', light: 'black', dark: 'white' }
 
 /** What public/theme-init.js already put on <html> before the first paint. */
 function initialTheme(): Theme {
@@ -25,6 +27,7 @@ function ThemeProvider({ children }: { children: ReactNode }) {
 
     useEffect(() => {
         document.documentElement.setAttribute('data-theme', theme)
+        document.querySelector('link[rel="icon"]')?.setAttribute('href', `/pictures/logos/${TAB_ICON[theme]}.ico`)
         try { localStorage.setItem(STORAGE_KEY, theme) } catch { /* not persisted */ }
     }, [theme])
 

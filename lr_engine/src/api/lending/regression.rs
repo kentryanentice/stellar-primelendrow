@@ -352,7 +352,9 @@ async fn repayment_and_guarantor_settlement() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    let _detail = public::detail(ext.clone(), Path(loan)).await.unwrap();
+    let detail = public::detail(ext.clone(), Path(loan)).await.unwrap().0;
+    assert!(detail.loan_registry_contract_id.is_none());
+    assert!(detail.payments.iter().all(|payment| payment.recorded.is_none()));
     assert_eq!(score, 50);
     let rate = domain::rate_bps("guarantor", domain::band_for(50, &rules.params).unwrap());
     let mut request = json!({

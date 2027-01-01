@@ -30,20 +30,13 @@
     gap: 10px;
 
     .auth-brand-mark {
-        width: 40px;
-        height: 40px;
-        border-radius: 13px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
+        border-radius: 6px;
         transition: opacity .15s ease;
 
         &.is-disabled {
             opacity: .6;
             pointer-events: none;
         }
-
-        img { width: 40px; height: 40px; object-fit: contain; }
     }
     span {
         font-family: var(--auth-font-display);

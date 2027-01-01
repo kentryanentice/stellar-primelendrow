@@ -1,12 +1,13 @@
 import { ArrowLeft, Check, ShieldCheck, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import Logo from '../Logo'
 import type { KYCState } from './types'
 
 const steps = ['Upload ID', 'Scan ID', 'Liveness', 'Face match', 'Wallet']
 type Props = Pick<KYCState, 'step' | 'maxStep' | 'goToStep' | 'busy' | 'back' | 'mode'>
 
 export function VerificationHeader({ step, back, busy }: Pick<Props, 'step' | 'back' | 'busy'>) {
-    const logo = <img src='/pictures/primelendrow.webp' width='32' height='26' alt='' />
+    const logo = <Logo size={26} />
     return (
         <header className='kyc-header'>
             <Link className='kyc-brand' to='/dashboard' aria-label='PrimeLendRow dashboard'>

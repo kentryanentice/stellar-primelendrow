@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
+import Logo from './Logo'
 import ThemeSwitcher from './ThemeSwitcher'
 
 function Header() {
@@ -16,12 +17,10 @@ function Header() {
         return () => window.removeEventListener('scroll', onScroll)
     }, [isLanding])
 
-    const logoSrc = '/pictures/primelendrow.webp'
-
     return (
         <header className={`site-header${isLanding ? ' site-header--landing' : ''}${isLanding && scrolled ? ' site-header--scrolled' : ''}`}>
             <Link to="/" className="site-header__brand" aria-label="PrimeLendRow home">
-                <img src={logoSrc} alt="" />
+                <Logo size={26} />
                 <span className="site-header__brand-text">Prime<span>LendRow</span></span>
             </Link>
             <nav className="site-header__actions" aria-label="Primary">

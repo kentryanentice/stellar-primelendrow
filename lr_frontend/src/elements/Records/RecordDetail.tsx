@@ -1,6 +1,6 @@
 import { AlertTriangle, ExternalLink, Gauge, Landmark, Receipt, ShieldCheck, Split } from 'lucide-react'
 import { formatDate, pesos, rate, xlm } from '../../functions/Lending/money'
-import { shortId, txLink } from '../../functions/Lending/explorer'
+import { contractLink, shortId, txLink } from '../../functions/Lending/explorer'
 import { RECIPIENTS, widthPct } from '../../functions/Lending/split'
 import { PRODUCT_LABEL } from '../../functions/Lending/types'
 import { PUBLIC_STATUS_LABEL, type PublicLoanDetail, type PublicPayment } from '../../functions/Lending/publicLoans'
@@ -19,10 +19,10 @@ import {
     shareOf,
 } from './recordLabels'
 
-function TxLink({ hash }: { hash: string }) {
+function TxLink({ hash, label }: { hash: string; label?: string }) {
     return (
         <a className='lending-inline-link' href={txLink(hash)} target='_blank' rel='noreferrer noopener'>
-            <span>{shortId(hash)}</span>
+            <span>{label && `${label} · `}{shortId(hash)}</span>
             <ExternalLink aria-hidden='true' />
         </a>
     )
@@ -154,6 +154,19 @@ function RecordDetail({ record }: { record: PublicLoanDetail }) {
                     </span>
                 </div>
                 <p className='records-ref-full'>{loan.id}</p>
+                {record.loan_registry_contract_id && (
+                    <p className='lending-muted'>
+                        <a
+                            className='lending-inline-link'
+                            href={contractLink(record.loan_registry_contract_id)}
+                            target='_blank'
+                            rel='noreferrer noopener'
+                        >
+                            <span>Loan registry contract</span>
+                            <ExternalLink aria-hidden='true' />
+                        </a>
+                    </p>
+                )}
 
                 <div className='lending-pool-tiles'>
                     <div className='lending-funds-tile'>
@@ -319,6 +332,13 @@ function RecordDetail({ record }: { record: PublicLoanDetail }) {
                                         {pesos(payment.interest_paid)} interest
                                         {payment.fee_paid > 0 && <> · {pesos(payment.fee_paid)} provider fee paid on top</>}
                                     </span>
+                                    {payment.recorded && (
+                                        <span className='lending-muted'>
+                                            {payment.recorded.tx_hash
+                                                ? <TxLink hash={payment.recorded.tx_hash} label='Repayment on Stellar' />
+                                                : 'Waiting for Stellar'}
+                                        </span>
+                                    )}
                                 </div>
                             </div>
                             <SplitTable payment={payment} />

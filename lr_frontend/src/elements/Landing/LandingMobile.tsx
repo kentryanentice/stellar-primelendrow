@@ -1,5 +1,6 @@
 import type { CSSProperties, RefObject } from 'react'
 import { Link } from 'react-router-dom'
+import Logo from '../Logo'
 import ThemeSwitcher from '../ThemeSwitcher'
 import LandingDocuments from './LandingDocuments'
 import type { LandingValues } from './useLandingPresentation'
@@ -19,7 +20,7 @@ export default function LandingMobile({ v, root }: Props) {
 </div>
 <div style={{"position": "relative", "height": "64px", "boxSizing": "border-box", "padding": "0 16px", "display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "12px"}}>
 <a href="#" style={{"position": "relative", "display": "flex", "alignItems": "center", "gap": "8px", "minHeight": "44px", "textDecoration": "none", "fontSize": "15px", "fontWeight": "500"}}>
-<img src="/pictures/landing-logo.png" alt="" width="32" height="26" style={{"display": "block", "width": "32px", "height": "26px"}} />
+<Logo size={26} />
 <span style={{"color": "var(--plr-text-hi)", "fontSize": "15px"}}>Prime<span style={{"color": "var(--landing-accent)"}}>LendRow</span></span>
 </a>
 <nav aria-label="Primary" style={{"position": "relative", "display": "flex", "alignItems": "center", "gap": "8px"}}>

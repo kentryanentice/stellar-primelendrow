@@ -170,7 +170,7 @@ impl World {
     }
 
     /// The link to Stellar in its borrower's list, or null. Operations has the
-    /// same one, and the public page has none.
+    /// same one. The public page gets the contract address alone.
     async fn recorded(&self, admin: &HeaderMap, m: &Member, loan: Uuid) -> Value {
         let link = self.shown(m, loan).await["recorded"].take();
         let mut page = 1;
@@ -185,8 +185,10 @@ impl World {
         };
         assert_eq!(listed, link);
         let shared = public::detail(self.ext(), Path(loan)).await.unwrap().0;
-        let shared = serde_json::to_string(&shared).unwrap();
-        assert!(!shared.contains(link["tx_hash"].as_str().unwrap_or("recorded")));
+        assert_eq!(shared.loan_registry_contract_id.as_deref(), link["contract_id"].as_str());
+        if let Some(hash) = link["tx_hash"].as_str() {
+            assert!(!serde_json::to_string(&shared).unwrap().contains(hash));
+        }
         link
     }
 
@@ -204,7 +206,8 @@ impl World {
     }
 
     /// The links to Stellar in the borrower's payment history, oldest payment
-    /// first, with null for one that has none. The public page has none at all.
+    /// first, with null for one that has none. The public record must match
+    /// each repayment without exposing internal payment IDs.
     async fn payments(&self, m: &Member, loan: Uuid) -> Vec<Value> {
         let page = Json(from_value(json!({"page": 1})).unwrap());
         let list = payments::list(self.ext(), m.h.clone(), page).await.unwrap().0;
@@ -216,9 +219,12 @@ impl World {
             .map(|p| serde_json::to_value(p).unwrap()["recorded"].take())
             .collect();
         let shared = public::detail(self.ext(), Path(loan)).await.unwrap().0;
-        let shared = serde_json::to_string(&shared).unwrap();
-        for hash in links.iter().filter_map(|link| link["tx_hash"].as_str()) {
-            assert!(!shared.contains(hash));
+        assert_eq!(shared.payments.len(), links.len());
+        for (payment, link) in shared.payments.iter().zip(&links) {
+            let view = serde_json::to_value(payment).unwrap();
+            assert_eq!(&view["recorded"], link);
+            assert!(view.get("id").is_none());
+            assert!(view.get("rail_ref").is_none());
         }
         links
     }

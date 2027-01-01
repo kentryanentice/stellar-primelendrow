@@ -77,6 +77,7 @@ async function check(browser, width) {
     const recorded = { contract_id: StrKey.encodeContract(Buffer.alloc(32, 8)), tx_hash: 'c'.repeat(64) }
     // The same for the one payment made. None without a registry.
     let paymentRecorded
+    let publicRecord
     const noteSignature = 'ab'.repeat(64)
     const loanId = member['/loans/history'].items[0].id
     const lockKey = `plr:lock:Test SDF Network ; September 2015:${vault}:${loanId}`
@@ -114,6 +115,7 @@ async function check(browser, width) {
         }
         const key = url.pathname.slice('/__audit'.length)
         const respond = json => route.fulfill({ json, headers: { 'x-csrf-token': 'synthetic' } })
+        if (publicRecord && key === '/public/loans/' + loanId) return respond(publicRecord)
         if (mode === 'guest') return route.fulfill({ status: 401 })
         if (key === '/kyc/status') return respond({
             verification_mode: 'signed', enrollment_available: true,
@@ -805,6 +807,46 @@ async function check(browser, width) {
     assert.equal(await paymentCard.getByText('Waiting for Stellar').count(), 0)
     await noSidewaysScroll()
     await picture(paymentCard, 'payments')
+
+    // A visitor can verify the contract before any payments and then open
+    // each confirmed repayment. Never link the reservation or a pending update.
+    publicRecord = {
+        loan: {
+            id: loanId, status: 'active', product: 'deposit_backed', principal: 60000, rate_bps: 200,
+            term_months: 3, principal_outstanding: 60000, repaid: 0, interest_paid: 0, deposit_locked: 66000,
+            guarantor_locked: 0, applied_at: 1799999900, disbursed_at: 1800000000, closed_at: null,
+            defaulted_at: null, reconciled_at: null,
+        },
+        loan_registry_contract_id: recorded.contract_id, policy_version: 1, borrower_cover: 0, pool_funded: 60000,
+        locked_now: { collateral: 66000, lent: 60000, pledged: 0 }, collateral: null, guarantors: [],
+        schedule: [], payments: [], recoveries: [], score_events: [],
+    }
+    const openRecord = async () => {
+        await visit('/records/' + loanId, 'guest')
+        await page.locator('.records-detail-amount').waitFor()
+        await noSidewaysScroll()
+    }
+    const proofs = page.locator('a[href^="' + explorer + '"]')
+    await openRecord()
+    assert.deepEqual(await proofs.allTextContents(), ['Loan registry contract'])
+    assert.equal(await proofs.getAttribute('href'), toContract[1])
+    const hashes = ['a'.repeat(64), 'b'.repeat(64), null]
+    publicRecord.payments = hashes.map((hash, i) => ({
+        paid_at: 1800000100 + i, amount: 20000, principal_paid: 20000, interest_paid: 0, fee_paid: 0,
+        split: null, recorded: { contract_id: recorded.contract_id, tx_hash: hash },
+    }))
+    Object.assign(publicRecord.loan, { principal_outstanding: 0, repaid: 60000, status: 'closed', closed_at: 1800000102 })
+    await openRecord()
+    const repayments = page.locator('.records-payment')
+    assert.deepEqual(await repayments.evaluateAll(rows => rows.map(row => row.querySelector('a')?.href ?? null)),
+        hashes.map(hash => hash && explorer + 'tx/' + hash))
+    await repayments.last().getByText('Waiting for Stellar').waitFor()
+    assert.equal(await proofs.count(), 3)
+    delete publicRecord.loan_registry_contract_id
+    for (const payment of publicRecord.payments) delete payment.recorded
+    await openRecord()
+    assert.equal(await proofs.count(), 0)
+    assert.equal(await repayments.getByText('Waiting for Stellar').count(), 0)
     assert.deepEqual(errors, [])
     console.log('Passed at', width, 'px')
     await page.close()
