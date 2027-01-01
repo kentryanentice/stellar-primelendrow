@@ -1,6 +1,7 @@
 import { CheckCircle, Wallet } from 'lucide-react'
 import type { KYCState } from './types'
 import { truncateAddress } from '../../functions/Wallet/wallet'
+import Logo from '../Logo'
 
 type WalletStepProps = Pick<KYCState, 'walletAddress' | 'walletConnecting' | 'disconnectWallet' | 'busy'>
 
@@ -8,7 +9,7 @@ export default function WalletStep({ walletAddress, walletConnecting, disconnect
     return (
         <div className='kyc-wallet'>
             <div className='kyc-wallet-link' aria-hidden='true'>
-                <img src='/pictures/primelendrow.webp' width='44' alt='' />
+                <Logo size={36} />
                 <span />
                 {walletAddress ? <CheckCircle size={40} /> : <Wallet size={40} />}
             </div>

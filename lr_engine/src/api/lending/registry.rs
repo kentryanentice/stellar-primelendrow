@@ -254,8 +254,8 @@ pub struct Recorded {
 }
 
 /// Those of these loans that the contract has. Empty while the registry is off.
-/// The transaction names the borrower's credit identity, so this is for the
-/// borrower and Operations, never for the public loan pages.
+/// The transaction names the borrower's credit identity. Only the borrower
+/// and Operations get that hash. Public records take just the contract ID.
 pub(crate) async fn recorded(pool: &PgPool, loans: &[Uuid]) -> Result<HashMap<Uuid, Recorded>, E> {
     let Some(contract) = active()? else {
         return Ok(HashMap::new());
@@ -286,7 +286,8 @@ pub struct RecordedPayment {
 /// Those of these repayments (`loan_payments.id`) that the contract has or will
 /// be told about. Empty while the registry is off, and nothing for a payment
 /// from before its loan was on the contract, or behind an update the contract
-/// refused. For the borrower only, like `recorded`.
+/// refused. Repayment actions carry the loan reference and amounts, so the
+/// public loan detail can show their proofs without the reservation hash.
 ///
 /// The queue doesn't name the payment, but the balance before it does: a loan
 /// has each balance once.

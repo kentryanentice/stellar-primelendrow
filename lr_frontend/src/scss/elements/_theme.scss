@@ -2,6 +2,12 @@
 @use '../core/styles';
 @use '../core/palette' as *;
 
+.plr-logo {
+    display: block;
+    flex-shrink: 0;
+    stroke: var(--plr-logo);
+}
+
 /* The public header (Records): the design's glass bar — brand on the left,
    the loan-book link, Get Started and the theme switch on the right. */
 
@@ -51,13 +57,6 @@
         font-weight: 500;
         white-space: nowrap;
         text-decoration: none;
-
-        img {
-            display: block;
-            width: 32px;
-            height: 26px;
-            object-fit: contain;
-        }
 
         &-text span { color: var(--plr-accent); }
     }

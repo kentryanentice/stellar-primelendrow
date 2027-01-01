@@ -89,12 +89,8 @@
     flex-shrink: 0;
     min-height: 40px;
 
-    img {
-        width: 32px;
-        height: 32px;
-        object-fit: contain;
-        flex-shrink: 0;
-    }
+    // centred over the icons below it, open or collapsed
+    .plr-logo { margin: 0 3px; }
 
     span {
         font-weight: 500;
@@ -588,12 +584,6 @@
     -webkit-backdrop-filter: blur(4px);
     backdrop-filter: blur(4px);
     animation: logout-mark-in .4s var(--plr-spring) .05s both;
-
-    img {
-        width: 30px;
-        height: 30px;
-        object-fit: contain;
-    }
 }
 
 .logout-spinner {

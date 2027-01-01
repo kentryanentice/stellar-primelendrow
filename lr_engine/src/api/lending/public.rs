@@ -12,15 +12,12 @@
 //! known by its reference, a guarantor by their position on that loan
 //! ("Guarantor 2"), the depositors a payment paid by how many there were and
 //! what they got in total, and a score only as the before and after of a
-//! change this loan caused. That is enforced by construction rather than by
-//! care — every response is a struct declared here, built field by field from
-//! queries that only select what the struct carries, and
-//! `views_carry_no_personal_fields` fails the build if a personal field name
-//! ever appears in one. User ids are read in exactly one place (to number the
-//! guarantors), and never serialized.
+//! change this loan caused. Public responses are built field by field, and
+//! `views_carry_no_personal_fields` checks the serialized keys. User ids for
+//! numbering guarantors and payment ids for matching proofs stay internal.
 //!
-//! The Stellar transaction hashes are published on purpose: the chain is
-//! already public, and a hash is the proof that the collateral moved.
+//! Publish the loan contract, repayment proofs and collateral movements.
+//! The reservation/import transaction names the credit identity and stays private.
 
 use std::collections::HashMap;
 
@@ -34,6 +31,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::domain::InterestParts;
+use super::registry;
 use super::shared::db_err;
 use crate::api::users::shared::E;
 
@@ -203,6 +201,9 @@ pub struct PublicPayment {
     pub interest_paid: i64,
     /// The payment provider's fee, paid by the borrower on top.
     pub fee_paid: i64,
+    /// No entry for an untracked payment. A tracked payment has no hash until confirmed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recorded: Option<registry::RecordedPayment>,
     /// None for a payment with no interest in it, or one booked before
     /// splits were recorded (037).
     pub split: Option<PublicSplit>,
@@ -268,6 +269,8 @@ pub struct PublicScoreEvent {
 #[derive(Serialize)]
 pub struct PublicLoanDetail {
     pub loan: PublicLoan,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loan_registry_contract_id: Option<String>,
     pub policy_version: i64,
     /// What the borrower had to cover themselves before guarantors (031).
     pub borrower_cover: i64,
@@ -414,11 +417,11 @@ type ScheduleRow = (i16, i64, i64, i64, i64, i64, String);
 type CollateralRow = (i64, i64, String, Option<String>, Option<i64>, i32, Option<i64>);
 /// action, status, tx_hash, at, moved_stroops, value_centavos
 type VaultRow = (String, String, Option<String>, i64, Option<i64>, Option<i64>);
-/// paid_at, amount_received, principal_paid, interest_paid, fee_paid, event_id,
+/// id (internal lookup only), paid_at, amount_received, principal_paid, interest_paid, fee_paid, event_id,
 /// interest, platform, reserve, depositors, guarantor, recovery_fund,
 /// policy_version, pool_balance, pledged_total
 type PaymentRow = (
-    i64, i64, i64, i64, i64, Option<i64>,
+    i64, i64, i64, i64, i64, i64, Option<i64>,
     Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>, Option<i64>,
     Option<i64>, Option<i64>, Option<i64>,
 );
@@ -540,7 +543,7 @@ pub async fn detail(
     // it as rail_ref, the ledger event it booked carries the same one, and the
     // split hangs off that event. The reference itself is never selected out.
     let payment_rows: Vec<PaymentRow> = sqlx::query_as(
-        "SELECT p.paid_at, p.amount_received, p.principal_paid, p.interest_paid, p.fee_paid,
+        "SELECT p.id, p.paid_at, p.amount_received, p.principal_paid, p.interest_paid, p.fee_paid,
                 s.event_id, s.interest, s.platform, s.reserve, s.depositors, s.guarantor,
                 s.recovery_fund, s.policy_version, s.pool_balance, s.pledged_total
            FROM public.loan_payments p
@@ -554,8 +557,22 @@ pub async fn detail(
     .await
     .map_err(|e| db_err(e, "public loan payments"))?;
 
+    // Only link a registry that actually accepted this loan. Never serialize
+    // the reservation/import hash alongside the public contract address.
+    let loan_registry_contract_id = registry::recorded(&pool, &[loan_id])
+        .await?
+        .remove(&loan_id)
+        .map(|entry| entry.contract_id);
+    // A payment can already be queued behind an unconfirmed import.
+    let mut recorded = if payment_rows.is_empty() {
+        HashMap::new()
+    } else {
+        let ids: Vec<_> = payment_rows.iter().map(|row| row.0).collect();
+        registry::recorded_payments(&pool, &ids).await?
+    };
+
     // By event rather than by loan: (event_id, user_id, role) is the index.
-    let event_ids: Vec<i64> = payment_rows.iter().filter_map(|r| r.5).collect();
+    let event_ids: Vec<i64> = payment_rows.iter().filter_map(|r| r.6).collect();
     let slices: Vec<SliceRow> = sqlx::query_as(
         "SELECT event_id, user_id, role, tier_share, amount
            FROM public.member_interest WHERE event_id = ANY($1)
@@ -568,7 +585,7 @@ pub async fn detail(
 
     let payments = payment_rows
         .into_iter()
-        .map(|(paid_at, amount, principal_paid, interest_paid, fee_paid, event_id, interest, platform, reserve, depositors, guarantor, recovery_fund, policy_version, pool_balance, pledged_total)| {
+        .map(|(id, paid_at, amount, principal_paid, interest_paid, fee_paid, event_id, interest, platform, reserve, depositors, guarantor, recovery_fund, policy_version, pool_balance, pledged_total)| {
             let split = match (event_id, interest, platform, reserve, depositors, guarantor, recovery_fund) {
                 (Some(event_id), Some(interest), Some(platform), Some(reserve), Some(depositors), Some(guarantor), Some(recovery_fund)) => {
                     let of_event = || slices.iter().filter(move |s| s.0 == event_id);
@@ -591,7 +608,7 @@ pub async fn detail(
                 }
                 _ => None,
             };
-            PublicPayment { paid_at, amount, principal_paid, interest_paid, fee_paid, split }
+            PublicPayment { paid_at, amount, principal_paid, interest_paid, fee_paid, recorded: recorded.remove(&id), split }
         })
         .collect();
 
@@ -681,6 +698,7 @@ pub async fn detail(
 
     Ok(Json(PublicLoanDetail {
         loan,
+        loan_registry_contract_id,
         policy_version,
         borrower_cover,
         pool_funded,
@@ -750,6 +768,7 @@ mod tests {
     fn views_carry_no_personal_fields() {
         let detail = PublicLoanDetail {
             loan: sample_loan(),
+            loan_registry_contract_id: Some("contract".into()),
             policy_version: 1,
             borrower_cover: 0,
             pool_funded: Some(0),
@@ -769,6 +788,7 @@ mod tests {
             }],
             payments: vec![PublicPayment {
                 paid_at: 0, amount: 1, principal_paid: 0, interest_paid: 1, fee_paid: 0,
+                recorded: Some(registry::RecordedPayment { contract_id: "contract".into(), tx_hash: Some("tx".into()) }),
                 split: Some(PublicSplit {
                     interest: 1,
                     parts: InterestParts { platform: 0, reserve: 0, depositors: 1, guarantor: 0, recovery_fund: 0 },

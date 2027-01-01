@@ -1,5 +1,6 @@
 import type { CSSProperties, RefObject } from 'react'
 import { Link } from 'react-router-dom'
+import Logo from '../Logo'
 import ThemeSwitcher from '../ThemeSwitcher'
 import LandingDocuments from './LandingDocuments'
 import type { LandingValues } from './useLandingPresentation'
@@ -18,7 +19,7 @@ export default function LandingDesktop({ v, root }: Props) {
 
 </div>
 <a href="#" style={{"position": "relative", "display": "flex", "alignItems": "center", "gap": "8px", "textDecoration": "none", "fontSize": "16px", "fontWeight": "500", "letterSpacing": "0"}}>
-<img src="/pictures/landing-logo.png" alt="" width="34" height="27.5" style={{"display": "block", "width": "34px", "height": "27.5px"}} />
+<Logo size={26} />
 <span style={{"color": "var(--plr-text-hi)", "fontSize": "16px"}}>Prime<span style={{"color": "var(--landing-accent)"}}>LendRow</span></span>
 </a>
 <nav aria-label="Sections" className="plr-sections" style={{"position": "absolute", "left": "50%", "top": "0", "bottom": "0", "translate": "-50% 0", "display": "flex", "alignItems": "center", "gap": "2px"}}>

@@ -8,6 +8,7 @@ import { useSession } from '../providers/useSession'
 import { useToast } from '../providers/useToast'
 import { THEMES, useTheme } from '../providers/useTheme'
 import { useCreditScore, CREDIT_SCORE_MAX } from '../functions/useCreditScore'
+import Logo from '../elements/Logo'
 import { CreditScoreSkeleton, WalletsCardSkeleton } from '../elements/Settings/Skeleton'
 // Not lazy like WalletsCard: there's no SDK behind it, just a fetch and a
 // redirect.
@@ -23,7 +24,6 @@ import { clearKycDraft } from '../functions/draftCleanup'
 const WalletsCard = lazy(() => import('../elements/Settings/WalletsCard'))
 
 const API = import.meta.env.VITE_API_URL ?? ''
-const LOGO = '/pictures/primelendrow.webp'
 /** Keeps the sign-out overlay on screen at least this long, so a fast response doesn't just flash. */
 const LOGOUT_MIN_DISPLAY_MS = 550
 
@@ -350,7 +350,7 @@ function Settings() {
 
             {loggingOut && (
                 <div className='logout-overlay' role='status' aria-live='polite'>
-                    <div className='logout-overlay-mark'><img src={LOGO} alt='' /></div>
+                    <div className='logout-overlay-mark'><Logo size={28} /></div>
                     <div className='logout-spinner' aria-hidden='true' />
                     <p>Signing you out…</p>
                 </div>
